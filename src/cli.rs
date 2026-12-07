@@ -1,0 +1,2494 @@
+use crate::container::{self, Container};
+use crate::exec::{self, ExecOpts};
+use crate::format;
+use crate::image::{self, PullOutput};
+use crate::inspect;
+use crate::logs;
+use crate::network;
+use crate::ops::{self, CreateOpts};
+use crate::runtime::{self, ExitCodeHint};
+use crate::shim;
+use crate::term;
+use crate::util;
+use anyhow::{anyhow, bail, Context, Result};
+use clap::{ArgAction, Args, Parser, Subcommand};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::sync::atomic::{AtomicI32, Ordering};
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const API_VERSION: &str = "1.47";
+
+#[derive(Parser)]
+#[command(name = "fdock", version = VERSION, about = "A fast, daemonless, Docker-compatible container engine", disable_help_subcommand = true)]
+struct Cli {
+    #[arg(long, global = true, hide = true)]
+    debug: bool,
+    #[arg(short = 'H', long, global = true, hide = true)]
+    host: Option<String>,
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Args, Clone, Default)]
+#[command(disable_help_flag = true)]
+pub struct CreateArgs {
+    #[arg(long, action = ArgAction::Help)]
+    pub help: Option<bool>,
+    #[arg(short = 'd', long)]
+    pub detach: bool,
+    #[arg(short = 'i', long)]
+    pub interactive: bool,
+    #[arg(short = 't', long)]
+    pub tty: bool,
+    #[arg(long)]
+    pub rm: bool,
+    #[arg(long)]
+    pub name: Option<String>,
+    #[arg(short = 'e', long = "env")]
+    pub env: Vec<String>,
+    #[arg(long = "env-file")]
+    pub env_file: Vec<String>,
+    #[arg(short = 'v', long = "volume")]
+    pub volume: Vec<String>,
+    #[arg(long)]
+    pub mount: Vec<String>,
+    #[arg(long)]
+    pub tmpfs: Vec<String>,
+    #[arg(short = 'p', long = "publish")]
+    pub publish: Vec<String>,
+    #[arg(short = 'P', long = "publish-all")]
+    pub publish_all: bool,
+    #[arg(long)]
+    pub expose: Vec<String>,
+    #[arg(short = 'w', long = "workdir")]
+    pub workdir: Option<String>,
+    #[arg(short = 'u', long)]
+    pub user: Option<String>,
+    #[arg(long)]
+    pub entrypoint: Option<String>,
+    #[arg(short = 'h', long)]
+    pub hostname: Option<String>,
+    #[arg(long)]
+    pub domainname: Option<String>,
+    #[arg(long = "network", visible_alias = "net")]
+    pub network: Vec<String>,
+    #[arg(long = "network-alias", visible_alias = "net-alias")]
+    pub network_alias: Vec<String>,
+    #[arg(long)]
+    pub dns: Vec<String>,
+    #[arg(long = "dns-search")]
+    pub dns_search: Vec<String>,
+    #[arg(long = "dns-option", visible_alias = "dns-opt")]
+    pub dns_option: Vec<String>,
+    #[arg(long = "add-host")]
+    pub add_host: Vec<String>,
+    #[arg(short = 'm', long)]
+    pub memory: Option<String>,
+    #[arg(long = "memory-swap")]
+    pub memory_swap: Option<String>,
+    #[arg(long = "memory-reservation")]
+    pub memory_reservation: Option<String>,
+    #[arg(long)]
+    pub cpus: Option<f64>,
+    #[arg(short = 'c', long = "cpu-shares")]
+    pub cpu_shares: Option<i64>,
+    #[arg(long = "cpu-quota")]
+    pub cpu_quota: Option<i64>,
+    #[arg(long = "cpu-period")]
+    pub cpu_period: Option<i64>,
+    #[arg(long = "cpuset-cpus")]
+    pub cpuset_cpus: Option<String>,
+    #[arg(long = "pids-limit")]
+    pub pids_limit: Option<i64>,
+    #[arg(long)]
+    pub privileged: bool,
+    #[arg(long = "cap-add")]
+    pub cap_add: Vec<String>,
+    #[arg(long = "cap-drop")]
+    pub cap_drop: Vec<String>,
+    #[arg(long = "security-opt")]
+    pub security_opt: Vec<String>,
+    #[arg(long = "read-only")]
+    pub read_only: bool,
+    #[arg(long)]
+    pub restart: Option<String>,
+    #[arg(long = "shm-size")]
+    pub shm_size: Option<String>,
+    #[arg(long)]
+    pub init: bool,
+    #[arg(long)]
+    pub ulimit: Vec<String>,
+    #[arg(long)]
+    pub sysctl: Vec<String>,
+    #[arg(long)]
+    pub device: Vec<String>,
+    #[arg(long = "group-add")]
+    pub group_add: Vec<String>,
+    #[arg(long)]
+    pub ipc: Option<String>,
+    #[arg(long)]
+    pub pid: Option<String>,
+    #[arg(long)]
+    pub uts: Option<String>,
+    #[arg(long = "log-driver")]
+    pub log_driver: Option<String>,
+    #[arg(long = "log-opt")]
+    pub log_opt: Vec<String>,
+    #[arg(long = "volumes-from")]
+    pub volumes_from: Vec<String>,
+    #[arg(long = "volume-driver")]
+    pub volume_driver: Option<String>,
+    #[arg(long)]
+    pub link: Vec<String>,
+    #[arg(short = 'l', long)]
+    pub label: Vec<String>,
+    #[arg(long = "label-file")]
+    pub label_file: Vec<String>,
+    #[arg(long, default_value = "missing")]
+    pub pull: String,
+    #[arg(long)]
+    pub platform: Option<String>,
+    #[arg(long = "stop-signal")]
+    pub stop_signal: Option<String>,
+    #[arg(long = "stop-timeout")]
+    pub stop_timeout: Option<i64>,
+    #[arg(short = 'a', long)]
+    pub attach: Vec<String>,
+    #[arg(long = "sig-proxy", default_value_t = true, action = ArgAction::Set, num_args = 0..=1, default_missing_value = "true")]
+    pub sig_proxy: bool,
+    #[arg(long = "detach-keys")]
+    pub detach_keys: Option<String>,
+    #[arg(long)]
+    pub cidfile: Option<String>,
+    #[arg(short = 'q', long)]
+    pub quiet: bool,
+    #[arg(long = "health-cmd")]
+    pub health_cmd: Option<String>,
+    #[arg(long = "health-interval")]
+    pub health_interval: Option<String>,
+    #[arg(long = "health-timeout")]
+    pub health_timeout: Option<String>,
+    #[arg(long = "health-retries")]
+    pub health_retries: Option<i64>,
+    #[arg(long = "health-start-period")]
+    pub health_start_period: Option<String>,
+    #[arg(long = "no-healthcheck")]
+    pub no_healthcheck: bool,
+    #[arg(long)]
+    pub ip: Option<String>,
+    #[arg(long)]
+    pub ip6: Option<String>,
+    #[arg(long = "mac-address")]
+    pub mac_address: Option<String>,
+    #[arg(long = "oom-kill-disable")]
+    pub oom_kill_disable: bool,
+    #[arg(long)]
+    pub cgroupns: Option<String>,
+    #[arg(long = "cgroup-parent")]
+    pub cgroup_parent: Option<String>,
+    #[arg(long)]
+    pub runtime: Option<String>,
+    #[arg(long)]
+    pub userns: Option<String>,
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true, value_name = "IMAGE [COMMAND] [ARG...]")]
+    pub args: Vec<String>,
+}
+
+#[derive(Subcommand)]
+enum NetworkCmd {
+    Create {
+        #[arg(short = 'd', long, default_value = "bridge")]
+        driver: String,
+        #[arg(long)]
+        subnet: Vec<String>,
+        #[arg(long)]
+        gateway: Vec<String>,
+        #[arg(long)]
+        internal: bool,
+        #[arg(long)]
+        ipv6: bool,
+        #[arg(long = "ipam-driver")]
+        ipam_driver: Option<String>,
+        #[arg(long)]
+        label: Vec<String>,
+        #[arg(short = 'o', long = "opt")]
+        opt: Vec<String>,
+        #[arg(long)]
+        attachable: bool,
+        #[arg(long)]
+        ingress: bool,
+        name: String,
+    },
+    #[command(visible_alias = "list")]
+    Ls {
+        #[arg(short = 'q', long)]
+        quiet: bool,
+        #[arg(long)]
+        format: Option<String>,
+        #[arg(short = 'f', long)]
+        filter: Vec<String>,
+        #[arg(long = "no-trunc")]
+        no_trunc: bool,
+    },
+    #[command(visible_alias = "remove")]
+    Rm {
+        #[arg(short = 'f', long)]
+        force: bool,
+        #[arg(required = true)]
+        names: Vec<String>,
+    },
+    Inspect {
+        #[arg(short = 'f', long)]
+        format: Option<String>,
+        #[arg(required = true)]
+        names: Vec<String>,
+    },
+    Prune {
+        #[arg(short = 'f', long)]
+        force: bool,
+    },
+    Connect {
+        #[arg(long)]
+        alias: Vec<String>,
+        #[arg(long)]
+        ip: Option<String>,
+        #[arg(long)]
+        ip6: Option<String>,
+        network: String,
+        container: String,
+    },
+    Disconnect {
+        #[arg(short = 'f', long)]
+        force: bool,
+        network: String,
+        container: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum VolumeCmd {
+    Create {
+        #[arg(short = 'd', long, default_value = "local")]
+        driver: String,
+        #[arg(long)]
+        label: Vec<String>,
+        #[arg(short = 'o', long = "opt")]
+        opt: Vec<String>,
+        #[arg(long = "name")]
+        name_flag: Option<String>,
+        name: Option<String>,
+    },
+    #[command(visible_alias = "list")]
+    Ls {
+        #[arg(short = 'q', long)]
+        quiet: bool,
+        #[arg(long)]
+        format: Option<String>,
+        #[arg(short = 'f', long)]
+        filter: Vec<String>,
+    },
+    #[command(visible_alias = "remove")]
+    Rm {
+        #[arg(short = 'f', long)]
+        force: bool,
+        #[arg(required = true)]
+        names: Vec<String>,
+    },
+    Inspect {
+        #[arg(short = 'f', long)]
+        format: Option<String>,
+        #[arg(required = true)]
+        names: Vec<String>,
+    },
+    Prune {
+        #[arg(short = 'f', long)]
+        force: bool,
+        #[arg(short = 'a', long)]
+        all: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum CheckpointCmd {
+    Create {
+        #[arg(long = "leave-running")]
+        leave_running: bool,
+        #[arg(long = "checkpoint-dir")]
+        checkpoint_dir: Option<String>,
+        container: String,
+        checkpoint: String,
+    },
+    #[command(visible_alias = "list")]
+    Ls {
+        #[arg(long = "checkpoint-dir")]
+        checkpoint_dir: Option<String>,
+        container: String,
+    },
+    #[command(visible_alias = "remove")]
+    Rm {
+        #[arg(long = "checkpoint-dir")]
+        checkpoint_dir: Option<String>,
+        container: String,
+        checkpoint: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum PluginCmd {
+    Install {
+        #[arg(long = "grant-all-permissions")]
+        grant: bool,
+        #[arg(long)]
+        alias: Option<String>,
+        #[arg(long)]
+        disable: bool,
+        remote: String,
+        settings: Vec<String>,
+    },
+    Create {
+        name: String,
+        context: String,
+    },
+    Enable {
+        #[arg(long, default_value_t = 30)]
+        timeout: u64,
+        name: String,
+    },
+    Disable {
+        #[arg(short = 'f', long)]
+        force: bool,
+        name: String,
+    },
+    #[command(visible_alias = "remove")]
+    Rm {
+        #[arg(short = 'f', long)]
+        force: bool,
+        #[arg(required = true)]
+        names: Vec<String>,
+    },
+    #[command(visible_alias = "list")]
+    Ls {
+        #[arg(short = 'q', long)]
+        quiet: bool,
+        #[arg(long = "no-trunc")]
+        no_trunc: bool,
+        #[arg(long)]
+        format: Option<String>,
+        #[arg(short = 'f', long)]
+        filter: Vec<String>,
+    },
+    Inspect {
+        #[arg(short = 'f', long)]
+        format: Option<String>,
+        #[arg(required = true)]
+        names: Vec<String>,
+    },
+    Set {
+        name: String,
+        #[arg(required = true)]
+        settings: Vec<String>,
+    },
+    Push {
+        name: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum SystemCmd {
+    Prune {
+        #[arg(short = 'a', long)]
+        all: bool,
+        #[arg(short = 'f', long)]
+        force: bool,
+        #[arg(long)]
+        volumes: bool,
+    },
+    Df,
+    Info {
+        #[arg(short = 'f', long)]
+        format: Option<String>,
+    },
+    Service {
+        #[arg(long, default_value = "/var/run/fdock.sock")]
+        socket: String,
+        #[arg(long = "authorization-plugin")]
+        authorization_plugin: Vec<String>,
+    },
+    Events {
+        #[arg(long)]
+        since: Option<String>,
+        #[arg(long)]
+        until: Option<String>,
+        #[arg(short = 'f', long)]
+        filter: Vec<String>,
+        #[arg(long)]
+        format: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    Run(CreateArgs),
+    Create(CreateArgs),
+    Start {
+        #[arg(short = 'a', long)]
+        attach: bool,
+        #[arg(short = 'i', long)]
+        interactive: bool,
+        #[arg(long)]
+        checkpoint: Option<String>,
+        #[arg(long = "checkpoint-dir")]
+        checkpoint_dir: Option<String>,
+        #[arg(long = "detach-keys")]
+        detach_keys: Option<String>,
+        #[arg(required = true)]
+        containers: Vec<String>,
+    },
+    Stop {
+        #[arg(short = 't', long = "time", visible_alias = "timeout")]
+        time: Option<i64>,
+        #[arg(short = 's', long)]
+        signal: Option<String>,
+        #[arg(required = true)]
+        containers: Vec<String>,
+    },
+    Restart {
+        #[arg(short = 't', long = "time", visible_alias = "timeout")]
+        time: Option<i64>,
+        #[arg(short = 's', long)]
+        signal: Option<String>,
+        #[arg(required = true)]
+        containers: Vec<String>,
+    },
+    Kill {
+        #[arg(short = 's', long, default_value = "KILL")]
+        signal: String,
+        #[arg(required = true)]
+        containers: Vec<String>,
+    },
+    #[command(visible_alias = "remove")]
+    Rm {
+        #[arg(short = 'f', long)]
+        force: bool,
+        #[arg(short = 'v', long)]
+        volumes: bool,
+        #[arg(short = 'l', long)]
+        link: bool,
+        #[arg(required = true)]
+        containers: Vec<String>,
+    },
+    #[command(visible_alias = "ls")]
+    Ps {
+        #[arg(short = 'a', long)]
+        all: bool,
+        #[arg(short = 'q', long)]
+        quiet: bool,
+        #[arg(long = "no-trunc")]
+        no_trunc: bool,
+        #[arg(short = 'l', long)]
+        latest: bool,
+        #[arg(short = 'n', long = "last")]
+        last: Option<usize>,
+        #[arg(short = 's', long)]
+        size: bool,
+        #[arg(short = 'f', long)]
+        filter: Vec<String>,
+        #[arg(long)]
+        format: Option<String>,
+    },
+    Logs {
+        #[arg(short = 'f', long)]
+        follow: bool,
+        #[arg(short = 'n', long)]
+        tail: Option<String>,
+        #[arg(short = 't', long)]
+        timestamps: bool,
+        #[arg(long)]
+        since: Option<String>,
+        #[arg(long)]
+        until: Option<String>,
+        #[arg(long)]
+        details: bool,
+        container: String,
+    },
+    Exec {
+        #[arg(short = 'd', long)]
+        detach: bool,
+        #[arg(short = 'i', long)]
+        interactive: bool,
+        #[arg(short = 't', long)]
+        tty: bool,
+        #[arg(short = 'e', long = "env")]
+        env: Vec<String>,
+        #[arg(long = "env-file")]
+        env_file: Vec<String>,
+        #[arg(short = 'u', long)]
+        user: Option<String>,
+        #[arg(short = 'w', long)]
+        workdir: Option<String>,
+        #[arg(long)]
+        privileged: bool,
+        #[arg(long = "detach-keys")]
+        detach_keys: Option<String>,
+        container: String,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
+        cmd: Vec<String>,
+    },
+    Inspect {
+        #[arg(short = 'f', long)]
+        format: Option<String>,
+        #[arg(long = "type")]
+        kind: Option<String>,
+        #[arg(short = 's', long)]
+        size: bool,
+        #[arg(required = true)]
+        names: Vec<String>,
+    },
+    Pull {
+        #[arg(short = 'q', long)]
+        quiet: bool,
+        #[arg(long)]
+        platform: Option<String>,
+        #[arg(short = 'a', long = "all-tags")]
+        all_tags: bool,
+        image: String,
+    },
+    Push {
+        #[arg(short = 'q', long)]
+        quiet: bool,
+        image: String,
+    },
+    Images {
+        #[arg(short = 'a', long)]
+        all: bool,
+        #[arg(short = 'q', long)]
+        quiet: bool,
+        #[arg(long = "no-trunc")]
+        no_trunc: bool,
+        #[arg(long)]
+        digests: bool,
+        #[arg(short = 'f', long)]
+        filter: Vec<String>,
+        #[arg(long)]
+        format: Option<String>,
+        repository: Option<String>,
+    },
+    Rmi {
+        #[arg(short = 'f', long)]
+        force: bool,
+        #[arg(long = "no-prune")]
+        no_prune: bool,
+        #[arg(required = true)]
+        images: Vec<String>,
+    },
+    Tag {
+        source: String,
+        target: String,
+    },
+    Version {
+        #[arg(short = 'f', long)]
+        format: Option<String>,
+    },
+    Info {
+        #[arg(short = 'f', long)]
+        format: Option<String>,
+    },
+    Wait {
+        #[arg(required = true)]
+        containers: Vec<String>,
+    },
+    Update {
+        #[arg(short = 'm', long)]
+        memory: Option<String>,
+        #[arg(long = "memory-swap")]
+        memory_swap: Option<String>,
+        #[arg(long = "memory-reservation")]
+        memory_reservation: Option<String>,
+        #[arg(long)]
+        cpus: Option<f64>,
+        #[arg(short = 'c', long = "cpu-shares")]
+        cpu_shares: Option<i64>,
+        #[arg(long = "cpu-quota")]
+        cpu_quota: Option<i64>,
+        #[arg(long = "cpu-period")]
+        cpu_period: Option<i64>,
+        #[arg(long = "cpuset-cpus")]
+        cpuset_cpus: Option<String>,
+        #[arg(long = "pids-limit")]
+        pids_limit: Option<i64>,
+        #[arg(long)]
+        restart: Option<String>,
+        #[arg(required = true)]
+        containers: Vec<String>,
+    },
+    Pause {
+        #[arg(required = true)]
+        containers: Vec<String>,
+    },
+    Unpause {
+        #[arg(required = true)]
+        containers: Vec<String>,
+    },
+    Rename {
+        container: String,
+        new_name: String,
+    },
+    Port {
+        container: String,
+        port: Option<String>,
+    },
+    Top {
+        container: String,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        ps_args: Vec<String>,
+    },
+    Stats {
+        #[arg(short = 'a', long)]
+        all: bool,
+        #[arg(long = "no-stream")]
+        no_stream: bool,
+        #[arg(long = "no-trunc")]
+        no_trunc: bool,
+        #[arg(long)]
+        format: Option<String>,
+        containers: Vec<String>,
+    },
+    Attach {
+        #[arg(long = "no-stdin")]
+        no_stdin: bool,
+        #[arg(long = "sig-proxy", default_value_t = true, action = ArgAction::Set, num_args = 0..=1, default_missing_value = "true")]
+        sig_proxy: bool,
+        #[arg(long = "detach-keys")]
+        detach_keys: Option<String>,
+        container: String,
+    },
+    Cp {
+        #[arg(short = 'a', long)]
+        archive: bool,
+        #[arg(short = 'L', long = "follow-link")]
+        follow: bool,
+        #[arg(short = 'q', long)]
+        quiet: bool,
+        src: String,
+        dst: String,
+    },
+    Diff {
+        container: String,
+    },
+    Commit {
+        #[arg(short = 'a', long)]
+        author: Option<String>,
+        #[arg(short = 'm', long)]
+        message: Option<String>,
+        #[arg(short = 'c', long)]
+        change: Vec<String>,
+        #[arg(short = 'p', long, default_value_t = true, action = ArgAction::Set, num_args = 0..=1, default_missing_value = "true")]
+        pause: bool,
+        container: String,
+        repository: Option<String>,
+    },
+    Save {
+        #[arg(short = 'o', long)]
+        output: Option<String>,
+        #[arg(required = true)]
+        images: Vec<String>,
+    },
+    Load {
+        #[arg(short = 'i', long)]
+        input: Option<String>,
+        #[arg(short = 'q', long)]
+        quiet: bool,
+    },
+    Export {
+        #[arg(short = 'o', long)]
+        output: Option<String>,
+        container: String,
+    },
+    Import {
+        #[arg(short = 'c', long)]
+        change: Vec<String>,
+        #[arg(short = 'm', long)]
+        message: Option<String>,
+        file: String,
+        repository: Option<String>,
+    },
+    History {
+        #[arg(short = 'H', long, default_value_t = true, action = ArgAction::Set)]
+        human: bool,
+        #[arg(long = "no-trunc")]
+        no_trunc: bool,
+        #[arg(short = 'q', long)]
+        quiet: bool,
+        #[arg(long)]
+        format: Option<String>,
+        image: String,
+    },
+    Build {
+        #[arg(short = 't', long)]
+        tag: Vec<String>,
+        #[arg(short = 'f', long)]
+        file: Option<String>,
+        #[arg(long = "build-arg")]
+        build_arg: Vec<String>,
+        #[arg(long = "no-cache")]
+        no_cache: bool,
+        #[arg(short = 'q', long)]
+        quiet: bool,
+        #[arg(long)]
+        pull: bool,
+        #[arg(long)]
+        target: Option<String>,
+        #[arg(long)]
+        label: Vec<String>,
+        #[arg(long)]
+        platform: Option<String>,
+        #[arg(long)]
+        network: Option<String>,
+        #[arg(long)]
+        progress: Option<String>,
+        #[arg(long)]
+        rm: Option<String>,
+        #[arg(long)]
+        secret: Vec<String>,
+        #[arg(long)]
+        ssh: Vec<String>,
+        #[arg(long = "build-context")]
+        build_context: Vec<String>,
+        #[arg(long)]
+        call: Option<String>,
+        #[arg(long)]
+        check: bool,
+        context: String,
+    },
+    #[command(subcommand)]
+    Checkpoint(CheckpointCmd),
+    #[command(subcommand)]
+    Plugin(PluginCmd),
+    Events {
+        #[arg(long)]
+        since: Option<String>,
+        #[arg(long)]
+        until: Option<String>,
+        #[arg(short = 'f', long)]
+        filter: Vec<String>,
+        #[arg(long)]
+        format: Option<String>,
+    },
+    Login {
+        #[arg(short = 'u', long)]
+        username: Option<String>,
+        #[arg(short = 'p', long)]
+        password: Option<String>,
+        #[arg(long = "password-stdin")]
+        password_stdin: bool,
+        server: Option<String>,
+    },
+    Logout {
+        server: Option<String>,
+    },
+    #[command(subcommand)]
+    Swarm(crate::swarm_cli::SwarmCmd),
+    #[command(subcommand)]
+    Node(crate::swarm_cli::NodeCmd),
+    #[command(subcommand)]
+    Service(crate::swarm_cli::ServiceCmd),
+    #[command(subcommand)]
+    Secret(crate::swarm_cli::SecretCmd),
+    #[command(subcommand)]
+    Config(crate::swarm_cli::SecretCmd),
+    #[command(subcommand)]
+    Stack(crate::stack::StackCmd),
+    #[command(subcommand)]
+    Network(NetworkCmd),
+    #[command(subcommand)]
+    Volume(VolumeCmd),
+    #[command(subcommand)]
+    System(SystemCmd),
+    #[command(name = "container-prune", hide = true)]
+    ContainerPrune {
+        #[arg(short = 'f', long)]
+        force: bool,
+    },
+    #[command(name = "image-prune", hide = true)]
+    ImagePrune {
+        #[arg(short = 'a', long)]
+        all: bool,
+        #[arg(short = 'f', long)]
+        force: bool,
+    },
+}
+
+fn rewrite_args(mut args: Vec<String>) -> Vec<String> {
+    if args.len() < 3 {
+        return args;
+    }
+    let group = args[1].clone();
+    let sub = args[2].clone();
+    let (group, sub) = (group.as_str(), sub.as_str());
+    let mapped: Option<&str> = match (group, sub) {
+        ("container", "ls" | "list" | "ps") => Some("ps"),
+        ("container", "rm" | "remove") => Some("rm"),
+        ("container", "prune") => Some("container-prune"),
+        ("container", "inspect") => Some("inspect"),
+        ("container", s) if [
+            "run", "create", "start", "stop", "restart", "kill", "logs", "exec", "wait", "pause", "unpause", "rename",
+            "port", "top", "stats", "attach", "cp", "diff", "commit", "export",
+        ].contains(&s) => Some(s),
+        ("image", "ls" | "list") => Some("images"),
+        ("image", "rm" | "remove") => Some("rmi"),
+        ("image", "prune") => Some("image-prune"),
+        ("image", "inspect") => Some("inspect"),
+        ("image", s) if ["pull", "push", "tag", "save", "load", "import", "history", "build"].contains(&s) => Some(s),
+        ("builder", "build") | ("buildx", "build") => Some("build"),
+        _ => None,
+    };
+    if let Some(m) = mapped {
+        let is_inspect = m == "inspect";
+        args.remove(1);
+        args[1] = m.to_string();
+        if is_inspect {
+            args.insert(2, format!("--type={}", group));
+        }
+    }
+    args
+}
+
+pub fn prog() -> String {
+    std::env::args()
+        .next()
+        .and_then(|a| std::path::Path::new(&a).file_name().map(|f| f.to_string_lossy().to_string()))
+        .unwrap_or_else(|| "fdock".into())
+}
+
+fn exit_on_closed_stdout() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let msg = info.payload().downcast_ref::<String>().map(String::as_str).or_else(|| info.payload().downcast_ref::<&str>().copied()).unwrap_or_default();
+        if msg.starts_with("failed printing to std") && msg.contains("Broken pipe") {
+            std::process::exit(128 + libc::SIGPIPE);
+        }
+        default(info);
+    }));
+}
+
+pub fn main() -> i32 {
+    exit_on_closed_stdout();
+    let args = rewrite_args(std::env::args().collect());
+    let cli = match Cli::try_parse_from(&args) {
+        Ok(c) => c,
+        Err(e) => {
+            let code = match e.kind() {
+                clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion => 0,
+                _ => 125,
+            };
+            let _ = e.print();
+            return code;
+        }
+    };
+    let is_run = matches!(cli.cmd, Cmd::Run(_) | Cmd::Create(_));
+    ops::restore_after_boot();
+    let _ = crate::swarm::ensure_daemon();
+    match dispatch(cli.cmd) {
+        Ok(code) => code,
+        Err(e) => {
+            let code = if is_run { runtime::exit_code_of(&e) } else { 1 };
+            let msg = runtime::error_message(&e);
+            if e.downcast_ref::<ClientError>().is_some() {
+                eprintln!("{}", msg);
+            } else if is_run {
+                eprintln!("{}: Error response from daemon: {}", prog(), msg);
+                eprintln!("\nRun '{} run --help' for more information", prog());
+            } else {
+                eprintln!("Error response from daemon: {}", msg);
+            }
+            code
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct ClientError(pub String);
+
+impl std::fmt::Display for ClientError {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl std::error::Error for ClientError {}
+
+pub fn client_err(msg: impl Into<String>) -> anyhow::Error {
+    anyhow::Error::new(ClientError(msg.into()))
+}
+
+fn read_kv_file(path: &str) -> Result<Vec<String>> {
+    let s = std::fs::read_to_string(path).with_context(|| format!("open {}", path))?;
+    Ok(s.lines()
+        .map(|l| l.trim())
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(String::from)
+        .collect())
+}
+
+fn parse_labels(list: &[String]) -> BTreeMap<String, String> {
+    list.iter()
+        .map(|l| match l.split_once('=') {
+            Some((k, v)) => (k.to_string(), v.to_string()),
+            None => (l.clone(), String::new()),
+        })
+        .collect()
+}
+
+pub fn create_opts(a: &CreateArgs) -> Result<CreateOpts> {
+    let mut o = CreateOpts::default();
+    let image = a.args.first().ok_or_else(|| anyhow!("\"run\" requires at least 1 argument"))?.clone();
+    let cmd: Vec<String> = a.args[1..].to_vec();
+    o.spec.image = image;
+    o.cmd = if cmd.is_empty() { None } else { Some(cmd) };
+    o.entrypoint = a.entrypoint.as_ref().map(|e| if e.is_empty() { vec![] } else { vec![e.clone()] });
+    let mut env = Vec::new();
+    for f in &a.env_file {
+        env.extend(read_kv_file(f)?);
+    }
+    env.extend(a.env.iter().cloned());
+    o.env = env;
+    o.volumes = a.volume.clone();
+    o.mounts = a.mount.clone();
+    o.tmpfs = a.tmpfs.clone();
+    o.publish = a.publish.clone();
+    o.expose = a.expose.clone();
+    o.workdir = a.workdir.clone();
+    o.user = a.user.clone();
+    o.name = a.name.clone();
+    o.pull = a.pull.clone();
+    o.platform = a.platform.clone();
+    let s = &mut o.spec;
+    s.tty = a.tty;
+    s.open_stdin = a.interactive;
+    s.stdin_once = a.interactive && !a.detach;
+    s.auto_remove = a.rm;
+    s.hostname = a.hostname.clone().unwrap_or_default();
+    s.domainname = a.domainname.clone().unwrap_or_default();
+    let nets: Vec<String> = a.network.iter().map(|n| if n == "default" { network::DEFAULT_NETWORK.to_string() } else { n.clone() }).collect();
+    s.network = nets.first().cloned().unwrap_or_default();
+    s.network_aliases = a.network_alias.clone();
+    s.ip = a.ip.clone().unwrap_or_default();
+    s.ip6 = a.ip6.clone().unwrap_or_default();
+    s.mac_address = a.mac_address.clone().unwrap_or_default();
+    s.extra_networks = nets.iter().skip(1).map(|n| container::NetAttach { name: n.clone(), ..Default::default() }).collect();
+    s.dns = a.dns.clone();
+    s.dns_search = a.dns_search.clone();
+    s.extra_hosts = a.add_host.iter().map(|h| h.replacen('=', ":", 1)).collect();
+    s.memory = a.memory.as_deref().map(util::parse_bytes).transpose()?.unwrap_or(0);
+    s.memory_swap = match a.memory_swap.as_deref() {
+        Some("-1") => -1,
+        Some(v) => util::parse_bytes(v)?,
+        None => 0,
+    };
+    s.memory_reservation = a.memory_reservation.as_deref().map(util::parse_bytes).transpose()?.unwrap_or(0);
+    s.nano_cpus = a.cpus.map(|c| (c * 1e9) as i64).unwrap_or(0);
+    s.cpu_shares = a.cpu_shares.unwrap_or(0);
+    s.cpu_quota = a.cpu_quota.unwrap_or(0);
+    s.cpu_period = a.cpu_period.unwrap_or(0);
+    s.cpuset_cpus = a.cpuset_cpus.clone().unwrap_or_default();
+    s.pids_limit = a.pids_limit.unwrap_or(0);
+    s.privileged = a.privileged;
+    s.cap_add = a.cap_add.clone();
+    s.cap_drop = a.cap_drop.clone();
+    s.security_opt = a.security_opt.clone();
+    s.read_only = a.read_only;
+    if let Some(r) = &a.restart {
+        let (name, max) = r.split_once(':').unwrap_or((r, "0"));
+        if !["no", "always", "unless-stopped", "on-failure"].contains(&name) {
+            bail!("invalid restart policy {}", r);
+        }
+        if a.rm && name != "no" {
+            bail!("Conflicting options: --restart and --rm");
+        }
+        s.restart_policy = name.into();
+        s.restart_max = max.parse().unwrap_or(0);
+    }
+    s.shm_size = a.shm_size.as_deref().map(util::parse_bytes).transpose()?.unwrap_or(0);
+    s.init = a.init;
+    s.ulimits = a.ulimit.clone();
+    s.sysctls = parse_labels(&a.sysctl);
+    s.devices = a.device.clone();
+    s.group_add = a.group_add.clone();
+    s.ipc_mode = a.ipc.clone().unwrap_or_default();
+    s.pid_mode = a.pid.clone().unwrap_or_default();
+    s.uts_mode = a.uts.clone().unwrap_or_default();
+    s.log_driver = a.log_driver.clone().unwrap_or_default();
+    s.log_opts = parse_labels(&a.log_opt);
+    s.volumes_from = a.volumes_from.clone();
+    s.volume_driver = a.volume_driver.clone().unwrap_or_default();
+    s.links = a.link.clone();
+    let mut labels = Vec::new();
+    for f in &a.label_file {
+        labels.extend(read_kv_file(f)?);
+    }
+    labels.extend(a.label.iter().cloned());
+    s.labels = parse_labels(&labels);
+    if a.no_healthcheck {
+        s.healthcheck = Some(crate::health::HealthConfig { test: vec!["NONE".into()], ..Default::default() });
+    } else if a.health_cmd.is_some() || a.health_interval.is_some() || a.health_timeout.is_some() || a.health_retries.is_some() || a.health_start_period.is_some() {
+        let d = |v: &Option<String>| -> Result<i64> { v.as_deref().map(crate::health::parse_duration).transpose().map(|x| x.unwrap_or(0)) };
+        s.healthcheck = Some(crate::health::HealthConfig {
+            test: a.health_cmd.as_ref().map(|c| vec!["CMD-SHELL".to_string(), c.clone()]).unwrap_or_default(),
+            interval: d(&a.health_interval)?,
+            timeout: d(&a.health_timeout)?,
+            retries: a.health_retries.unwrap_or(0),
+            start_period: d(&a.health_start_period)?,
+        });
+    }
+    s.stop_signal = a.stop_signal.clone().unwrap_or_default();
+    s.stop_timeout = a.stop_timeout;
+    s.publish_all = a.publish_all;
+    Ok(o)
+}
+
+static PROXY_PID: AtomicI32 = AtomicI32::new(0);
+
+fn run_attached(c: &Container, stdin: bool, sig_proxy: bool) -> Result<i32> {
+    let tty = c.spec.tty;
+    let raw = if tty && stdin { term::RawMode::enable(0) } else { None };
+    let mut h = shim::spawn(&c.id, Some(shim::AttachIo { stdin, tty }), 0, None)?;
+    match h.wait_started() {
+        shim::Started::Ok(pid) => {
+            if tty {
+                term::forward_winch(h.shim_pid);
+            } else if sig_proxy {
+                PROXY_PID.store(pid, Ordering::SeqCst);
+                term::forward_signals(&PROXY_PID);
+            }
+        }
+        shim::Started::Err(code, msg) => {
+            drop(raw);
+            return Err(anyhow!(msg).context(ExitCodeHint(code)));
+        }
+    }
+    let code = h.wait_exit();
+    drop(raw);
+    unsafe {
+        let mut st = 0;
+        libc::waitpid(h.shim_pid, &mut st, libc::WNOHANG);
+    }
+    Ok(code.unwrap_or(125))
+}
+
+fn cmd_run(a: CreateArgs, start: bool) -> Result<i32> {
+    let opts = create_opts(&a)?;
+    let mut stderr = std::io::stderr();
+    let c = ops::create(opts, &mut stderr)?;
+    if let Some(f) = &a.cidfile {
+        std::fs::write(f, &c.id)?;
+    }
+    if !start {
+        println!("{}", c.id);
+        return Ok(0);
+    }
+    if a.detach {
+        ops::start_detached(&c)?;
+        println!("{}", c.id);
+        return Ok(0);
+    }
+    run_attached(&c, a.interactive, a.sig_proxy)
+}
+
+fn each<F: FnMut(&Container) -> Result<()>>(names: &[String], mut f: F) -> Result<i32> {
+    let mut code = 0;
+    for n in names {
+        match container::find(n).and_then(|c| f(&c)) {
+            Ok(()) => {}
+            Err(e) => {
+                eprintln!("Error response from daemon: {}", runtime::error_message(&e));
+                code = 1;
+            }
+        }
+    }
+    Ok(code)
+}
+
+fn ps_row(c: &Container, no_trunc: bool) -> Value {
+    let cmd = c.command_line();
+    let cmd = if !no_trunc && cmd.chars().count() > 20 {
+        format!("{}…", cmd.chars().take(19).collect::<String>())
+    } else {
+        cmd
+    };
+    let created = util::rfc3339(c.created);
+    let created_at = format!("{} {} +0000 UTC", &created[..10], &created[11..19]);
+    let labels = c.spec.labels.iter().map(|(k, v)| format!("{}={}", k, v)).collect::<Vec<_>>().join(",");
+    let state = if c.running() && c.state.paused { "paused".to_string() } else { c.state.status.clone() };
+    json!({
+        "ID": if no_trunc { c.id.clone() } else { c.id[..12].to_string() },
+        "Image": c.spec.image,
+        "Command": format!("\"{}\"", cmd),
+        "CreatedAt": created_at,
+        "RunningFor": util::ago(c.created),
+        "Ports": c.ports_string(),
+        "Status": c.status_string(),
+        "State": state,
+        "Size": util::human_size(util::dir_size(&c.upper())),
+        "Names": c.name,
+        "Labels": labels,
+        "Mounts": c.spec.mounts.iter().map(|m| if m.kind == "volume" { m.name[..m.name.len().min(15)].to_string() } else { m.source.clone() }).collect::<Vec<_>>().join(","),
+        "Networks": c.network_names().join(","),
+        "LocalVolumes": c.spec.mounts.iter().filter(|m| m.kind == "volume").count().to_string(),
+    })
+}
+
+fn container_matches(c: &Container, filters: &[String]) -> bool {
+    filters.iter().all(|f| {
+        let (k, v) = f.split_once('=').unwrap_or((f, ""));
+        match k {
+            "status" => c.state.status == v || (v == "paused" && c.state.paused),
+            "name" => c.name.contains(v.trim_start_matches('/')),
+            "id" => c.id.starts_with(v),
+            "label" => match v.split_once('=') {
+                Some((lk, lv)) => c.spec.labels.get(lk).map(|x| x == lv).unwrap_or(false),
+                None => c.spec.labels.contains_key(v),
+            },
+            "ancestor" => c.spec.image == v || c.spec.image_id.contains(v) || image::resolve(v).ok().flatten().as_deref() == Some(&c.spec.image_id),
+            "exited" => c.state.status == "exited" && c.state.exit_code.to_string() == v,
+            "network" => c.on_network(v),
+            "volume" => c.spec.mounts.iter().any(|m| m.name == v || m.destination == v),
+            _ => true,
+        }
+    })
+}
+
+const PS_HEADERS: [(&str, &str); 14] = [
+    ("ID", "CONTAINER ID"),
+    ("Image", "IMAGE"),
+    ("Command", "COMMAND"),
+    ("CreatedAt", "CREATED AT"),
+    ("RunningFor", "CREATED"),
+    ("Ports", "PORTS"),
+    ("Status", "STATUS"),
+    ("State", "STATE"),
+    ("Size", "SIZE"),
+    ("Names", "NAMES"),
+    ("Labels", "LABELS"),
+    ("Mounts", "MOUNTS"),
+    ("Networks", "NETWORKS"),
+    ("LocalVolumes", "LOCAL VOLUMES"),
+];
+
+#[allow(clippy::too_many_arguments)]
+fn cmd_ps(all: bool, quiet: bool, no_trunc: bool, latest: bool, last: Option<usize>, size: bool, filter: Vec<String>, fmt: Option<String>) -> Result<i32> {
+    let mut list: Vec<Container> = container::list_all()?
+        .into_iter()
+        .filter(|c| !crate::managed::is_internal(c))
+        .filter(|c| all || latest || last.is_some() || c.running() || c.state.status == "restarting")
+        .filter(|c| container_matches(c, &filter))
+        .collect();
+    if latest {
+        list.truncate(1);
+    }
+    if let Some(n) = last {
+        list.truncate(n);
+    }
+    if quiet {
+        for c in &list {
+            println!("{}", if no_trunc { &c.id[..] } else { c.short_id() });
+        }
+        return Ok(0);
+    }
+    let rows: Vec<Value> = list.iter().map(|c| ps_row(c, no_trunc)).collect();
+    let default = if size {
+        "table {{.ID}}\t{{.Image}}\t{{.Command}}\t{{.RunningFor}}\t{{.Status}}\t{{.Ports}}\t{{.Names}}\t{{.Size}}"
+    } else {
+        "table {{.ID}}\t{{.Image}}\t{{.Command}}\t{{.RunningFor}}\t{{.Status}}\t{{.Ports}}\t{{.Names}}"
+    };
+    let f = fmt.unwrap_or_else(|| default.to_string());
+    let f = if f == "table" { default.to_string() } else { f };
+    print!("{}", format::render_list(&f, &rows, &PS_HEADERS)?);
+    Ok(0)
+}
+
+fn image_rows(all_tags: bool, no_trunc: bool, digests: bool, repo: Option<&str>, filters: &[String]) -> Result<Vec<Value>> {
+    let mut rows = Vec::new();
+    let dangling_only = filters.iter().any(|f| f == "dangling=true");
+    for img in image::list()?.into_iter().filter(|i| i.listed()) {
+        let id = if no_trunc { img.display_id().to_string() } else { img.short_id().to_string() };
+        let created = img.created_nanos();
+        let size = util::human_size(img.meta.size);
+        let mut entries: Vec<(String, String)> = img
+            .tags
+            .iter()
+            .map(|t| {
+                let (r, tag) = t.rsplit_once(':').unwrap_or((t, "<none>"));
+                (r.to_string(), tag.to_string())
+            })
+            .collect();
+        if entries.is_empty() {
+            entries.push(("<none>".into(), "<none>".into()));
+        }
+        for (r, t) in entries {
+            if dangling_only && r != "<none>" {
+                continue;
+            }
+            if let Some(want) = repo {
+                let (wr, wt) = want.rsplit_once(':').unwrap_or((want, ""));
+                if r != wr || (!wt.is_empty() && t != wt) {
+                    continue;
+                }
+            }
+            let digest = img
+                .meta
+                .repo_digests
+                .iter()
+                .find(|d| d.starts_with(&format!("{}@", r)))
+                .and_then(|d| d.split_once('@').map(|(_, x)| x.to_string()))
+                .unwrap_or_else(|| "<none>".into());
+            rows.push(json!({
+                "Repository": r,
+                "Tag": t,
+                "ID": id,
+                "Digest": digest,
+                "CreatedSince": if created == 0 { "N/A".to_string() } else { util::ago(created) },
+                "CreatedAt": util::rfc3339(created),
+                "Size": size,
+                "VirtualSize": size,
+                "Containers": "N/A",
+            }));
+        }
+        let _ = all_tags;
+    }
+    let _ = digests;
+    Ok(rows)
+}
+
+const IMG_HEADERS: [(&str, &str); 8] = [
+    ("Repository", "REPOSITORY"),
+    ("Tag", "TAG"),
+    ("ID", "IMAGE ID"),
+    ("Digest", "DIGEST"),
+    ("CreatedSince", "CREATED"),
+    ("CreatedAt", "CREATED AT"),
+    ("Size", "SIZE"),
+    ("Containers", "CONTAINERS"),
+];
+
+pub fn json_pretty(v: &Value) -> String {
+    let mut buf = Vec::new();
+    let fmt = serde_json::ser::PrettyFormatter::with_indent(b"    ");
+    let mut ser = serde_json::Serializer::with_formatter(&mut buf, fmt);
+    serde::Serialize::serialize(v, &mut ser).expect("serialize json");
+    String::from_utf8(buf).expect("utf8 json")
+}
+
+fn cmd_inspect(names: Vec<String>, fmt: Option<String>, kind: Option<String>, size: bool) -> Result<i32> {
+    let mut out = Vec::new();
+    let mut code = 0;
+    for n in &names {
+        let k = kind.as_deref().unwrap_or("");
+        let found: Option<Value> = (|| -> Option<Value> {
+            if k.is_empty() || k == "container" {
+                if let Ok(c) = container::find(n) {
+                    let mut v = inspect::container(&c);
+                    if size {
+                        inspect::add_size(&c, &mut v);
+                    }
+                    return Some(v);
+                }
+            }
+            if k.is_empty() || k == "image" {
+                if let Ok(Some(id)) = image::resolve(n) {
+                    if let Ok(img) = image::load(&id) {
+                        return Some(inspect::image(&img));
+                    }
+                }
+            }
+            if k.is_empty() || k == "network" {
+                if let Ok(nw) = network::find(n) {
+                    return Some(inspect::network(&nw));
+                }
+            }
+            if k.is_empty() || k == "volume" {
+                if let Some(v) = ops::list_volumes().into_iter().find(|v| &v.name == n) {
+                    return Some(inspect::volume(&v));
+                }
+            }
+            None
+        })();
+        match found {
+            Some(v) => out.push(v),
+            None => {
+                eprintln!("Error: No such object: {}", n);
+                code = 1;
+            }
+        }
+    }
+    print_inspect(&out, fmt.as_deref())?;
+    Ok(code)
+}
+
+pub fn print_inspect(items: &[Value], fmt: Option<&str>) -> Result<()> {
+    match fmt {
+        Some(f) => {
+            let tpl = format::Template::new(f)?;
+            for v in items {
+                println!("{}", tpl.render(v)?);
+            }
+        }
+        None => println!("{}", json_pretty(&Value::Array(items.to_vec()))),
+    }
+    Ok(())
+}
+
+fn cmd_logs(name: &str, follow: bool, tail: Option<String>, timestamps: bool, since: Option<String>, until: Option<String>) -> Result<i32> {
+    let c = container::find(name)?;
+    if c.spec.log_driver == "none" {
+        bail!("configured logging driver does not support reading");
+    }
+    let parse_time = |s: &str| -> Option<i128> {
+        if let Some(t) = util::parse_rfc3339(s) {
+            return Some(t);
+        }
+        let (num, unit) = s.split_at(s.find(|ch: char| !ch.is_ascii_digit()).unwrap_or(s.len()));
+        let n: i128 = num.parse().ok()?;
+        let mult: i128 = match unit {
+            "s" | "" => 1,
+            "m" => 60,
+            "h" => 3600,
+            "d" => 86400,
+            _ => return None,
+        };
+        if unit.is_empty() {
+            return Some(n * 1_000_000_000);
+        }
+        Some(util::now_nanos() - n * mult * 1_000_000_000)
+    };
+    let opts = logs::ReadOpts {
+        follow,
+        tail: tail.filter(|t| t != "all").and_then(|t| t.parse().ok()),
+        since: since.as_deref().and_then(parse_time),
+        until: until.as_deref().and_then(parse_time),
+        timestamps,
+    };
+    let id = c.id.clone();
+    let stdout = std::io::stdout();
+    let stderr = std::io::stderr();
+    logs::read(
+        &c.log_path(),
+        &opts,
+        || Container::load(&id).map(|c| c.running() || c.state.status == "restarting").unwrap_or(false),
+        |e, data| {
+            let r = if e.stream == "stderr" {
+                stderr.lock().write_all(data)
+            } else {
+                let mut l = stdout.lock();
+                l.write_all(data).and_then(|_| l.flush())
+            };
+            r.is_ok()
+        },
+    )?;
+    Ok(0)
+}
+
+fn cmd_attach(name: &str, no_stdin: bool) -> Result<i32> {
+    let c = container::find(name)?;
+    if !c.running() {
+        bail!("You cannot attach to a stopped container, start it first");
+    }
+    let code = attach_socket(&c, !no_stdin && c.spec.open_stdin)?;
+    Ok(code)
+}
+
+fn attach_socket(c: &Container, stdin: bool) -> Result<i32> {
+    use std::io::Read;
+    use std::os::unix::net::UnixStream;
+    let mut s = UnixStream::connect(shim::attach_socket_path(c)).context("attach to container monitor")?;
+    s.write_all(format!("{}\n", json!({"stdin": stdin, "stdout": true, "stderr": true})).as_bytes())?;
+    let tty = c.spec.tty;
+    let raw = if tty && stdin { term::RawMode::enable(0) } else { None };
+    let mut reader = s.try_clone()?;
+    if stdin {
+        let mut w = s.try_clone()?;
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 4096];
+            let mut prev_ctrl_p = false;
+            loop {
+                let n = match std::io::stdin().read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => n,
+                };
+                for &b in &buf[..n] {
+                    if prev_ctrl_p && b == 0x11 {
+                        let _ = w.shutdown(std::net::Shutdown::Both);
+                        return;
+                    }
+                    prev_ctrl_p = b == 0x10;
+                }
+                if w.write_all(&buf[..n]).is_err() {
+                    break;
+                }
+            }
+            let _ = w.shutdown(std::net::Shutdown::Write);
+        });
+    }
+    let mut out = std::io::stdout();
+    let mut err = std::io::stderr();
+    if tty {
+        let _ = std::io::copy(&mut reader, &mut out);
+    } else {
+        let mut hdr = [0u8; 8];
+        while reader.read_exact(&mut hdr).is_ok() {
+            let len = u32::from_be_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]) as usize;
+            let mut data = vec![0u8; len];
+            if reader.read_exact(&mut data).is_err() {
+                break;
+            }
+            if hdr[0] == 2 {
+                let _ = err.write_all(&data);
+            } else {
+                let _ = out.write_all(&data);
+                let _ = out.flush();
+            }
+        }
+    }
+    drop(raw);
+    let code = ops::wait_stopped(&c.id, std::time::Duration::from_millis(500)).map(|c| c.state.exit_code).unwrap_or(0);
+    Ok(code)
+}
+
+fn cmd_start(names: Vec<String>, attach: bool, interactive: bool) -> Result<i32> {
+    if attach || interactive {
+        let c = container::find(&names[0])?;
+        if c.running() {
+            return attach_socket(&c, interactive);
+        }
+        return run_attached(&c, interactive && c.spec.open_stdin, true);
+    }
+    each(&names, |c| {
+        ops::start_detached(c)?;
+        println!("{}", names.iter().find(|n| c.id.starts_with(n.as_str()) || &c.name == *n).cloned().unwrap_or_else(|| c.name.clone()));
+        Ok(())
+    })
+}
+
+fn cmd_images(quiet: bool, no_trunc: bool, digests: bool, filter: Vec<String>, fmt: Option<String>, repo: Option<String>, all: bool) -> Result<i32> {
+    let rows = image_rows(all, no_trunc, digests, repo.as_deref(), &filter)?;
+    if quiet {
+        let mut seen = Vec::new();
+        for r in rows {
+            let id = r["ID"].as_str().unwrap_or_default().to_string();
+            if !seen.contains(&id) {
+                println!("{}", id);
+                seen.push(id);
+            }
+        }
+        return Ok(0);
+    }
+    let default = if digests {
+        "table {{.Repository}}\t{{.Tag}}\t{{.Digest}}\t{{.ID}}\t{{.CreatedSince}}\t{{.Size}}"
+    } else {
+        "table {{.Repository}}\t{{.Tag}}\t{{.ID}}\t{{.CreatedSince}}\t{{.Size}}"
+    };
+    let f = fmt.unwrap_or_else(|| default.into());
+    print!("{}", format::render_list(&f, &rows, &IMG_HEADERS)?);
+    Ok(0)
+}
+
+fn containers_using(image_id: &str) -> Vec<Container> {
+    container::list_all().unwrap_or_default().into_iter().filter(|c| c.spec.image_id == image_id).collect()
+}
+
+fn cmd_rmi(names: Vec<String>, force: bool) -> Result<i32> {
+    let mut code = 0;
+    for n in names {
+        let res = (|| -> Result<()> {
+            let id = image::resolve(&n)?.ok_or_else(|| anyhow!("No such image: {}", n))?;
+            let img = image::load(&id)?;
+            let by_tag = crate::reference::Reference::parse(&n).ok().and_then(|r| r.tagged_key()).filter(|k| img.tags.contains(k));
+            if let Some(tag) = &by_tag {
+                if img.tags.len() > 1 {
+                    image::untag(tag)?;
+                    println!("Untagged: {}", tag);
+                    return Ok(());
+                }
+            } else if img.tags.len() > 1 && !force {
+                bail!("conflict: unable to delete {} (must be forced) - image is referenced in multiple repositories", img.short_id());
+            }
+            let users = containers_using(&id);
+            if !users.is_empty() && !force {
+                let c = &users[0];
+                bail!(
+                    "conflict: unable to remove repository reference \"{}\" (must force) - container {} is using its referenced image {}",
+                    n,
+                    c.short_id(),
+                    img.short_id()
+                );
+            }
+            for t in &img.tags {
+                println!("Untagged: {}", t);
+            }
+            for d in &img.meta.repo_digests {
+                println!("Untagged: {}", d);
+            }
+            if users.is_empty() {
+                image::delete(&id)?;
+                println!("Deleted: {}", img.display_id());
+                image::gc_layers()?;
+            } else {
+                for t in &img.tags {
+                    image::untag(t)?;
+                }
+            }
+            Ok(())
+        })();
+        if let Err(e) = res {
+            eprintln!("Error response from daemon: {}", runtime::error_message(&e));
+            code = 1;
+        }
+    }
+    Ok(code)
+}
+
+pub fn version_json() -> Value {
+    let (arch, _) = image::host_platform();
+    let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default().trim().to_string();
+    json!({
+        "Platform": {"Name": "fdock Engine"},
+        "Components": [{"Name": "Engine", "Version": VERSION, "Details": {"ApiVersion": API_VERSION, "Arch": arch, "Os": "linux", "KernelVersion": kernel, "MinAPIVersion": "1.24", "Experimental": "true"}}],
+        "Experimental": true,
+        "Version": VERSION,
+        "ApiVersion": API_VERSION,
+        "MinAPIVersion": "1.24",
+        "GitCommit": "fdock",
+        "GoVersion": "rust",
+        "Os": "linux",
+        "Arch": arch,
+        "KernelVersion": kernel,
+        "BuildTime": "",
+    })
+}
+
+pub fn info_json() -> Value {
+    let all = container::list_all().unwrap_or_default();
+    let running = all.iter().filter(|c| c.running() && !c.state.paused).count();
+    let paused = all.iter().filter(|c| c.running() && c.state.paused).count();
+    let images = image::list().map(|l| l.len()).unwrap_or(0);
+    let (arch, _) = image::host_platform();
+    let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default().trim().to_string();
+    let hostname = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default().trim().to_string();
+    let os = std::fs::read_to_string("/etc/os-release")
+        .unwrap_or_default()
+        .lines()
+        .find_map(|l| l.strip_prefix("PRETTY_NAME=").map(|v| v.trim_matches('"').to_string()))
+        .unwrap_or_else(|| "Linux".into());
+    let ncpu = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
+    json!({
+        "ID": util::random_id_stable("fdock", &hostname),
+        "Containers": all.len(),
+        "ContainersRunning": running,
+        "ContainersPaused": paused,
+        "ContainersStopped": all.len() - running - paused,
+        "Images": images,
+        "Driver": "overlay2",
+        "DriverStatus": [["Backing Filesystem", "native"], ["Supports d_type", "true"]],
+        "Plugins": {"Volume": ["local"], "Network": ["bridge", "host", "null"], "Log": ["json-file", "none"]},
+        "MemoryLimit": true,
+        "SwapLimit": true,
+        "CpuCfsPeriod": true,
+        "CpuCfsQuota": true,
+        "CPUShares": true,
+        "CPUSet": true,
+        "PidsLimit": true,
+        "IPv4Forwarding": true,
+        "Debug": false,
+        "NFd": std::fs::read_dir("/proc/self/fd").map(|d| d.count()).unwrap_or(0),
+        "OomKillDisable": false,
+        "NGoroutines": 0,
+        "SystemTime": util::rfc3339(util::now_nanos()),
+        "LoggingDriver": "json-file",
+        "CgroupDriver": "cgroupfs",
+        "CgroupVersion": "2",
+        "NEventsListener": 0,
+        "KernelVersion": kernel,
+        "OperatingSystem": os,
+        "OSVersion": "",
+        "OSType": "linux",
+        "Architecture": std::env::consts::ARCH,
+        "IndexServerAddress": "https://index.docker.io/v1/",
+        "RegistryConfig": {"IndexConfigs": {}, "InsecureRegistryCIDRs": ["127.0.0.0/8"], "Mirrors": []},
+        "NCPU": ncpu,
+        "MemTotal": crate::cgroup::host_memory(),
+        "DockerRootDir": util::root(),
+        "Name": hostname,
+        "Labels": [],
+        "ExperimentalBuild": true,
+        "ServerVersion": VERSION,
+        "Runtimes": {"fdock": {"path": "fdock"}},
+        "DefaultRuntime": "fdock",
+        "Swarm": crate::swarm::info_json(),
+        "LiveRestoreEnabled": true,
+        "Isolation": "",
+        "InitBinary": "docker-init",
+        "SecurityOptions": ["name=seccomp,profile=builtin", "name=cgroupns"],
+        "Warnings": [],
+        "Arch": arch,
+    })
+}
+
+fn cmd_version(fmt: Option<String>) -> Result<i32> {
+    let server = version_json();
+    let v = json!({
+        "Client": {"Version": VERSION, "ApiVersion": API_VERSION, "Os": "linux", "Arch": server["Arch"], "GoVersion": "rust", "GitCommit": "fdock", "Context": "default"},
+        "Server": server,
+    });
+    if let Some(f) = fmt {
+        println!("{}", format::Template::new(&f)?.render(&v)?);
+        return Ok(0);
+    }
+    println!("Client:");
+    println!(" Version:           {}", VERSION);
+    println!(" API version:       {}", API_VERSION);
+    println!(" OS/Arch:           linux/{}", server["Arch"].as_str().unwrap_or_default());
+    println!(" Context:           default\n");
+    println!("Server: fdock Engine (daemonless)");
+    println!(" Engine:");
+    println!("  Version:          {}", VERSION);
+    println!("  API version:      {} (minimum version 1.24)", API_VERSION);
+    println!("  OS/Arch:          linux/{}", server["Arch"].as_str().unwrap_or_default());
+    println!("  Kernel:           {}", server["KernelVersion"].as_str().unwrap_or_default());
+    Ok(0)
+}
+
+fn cmd_info(fmt: Option<String>) -> Result<i32> {
+    let v = info_json();
+    if let Some(f) = fmt {
+        println!("{}", format::Template::new(&f)?.render(&v)?);
+        return Ok(0);
+    }
+    println!("Client:\n Version:    {}\n Context:    default\n", VERSION);
+    println!("Server:");
+    println!(" Containers: {}", v["Containers"]);
+    println!("  Running: {}", v["ContainersRunning"]);
+    println!("  Paused: {}", v["ContainersPaused"]);
+    println!("  Stopped: {}", v["ContainersStopped"]);
+    println!(" Images: {}", v["Images"]);
+    println!(" Server Version: {}", VERSION);
+    println!(" Storage Driver: overlay2");
+    println!(" Logging Driver: json-file");
+    println!(" Cgroup Driver: cgroupfs");
+    println!(" Cgroup Version: 2");
+    println!(" Plugins:\n  Volume: local\n  Network: bridge host null\n  Log: json-file none");
+    let sw = crate::swarm::info_json();
+    println!(" Swarm: {}", sw["LocalNodeState"].as_str().unwrap_or("inactive"));
+    if sw["LocalNodeState"] == "active" {
+        let manager = sw["ControlAvailable"].as_bool().unwrap_or(false);
+        println!("  NodeID: {}\n  Is Manager: {}", sw["NodeID"].as_str().unwrap_or_default(), manager);
+        if manager {
+            let c = &sw["Cluster"];
+            let spec = &c["Spec"];
+            let pools: String = c["DefaultAddrPool"].as_array().map(|a| a.iter().filter_map(|p| p.as_str()).map(|p| format!("{}  ", p)).collect()).unwrap_or_default();
+            let secs = |v: &Value| v.as_i64().unwrap_or(0) / 1_000_000_000;
+            println!("  ClusterID: {}\n  Managers: {}\n  Nodes: {}", c["ID"].as_str().unwrap_or_default(), sw["Managers"], sw["Nodes"]);
+            println!("  Default Address Pool: {}\n  SubnetSize: {}", pools, c["SubnetSize"]);
+            if c["DataPathPort"].as_u64().unwrap_or(0) > 0 {
+                println!("  Data Path Port: {}", c["DataPathPort"]);
+            }
+            println!("  Orchestration:\n   Task History Retention Limit: {}", spec["Orchestration"]["TaskHistoryRetentionLimit"].as_i64().unwrap_or(0));
+            println!("  Raft:\n   Snapshot Interval: {}", spec["Raft"]["SnapshotInterval"].as_u64().unwrap_or(0));
+            if let Some(k) = spec["Raft"]["KeepOldSnapshots"].as_u64() {
+                println!("   Number of Old Snapshots to Retain: {}", k);
+            }
+            println!("   Heartbeat Tick: {}\n   Election Tick: {}", spec["Raft"]["HeartbeatTick"].as_u64().unwrap_or(0), spec["Raft"]["ElectionTick"].as_u64().unwrap_or(0));
+            println!("  Dispatcher:\n   Heartbeat Period: {}", util::human_duration(secs(&spec["Dispatcher"]["HeartbeatPeriod"])));
+            println!("  CA Configuration:\n   Expiry Duration: {}\n   Force Rotate: {}", util::human_duration(secs(&spec["CAConfig"]["NodeCertExpiry"])), spec["CAConfig"]["ForceRotate"].as_u64().unwrap_or(0));
+            println!("  Autolock Managers: {}\n  Root Rotation In Progress: {}", spec["EncryptionConfig"]["AutoLockManagers"].as_bool().unwrap_or(false), c["RootRotationInProgress"].as_bool().unwrap_or(false));
+        }
+        println!("  Node Address: {}", sw["NodeAddr"].as_str().unwrap_or_default());
+        let mut managers: Vec<String> = sw["RemoteManagers"].as_array().cloned().unwrap_or_default().iter().filter_map(|m| m["Addr"].as_str().map(String::from)).collect();
+        managers.sort();
+        if !managers.is_empty() {
+            println!("  Manager Addresses:");
+            for m in managers {
+                println!("   {}", m);
+            }
+        }
+    }
+    println!(" Runtimes: fdock\n Default Runtime: fdock\n Init Binary: docker-init");
+    println!(" Security Options:\n  seccomp\n   Profile: builtin\n  cgroupns");
+    println!(" Kernel Version: {}", v["KernelVersion"].as_str().unwrap_or_default());
+    println!(" Operating System: {}", v["OperatingSystem"].as_str().unwrap_or_default());
+    println!(" OSType: linux");
+    println!(" Architecture: {}", v["Architecture"].as_str().unwrap_or_default());
+    println!(" CPUs: {}", v["NCPU"]);
+    println!(" Total Memory: {}", util::human_bytes_binary(v["MemTotal"].as_u64().unwrap_or(0)));
+    println!(" Name: {}", v["Name"].as_str().unwrap_or_default());
+    println!(" Docker Root Dir: {}", util::root().display());
+    println!(" Live Restore Enabled: true");
+    Ok(0)
+}
+
+fn net_io(pid: i32) -> (u64, u64) {
+    let s = std::fs::read_to_string(format!("/proc/{}/net/dev", pid)).unwrap_or_default();
+    let mut rx = 0;
+    let mut tx = 0;
+    for line in s.lines().skip(2) {
+        let (name, rest) = match line.split_once(':') {
+            Some(x) => x,
+            None => continue,
+        };
+        if name.trim() == "lo" {
+            continue;
+        }
+        let f: Vec<u64> = rest.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+        if f.len() >= 9 {
+            rx += f[0];
+            tx += f[8];
+        }
+    }
+    (rx, tx)
+}
+
+pub fn stats_row(c: &Container, prev: Option<(u64, std::time::Instant)>, no_trunc: bool) -> (Value, (u64, std::time::Instant)) {
+    let s = crate::cgroup::stats(&c.id);
+    let now = std::time::Instant::now();
+    let ncpu = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1) as f64;
+    let cpu = match prev {
+        Some((u, t)) => {
+            let dt = now.duration_since(t).as_micros() as f64;
+            if dt > 0.0 {
+                (s.cpu_usage_usec.saturating_sub(u)) as f64 / dt * 100.0
+            } else {
+                0.0
+            }
+        }
+        None => 0.0,
+    };
+    let _ = ncpu;
+    let (rx, tx) = if c.running() { net_io(c.state.pid) } else { (0, 0) };
+    let mem_pct = if s.mem_limit > 0 { s.mem_usage as f64 / s.mem_limit as f64 * 100.0 } else { 0.0 };
+    let v = json!({
+        "Container": if no_trunc { c.id.clone() } else { c.id[..12].to_string() },
+        "ID": if no_trunc { c.id.clone() } else { c.id[..12].to_string() },
+        "Name": c.name,
+        "CPUPerc": format!("{:.2}%", cpu),
+        "MemUsage": format!("{} / {}", util::human_bytes_binary(s.mem_usage), util::human_bytes_binary(s.mem_limit)),
+        "MemPerc": format!("{:.2}%", mem_pct),
+        "NetIO": format!("{} / {}", util::human_size(rx), util::human_size(tx)),
+        "BlockIO": format!("{} / {}", util::human_size(s.io_read), util::human_size(s.io_write)),
+        "PIDs": s.pids.to_string(),
+    });
+    (v, (s.cpu_usage_usec, now))
+}
+
+const STATS_HEADERS: [(&str, &str); 9] = [
+    ("Container", "CONTAINER"),
+    ("ID", "CONTAINER ID"),
+    ("Name", "NAME"),
+    ("CPUPerc", "CPU %"),
+    ("MemUsage", "MEM USAGE / LIMIT"),
+    ("MemPerc", "MEM %"),
+    ("NetIO", "NET I/O"),
+    ("BlockIO", "BLOCK I/O"),
+    ("PIDs", "PIDS"),
+];
+
+fn cmd_stats(all: bool, no_stream: bool, no_trunc: bool, fmt: Option<String>, names: Vec<String>) -> Result<i32> {
+    let pick = || -> Result<Vec<Container>> {
+        Ok(if names.is_empty() {
+            container::list_all()?.into_iter().filter(|c| all || c.running()).collect()
+        } else {
+            names.iter().map(|n| container::find(n)).collect::<Result<Vec<_>>>()?
+        })
+    };
+    let f = fmt.unwrap_or_else(|| "table {{.ID}}\t{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.MemPerc}}\t{{.NetIO}}\t{{.BlockIO}}\t{{.PIDs}}".into());
+    let mut prev: BTreeMap<String, (u64, std::time::Instant)> = BTreeMap::new();
+    for c in pick()? {
+        let (_, p) = stats_row(&c, None, no_trunc);
+        prev.insert(c.id.clone(), p);
+    }
+    loop {
+        std::thread::sleep(std::time::Duration::from_millis(if no_stream { 500 } else { 1000 }));
+        let mut rows = Vec::new();
+        for c in pick()? {
+            let (v, p) = stats_row(&c, prev.get(&c.id).copied(), no_trunc);
+            prev.insert(c.id.clone(), p);
+            rows.push(v);
+        }
+        let out = format::render_list(&f, &rows, &STATS_HEADERS)?;
+        if no_stream {
+            print!("{}", out);
+            return Ok(0);
+        }
+        print!("\x1b[2J\x1b[H{}", out);
+        let _ = std::io::stdout().flush();
+    }
+}
+
+fn cmd_top(name: &str) -> Result<i32> {
+    let c = container::find(name)?;
+    if !c.running() {
+        bail!("container {} is not running", c.id);
+    }
+    let mut rows = vec![vec!["UID".to_string(), "PID".into(), "PPID".into(), "C".into(), "STIME".into(), "TTY".into(), "TIME".into(), "CMD".into()]];
+    let mut pids = crate::cgroup::pids(&c.id);
+    pids.sort();
+    let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
+    let tick = unsafe { libc::sysconf(libc::_SC_CLK_TCK) } as u64;
+    for pid in pids {
+        let status = std::fs::read_to_string(format!("/proc/{}/status", pid)).unwrap_or_default();
+        let field = |k: &str| status.lines().find_map(|l| l.strip_prefix(k).map(|v| v.split_whitespace().next().unwrap_or("").to_string())).unwrap_or_default();
+        let uid = field("Uid:");
+        let user = passwd.lines().find_map(|l| {
+            let p: Vec<&str> = l.split(':').collect();
+            if p.len() > 2 && p[2] == uid { Some(p[0].to_string()) } else { None }
+        }).unwrap_or(uid);
+        let cmd = std::fs::read(format!("/proc/{}/cmdline", pid)).unwrap_or_default();
+        let cmd = String::from_utf8_lossy(&cmd).replace('\0', " ").trim().to_string();
+        let stat = std::fs::read_to_string(format!("/proc/{}/stat", pid)).unwrap_or_default();
+        let fields: Vec<&str> = stat.rsplit_once(')').map(|(_, r)| r.split_whitespace().collect()).unwrap_or_default();
+        let ticks = fields.get(11).and_then(|x| x.parse::<u64>().ok()).unwrap_or(0) + fields.get(12).and_then(|x| x.parse::<u64>().ok()).unwrap_or(0);
+        let secs = ticks / tick.max(1);
+        rows.push(vec![
+            user,
+            pid.to_string(),
+            field("PPid:"),
+            "0".into(),
+            "-".into(),
+            "?".into(),
+            format!("{:02}:{:02}:{:02}", secs / 3600, (secs / 60) % 60, secs % 60),
+            cmd,
+        ]);
+    }
+    print!("{}", format::tabwrite(&rows));
+    Ok(0)
+}
+
+fn cmd_plugin(cmd: PluginCmd) -> Result<i32> {
+    use crate::managed;
+    match cmd {
+        PluginCmd::Install { grant, alias, disable, remote, settings } => {
+            let privs = managed::fetch_privileges(&remote)?;
+            if !privs.is_empty() && !grant {
+                println!("Plugin \"{}\" is requesting the following privileges:", remote);
+                for p in &privs {
+                    let vals: Vec<String> = p["Value"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+                    println!(" - {}: [{}]", p["Name"].as_str().unwrap_or_default(), vals.join(" "));
+                }
+                print!("Do you grant the above permissions? [y/N] ");
+                std::io::stdout().flush()?;
+                let mut ans = String::new();
+                std::io::stdin().read_line(&mut ans)?;
+                if !matches!(ans.trim(), "y" | "Y" | "yes") {
+                    bail!("plugin privileges have not been granted");
+                }
+            }
+            let mut out = std::io::stdout();
+            let p = managed::install(&remote, alias.as_deref(), &settings, &mut out)?;
+            if !disable {
+                managed::enable(&p.name, std::time::Duration::from_secs(30))?;
+            }
+            println!("Installed plugin {}", remote);
+            Ok(0)
+        }
+        PluginCmd::Create { name, context } => {
+            let p = managed::create(&name, std::path::Path::new(&context))?;
+            println!("{}", p.name);
+            Ok(0)
+        }
+        PluginCmd::Enable { timeout, name } => {
+            managed::enable(&name, std::time::Duration::from_secs(timeout))?;
+            println!("{}", name);
+            Ok(0)
+        }
+        PluginCmd::Disable { force, name } => {
+            managed::disable(&name, force)?;
+            println!("{}", name);
+            Ok(0)
+        }
+        PluginCmd::Rm { force, names } => {
+            let mut code = 0;
+            for n in names {
+                match managed::remove(&n, force) {
+                    Ok(()) => println!("{}", n),
+                    Err(e) => {
+                        eprintln!("Error response from daemon: {:#}", e);
+                        code = 1;
+                    }
+                }
+            }
+            Ok(code)
+        }
+        PluginCmd::Ls { quiet, no_trunc, format: fmt, filter } => {
+            let rows: Vec<Value> = managed::list()
+                .into_iter()
+                .filter(|p| filter.iter().all(|f| match f.split_once('=') {
+                    Some(("enabled", v)) => p.enabled.to_string() == v,
+                    Some(("capability", v)) => p.config["Interface"]["Types"].as_array().map(|a| a.iter().any(|t| t.as_str().map(|t| t.to_lowercase().contains(&v.to_lowercase())).unwrap_or(false))).unwrap_or(false),
+                    _ => true,
+                }))
+                .map(|p| json!({
+                    "ID": if no_trunc { p.id.clone() } else { p.id[..12].to_string() },
+                    "Name": p.short_name(),
+                    "Description": p.config["Description"].as_str().unwrap_or_default(),
+                    "Enabled": p.enabled.to_string(),
+                    "PluginReference": p.reference,
+                }))
+                .collect();
+            if quiet {
+                for r in rows {
+                    println!("{}", r["ID"].as_str().unwrap_or_default());
+                }
+                return Ok(0);
+            }
+            let f = fmt.unwrap_or_else(|| "table {{.ID}}\t{{.Name}}\t{{.Description}}\t{{.Enabled}}".into());
+            print!("{}", format::render_list(&f, &rows, &[("ID", "ID"), ("Name", "NAME"), ("Description", "DESCRIPTION"), ("Enabled", "ENABLED"), ("PluginReference", "PLUGIN REFERENCE")])?);
+            Ok(0)
+        }
+        PluginCmd::Inspect { format: fmt, names } => {
+            let mut out = Vec::new();
+            let mut code = 0;
+            for n in names {
+                match managed::find(&n) {
+                    Ok(p) => out.push(managed::inspect(&p)),
+                    Err(e) => {
+                        eprintln!("Error: {}", e);
+                        code = 1;
+                    }
+                }
+            }
+            print_inspect(&out, fmt.as_deref())?;
+            Ok(code)
+        }
+        PluginCmd::Set { name, settings } => {
+            managed::set(&name, &settings)?;
+            Ok(0)
+        }
+        PluginCmd::Push { name } => {
+            managed::push(&name, &mut std::io::stdout())?;
+            Ok(0)
+        }
+    }
+}
+
+fn cmd_network(cmd: NetworkCmd) -> Result<i32> {
+    match cmd {
+        NetworkCmd::Create { driver, subnet, gateway, internal, ipv6, ipam_driver, label, opt, attachable, ingress, name } => {
+            let n = network::create(&name, network::CreateNet { subnets: subnet, gateways: gateway, internal, ipv6, labels: parse_labels(&label), driver, options: parse_labels(&opt), ipam_driver: ipam_driver.unwrap_or_default(), attachable, ingress })?;
+            println!("{}", n.id);
+            Ok(0)
+        }
+        NetworkCmd::Ls { quiet, format: fmt, filter, no_trunc } => {
+            let rows: Vec<Value> = network::list()?
+                .into_iter()
+                .filter(|n| filter.iter().all(|f| {
+                    let (k, v) = f.split_once('=').unwrap_or((f, ""));
+                    match k {
+                        "name" => n.name.contains(v),
+                        "driver" => n.driver == v,
+                        "id" => n.id.starts_with(v),
+                        "label" => n.labels.contains_key(v.split('=').next().unwrap_or(v)),
+                        _ => true,
+                    }
+                }))
+                .map(|n| json!({
+                    "ID": if no_trunc { n.id.clone() } else { n.id[..12].to_string() },
+                    "Name": n.name, "Driver": n.driver, "Scope": n.scope(), "IPv6": "false", "Internal": n.internal.to_string(),
+                    "CreatedAt": util::rfc3339(n.created), "Labels": n.labels.iter().map(|(k, v)| format!("{}={}", k, v)).collect::<Vec<_>>().join(","),
+                }))
+                .collect();
+            if quiet {
+                for r in rows {
+                    println!("{}", r["ID"].as_str().unwrap_or_default());
+                }
+                return Ok(0);
+            }
+            let f = fmt.unwrap_or_else(|| "table {{.ID}}\t{{.Name}}\t{{.Driver}}\t{{.Scope}}".into());
+            print!("{}", format::render_list(&f, &rows, &[("ID", "NETWORK ID"), ("Name", "NAME"), ("Driver", "DRIVER"), ("Scope", "SCOPE"), ("IPv6", "IPV6"), ("Internal", "INTERNAL"), ("CreatedAt", "CREATED"), ("Labels", "LABELS")])?);
+            Ok(0)
+        }
+        NetworkCmd::Rm { names, .. } => {
+            let mut code = 0;
+            for n in names {
+                match network::remove(&n) {
+                    Ok(()) => println!("{}", n),
+                    Err(e) => {
+                        eprintln!("Error response from daemon: {}", e);
+                        code = 1;
+                    }
+                }
+            }
+            Ok(code)
+        }
+        NetworkCmd::Inspect { format: fmt, names } => {
+            let mut out = Vec::new();
+            let mut code = 0;
+            for n in names {
+                match network::find(&n) {
+                    Ok(nw) => out.push(inspect::network(&nw)),
+                    Err(e) => {
+                        eprintln!("Error response from daemon: {}", e);
+                        code = 1;
+                    }
+                }
+            }
+            print_inspect(&out, fmt.as_deref())?;
+            Ok(code)
+        }
+        NetworkCmd::Connect { alias, ip, ip6, network: net, container: cname } => {
+            let n = network::find(&net)?;
+            let c = container::find(&cname)?;
+            network::connect(&c, &n, container::NetAttach { name: n.name.clone(), aliases: alias, ipv4: ip.unwrap_or_default(), ipv6: ip6.unwrap_or_default() })?;
+            Ok(0)
+        }
+        NetworkCmd::Disconnect { network: net, container: cname, .. } => {
+            let n = network::find(&net)?;
+            let c = container::find(&cname)?;
+            network::disconnect(&c, &n)?;
+            Ok(0)
+        }
+        NetworkCmd::Prune { .. } => {
+            let used: Vec<String> = container::list_all()?.into_iter().flat_map(|c| c.network_names()).collect();
+            let mut removed = Vec::new();
+            for n in network::list()? {
+                if n.is_user_defined() && n.name != "host" && n.name != "none" && !used.contains(&n.name) {
+                    network::remove(&n.name)?;
+                    removed.push(n.name);
+                }
+            }
+            if !removed.is_empty() {
+                println!("Deleted Networks:\n{}", removed.join("\n"));
+            }
+            Ok(0)
+        }
+    }
+}
+
+fn cmd_volume(cmd: VolumeCmd) -> Result<i32> {
+    match cmd {
+        VolumeCmd::Create { name, name_flag, label, driver, opt } => {
+            let name = name.or(name_flag).unwrap_or_else(util::random_id);
+            ops::create_volume(&name, &driver, parse_labels(&opt), parse_labels(&label), false)?;
+            println!("{}", name);
+            Ok(0)
+        }
+        VolumeCmd::Ls { quiet, format: fmt, filter } => {
+            let rows: Vec<Value> = ops::list_volumes()
+                .into_iter()
+                .filter(|v| filter.iter().all(|f| {
+                    let (k, val) = f.split_once('=').unwrap_or((f, ""));
+                    match k {
+                        "name" => v.name.contains(val),
+                        "dangling" => (val == "true") == ops::volume_in_use(&v.name).is_none(),
+                        "label" => v.labels.contains_key(val.split('=').next().unwrap_or(val)),
+                        _ => true,
+                    }
+                }))
+                .map(|v| json!({"Driver": v.driver, "Name": v.name, "Mountpoint": ops::volume_mountpoint(&v), "Scope": "local", "Labels": v.labels.iter().map(|(k, x)| format!("{}={}", k, x)).collect::<Vec<_>>().join(",")}))
+                .collect();
+            if quiet {
+                for r in rows {
+                    println!("{}", r["Name"].as_str().unwrap_or_default());
+                }
+                return Ok(0);
+            }
+            let f = fmt.unwrap_or_else(|| "table {{.Driver}}\t{{.Name}}".into());
+            print!("{}", format::render_list(&f, &rows, &[("Driver", "DRIVER"), ("Name", "VOLUME NAME"), ("Mountpoint", "MOUNTPOINT"), ("Scope", "SCOPE"), ("Labels", "LABELS")])?);
+            Ok(0)
+        }
+        VolumeCmd::Rm { force, names } => {
+            let mut code = 0;
+            for n in names {
+                match ops::remove_volume(&n, force) {
+                    Ok(()) => println!("{}", n),
+                    Err(e) => {
+                        eprintln!("Error response from daemon: {}", e);
+                        code = 1;
+                    }
+                }
+            }
+            Ok(code)
+        }
+        VolumeCmd::Inspect { format: fmt, names } => {
+            let vols = ops::list_volumes();
+            let mut out = Vec::new();
+            let mut code = 0;
+            for n in names {
+                match vols.iter().find(|v| v.name == n) {
+                    Some(v) => out.push(inspect::volume(v)),
+                    None => {
+                        eprintln!("Error response from daemon: get {}: no such volume", n);
+                        code = 1;
+                    }
+                }
+            }
+            print_inspect(&out, fmt.as_deref())?;
+            Ok(code)
+        }
+        VolumeCmd::Prune { all, .. } => {
+            let mut freed = 0;
+            let mut removed = Vec::new();
+            for v in ops::list_volumes() {
+                if (all || v.anonymous) && ops::volume_in_use(&v.name).is_none() {
+                    freed += util::dir_size(&ops::volumes_root().join(&v.name));
+                    ops::remove_volume(&v.name, false)?;
+                    removed.push(v.name);
+                }
+            }
+            if !removed.is_empty() {
+                println!("Deleted Volumes:\n{}\n", removed.join("\n"));
+            }
+            println!("Total reclaimed space: {}", util::human_size(freed));
+            Ok(0)
+        }
+    }
+}
+
+fn prune_containers() -> Result<(Vec<String>, u64)> {
+    let mut removed = Vec::new();
+    let mut freed = 0;
+    for c in container::list_all()? {
+        if !c.running() && c.state.status != "restarting" {
+            freed += util::dir_size(&c.upper());
+            ops::remove(&c, false, false)?;
+            removed.push(c.id);
+        }
+    }
+    Ok((removed, freed))
+}
+
+fn prune_images(all: bool) -> Result<(Vec<String>, u64)> {
+    let used: Vec<String> = container::list_all()?.into_iter().map(|c| c.spec.image_id).collect();
+    let mut removed = Vec::new();
+    for img in image::list()? {
+        if used.contains(&img.id) {
+            continue;
+        }
+        if all || img.dangling() {
+            for t in &img.tags {
+                removed.push(format!("untagged: {}", t));
+            }
+            image::delete(&img.id)?;
+            removed.push(format!("deleted: {}", img.id));
+        }
+    }
+    let freed = image::gc_layers()?;
+    Ok((removed, freed))
+}
+
+fn cmd_system(cmd: SystemCmd) -> Result<i32> {
+    match cmd {
+        SystemCmd::Prune { all, volumes, .. } => {
+            let (c, f1) = prune_containers()?;
+            if !c.is_empty() {
+                println!("Deleted Containers:\n{}\n", c.join("\n"));
+            }
+            let mut f3 = 0;
+            if volumes {
+                for v in ops::list_volumes() {
+                    if v.anonymous && ops::volume_in_use(&v.name).is_none() {
+                        f3 += util::dir_size(&ops::volumes_root().join(&v.name));
+                        ops::remove_volume(&v.name, false)?;
+                    }
+                }
+            }
+            cmd_network(NetworkCmd::Prune { force: true })?;
+            let (i, f2) = prune_images(all)?;
+            if !i.is_empty() {
+                println!("Deleted Images:\n{}\n", i.join("\n"));
+            }
+            println!("Total reclaimed space: {}", util::human_size(f1 + f2 + f3));
+            Ok(0)
+        }
+        SystemCmd::Df => {
+            let imgs = image::list()?;
+            let cs = container::list_all()?;
+            let vols = ops::list_volumes();
+            let img_size: u64 = std::fs::read_dir(image::layers_root()).map(|rd| rd.flatten().filter_map(|e| std::fs::read_to_string(e.path().with_extension("size")).ok().and_then(|s| s.trim().parse::<u64>().ok())).sum()).unwrap_or(0);
+            let c_size: u64 = cs.iter().map(|c| util::dir_size(&c.upper())).sum();
+            let v_size: u64 = vols.iter().map(|v| util::dir_size(&ops::volumes_root().join(&v.name))).sum();
+            let used: Vec<&String> = cs.iter().map(|c| &c.spec.image_id).collect();
+            let rows = vec![
+                vec!["TYPE".to_string(), "TOTAL".into(), "ACTIVE".into(), "SIZE".into(), "RECLAIMABLE".into()],
+                vec!["Images".into(), imgs.len().to_string(), imgs.iter().filter(|i| used.contains(&&i.id)).count().to_string(), util::human_size(img_size), "0B".into()],
+                vec!["Containers".into(), cs.len().to_string(), cs.iter().filter(|c| c.running()).count().to_string(), util::human_size(c_size), util::human_size(cs.iter().filter(|c| !c.running()).map(|c| util::dir_size(&c.upper())).sum())],
+                vec!["Local Volumes".into(), vols.len().to_string(), vols.iter().filter(|v| ops::volume_in_use(&v.name).is_some()).count().to_string(), util::human_size(v_size), "0B".into()],
+                vec!["Build Cache".into(), "0".into(), "0".into(), "0B".into(), "0B".into()],
+            ];
+            print!("{}", format::tabwrite(&rows));
+            Ok(0)
+        }
+        SystemCmd::Info { format: fmt } => cmd_info(fmt),
+        SystemCmd::Service { socket, authorization_plugin } => {
+            let socket = if crate::rootless::active() && socket == "/var/run/fdock.sock" {
+                crate::rootless::runtime_dir().join("fdock.sock").to_string_lossy().to_string()
+            } else {
+                socket
+            };
+            crate::api::serve_with(&socket, authorization_plugin)
+        }
+        SystemCmd::Events { since, until, filter, format } => dispatch(Cmd::Events { since, until, filter, format }),
+    }
+}
+
+fn dispatch(cmd: Cmd) -> Result<i32> {
+    match cmd {
+        Cmd::Run(a) => cmd_run(a, true),
+        Cmd::Create(a) => cmd_run(a, false),
+        Cmd::Start { checkpoint: Some(ck), checkpoint_dir, containers, .. } => each(&containers, |c| {
+            ops::start_from_checkpoint(c, &ck, checkpoint_dir.as_deref())?;
+            println!("{}", c.name);
+            Ok(())
+        }),
+        Cmd::Start { attach, interactive, containers, .. } => cmd_start(containers, attach, interactive),
+        Cmd::Stop { time, signal, containers } => each(&containers, |c| {
+            ops::stop(c, time, signal.as_deref())?;
+            println!("{}", containers.iter().find(|n| c.id.starts_with(n.as_str()) || &c.name == *n).cloned().unwrap_or_else(|| c.name.clone()));
+            Ok(())
+        }),
+        Cmd::Restart { time, signal, containers } => each(&containers, |c| {
+            ops::stop(c, time, signal.as_deref())?;
+            let c = Container::load(&c.id)?;
+            ops::start_detached(&c)?;
+            println!("{}", containers.iter().find(|n| c.id.starts_with(n.as_str()) || &c.name == *n).cloned().unwrap_or_else(|| c.name.clone()));
+            Ok(())
+        }),
+        Cmd::Kill { signal, containers } => each(&containers, |c| {
+            ops::kill(c, &signal)?;
+            println!("{}", containers.iter().find(|n| c.id.starts_with(n.as_str()) || &c.name == *n).cloned().unwrap_or_else(|| c.name.clone()));
+            Ok(())
+        }),
+        Cmd::Rm { force, volumes, containers, .. } => each(&containers, |c| {
+            ops::remove(c, force, volumes)?;
+            println!("{}", containers.iter().find(|n| c.id.starts_with(n.as_str()) || &c.name == *n).cloned().unwrap_or_else(|| c.name.clone()));
+            Ok(())
+        }),
+        Cmd::Ps { all, quiet, no_trunc, latest, last, size, filter, format } => cmd_ps(all, quiet, no_trunc, latest, last, size, filter, format),
+        Cmd::Logs { follow, tail, timestamps, since, until, container, .. } => cmd_logs(&container, follow, tail, timestamps, since, until),
+        Cmd::Exec { detach, interactive, tty, env, env_file, user, workdir, privileged, container, cmd, .. } => {
+            let c = container::find(&container)?;
+            let mut e = Vec::new();
+            for f in &env_file {
+                e.extend(read_kv_file(f)?);
+            }
+            e.extend(env);
+            let opts = ExecOpts { cmd, tty, interactive, detach, env: e, user, workdir, privileged };
+            match exec::run_cli(&c, &opts) {
+                Ok(code) => Ok(code),
+                Err(err) => {
+                    eprintln!("{}", runtime::error_message(&err));
+                    Ok(runtime::exit_code_of(&err))
+                }
+            }
+        }
+        Cmd::Inspect { format, kind, names, size } => cmd_inspect(names, format, kind, size),
+        Cmd::Pull { quiet, platform, image: name, .. } => {
+            let mut out = std::io::stdout();
+            let r = crate::reference::Reference::parse(&name)?;
+            if !quiet && !name.contains(':') && !name.contains('@') {
+                println!("Using default tag: latest");
+            }
+            let mut po = PullOutput { out: &mut out, quiet };
+            image::pull(&name, platform.as_deref(), &mut po)?;
+            if quiet {
+                println!("{}", r.full_string());
+            }
+            Ok(0)
+        }
+        Cmd::Push { image: name, quiet } => crate::transfer::push(&name, quiet).map(|_| 0),
+        Cmd::Images { all, quiet, no_trunc, digests, filter, format, repository } => cmd_images(quiet, no_trunc, digests, filter, format, repository, all),
+        Cmd::Rmi { images, force, .. } => cmd_rmi(images, force),
+        Cmd::Tag { source, target } => {
+            let id = image::resolve(&source)?.ok_or_else(|| anyhow!("No such image: {}", source))?;
+            image::tag(&id, &target)?;
+            Ok(0)
+        }
+        Cmd::Version { format } => cmd_version(format),
+        Cmd::Info { format } => cmd_info(format),
+        Cmd::Wait { containers } => each(&containers, |c| {
+            println!("{}", ops::wait_exit(c));
+            Ok(())
+        }),
+        Cmd::Update { memory, memory_swap, memory_reservation, cpus, cpu_shares, cpu_quota, cpu_period, cpuset_cpus, pids_limit, restart, containers } => {
+            let u = ops::Update {
+                memory: memory.as_deref().map(util::parse_bytes).transpose()?,
+                memory_swap: match memory_swap.as_deref() {
+                    Some("-1") => Some(-1),
+                    Some(v) => Some(util::parse_bytes(v)?),
+                    None => None,
+                },
+                memory_reservation: memory_reservation.as_deref().map(util::parse_bytes).transpose()?,
+                nano_cpus: cpus.map(|c| (c * 1e9) as i64),
+                cpu_shares,
+                cpu_quota,
+                cpu_period,
+                cpuset_cpus,
+                pids_limit,
+                restart,
+            };
+            each(&containers, |c| {
+                ops::update(c, &u)?;
+                println!("{}", containers.iter().find(|n| c.id.starts_with(n.as_str()) || &c.name == *n).cloned().unwrap_or_else(|| c.name.clone()));
+                Ok(())
+            })
+        }
+        Cmd::Pause { containers } => each(&containers, |c| {
+            ops::pause(c, true)?;
+            println!("{}", c.name);
+            Ok(())
+        }),
+        Cmd::Unpause { containers } => each(&containers, |c| {
+            ops::pause(c, false)?;
+            println!("{}", c.name);
+            Ok(())
+        }),
+        Cmd::Rename { container: name, new_name } => {
+            let c = container::find(&name)?;
+            ops::rename(&c, &new_name)?;
+            Ok(0)
+        }
+        Cmd::Port { container: name, port } => {
+            let c = container::find(&name)?;
+            for p in &c.spec.ports {
+                let key = format!("{}/{}", p.container_port, p.proto);
+                if let Some(want) = &port {
+                    let want = if want.contains('/') { want.clone() } else { format!("{}/tcp", want) };
+                    if want != key {
+                        continue;
+                    }
+                    println!("{}:{}", if p.host_ip.is_empty() { "0.0.0.0" } else { &p.host_ip }, p.host_port);
+                } else {
+                    println!("{} -> {}:{}", key, if p.host_ip.is_empty() { "0.0.0.0" } else { &p.host_ip }, p.host_port);
+                }
+            }
+            Ok(0)
+        }
+        Cmd::Top { container: name, .. } => cmd_top(&name),
+        Cmd::Stats { all, no_stream, no_trunc, format, containers } => cmd_stats(all, no_stream, no_trunc, format, containers),
+        Cmd::Attach { no_stdin, container: name, .. } => cmd_attach(&name, no_stdin),
+        Cmd::Cp { src, dst, .. } => crate::transfer::cp(&src, &dst).map(|_| 0),
+        Cmd::Diff { container: name } => crate::transfer::diff(&name).map(|_| 0),
+        Cmd::Commit { author, message, change, container: name, repository, .. } => {
+            let id = crate::transfer::commit(&name, repository.as_deref(), author, message, &change)?;
+            println!("{}", id);
+            Ok(0)
+        }
+        Cmd::Save { output, images } => crate::transfer::save(&images, output.as_deref()).map(|_| 0),
+        Cmd::Load { input, quiet } => crate::transfer::load(input.as_deref(), quiet).map(|_| 0),
+        Cmd::Export { output, container: name } => crate::transfer::export(&name, output.as_deref()).map(|_| 0),
+        Cmd::Import { file, repository, change, message } => {
+            let id = crate::transfer::import(&file, repository.as_deref(), &change, message)?;
+            println!("{}", id);
+            Ok(0)
+        }
+        Cmd::History { no_trunc, quiet, format, image: name, .. } => crate::transfer::history(&name, no_trunc, quiet, format).map(|_| 0),
+        Cmd::Build { tag, file, build_arg, no_cache, quiet, target, label, platform, pull, context, secret, ssh, build_context, call, check, .. } => {
+            let call = if check { Some("check".to_string()) } else { call.filter(|c| c != "build") };
+            if let Some(call) = call {
+                return crate::frontend::cli_call(&call, &context, file.as_deref(), target.as_deref(), &build_arg);
+            }
+            let named_contexts = build_context.iter().map(|c| crate::build::parse_named_context(c)).collect::<Result<Vec<_>>>()?;
+            let opts = crate::build::BuildOpts { tags: tag, dockerfile: file, build_args: build_arg, no_cache, quiet, target, labels: label, platform, pull, context, secrets: secret, ssh, session: None, named_contexts };
+            let id = crate::build::build(&opts)?;
+            if quiet {
+                println!("{}", id);
+            }
+            Ok(0)
+        }
+        Cmd::Login { username, password, password_stdin, server } => crate::transfer::login(server, username, password, password_stdin).map(|_| 0),
+        Cmd::Logout { server } => crate::transfer::logout(server).map(|_| 0),
+        Cmd::Events { since, until, filter, format } => {
+            let since = since.as_deref().and_then(crate::events::parse_time);
+            let until = until.as_deref().and_then(crate::events::parse_time);
+            let f = crate::events::Filter::parse(&filter);
+            let tpl = match format.as_deref() {
+                Some("json") | Some("{{json .}}") => None,
+                Some(t) => Some(format::Template::new(t)?),
+                None => None,
+            };
+            let as_json = format.is_some() && tpl.is_none();
+            let mut out = std::io::stdout();
+            crate::events::read(since, until, until.is_none() || until.map(|u| u > util::now_nanos()).unwrap_or(false), &f, |ev| {
+                let line = match (&tpl, as_json) {
+                    (Some(t), _) => t.render(ev).unwrap_or_default(),
+                    (None, true) => ev.to_string(),
+                    (None, false) => crate::events::human(ev),
+                };
+                writeln!(out, "{}", line).and_then(|_| out.flush()).is_ok()
+            });
+            Ok(0)
+        }
+        Cmd::Checkpoint(ck) => match ck {
+            CheckpointCmd::Create { leave_running, checkpoint_dir, container: name, checkpoint } => {
+                let c = container::find(&name)?;
+                crate::checkpoint::create(&c, &checkpoint, checkpoint_dir.as_deref(), leave_running)?;
+                println!("{}", checkpoint);
+                Ok(0)
+            }
+            CheckpointCmd::Ls { checkpoint_dir, container: name } => {
+                let c = container::find(&name)?;
+                let mut rows = vec![vec!["CHECKPOINT NAME".to_string()]];
+                for m in crate::checkpoint::list(&c, checkpoint_dir.as_deref()) {
+                    rows.push(vec![m.name]);
+                }
+                print!("{}", format::tabwrite(&rows));
+                Ok(0)
+            }
+            CheckpointCmd::Rm { checkpoint_dir, container: name, checkpoint } => {
+                let c = container::find(&name)?;
+                crate::checkpoint::remove(&c, &checkpoint, checkpoint_dir.as_deref())?;
+                Ok(0)
+            }
+        },
+        Cmd::Plugin(p) => cmd_plugin(p),
+        Cmd::Swarm(c) => crate::swarm_cli::cmd_swarm(c),
+        Cmd::Node(c) => crate::swarm_cli::cmd_node(c),
+        Cmd::Service(c) => crate::swarm_cli::cmd_service(c),
+        Cmd::Secret(c) => crate::swarm_cli::cmd_secret("secrets", c),
+        Cmd::Config(c) => crate::swarm_cli::cmd_secret("configs", c),
+        Cmd::Stack(c) => crate::stack::cmd_stack(c),
+        Cmd::Network(n) => cmd_network(n),
+        Cmd::Volume(v) => cmd_volume(v),
+        Cmd::System(s) => cmd_system(s),
+        Cmd::ContainerPrune { .. } => {
+            let (c, freed) = prune_containers()?;
+            if !c.is_empty() {
+                println!("Deleted Containers:\n{}\n", c.join("\n"));
+            }
+            println!("Total reclaimed space: {}", util::human_size(freed));
+            Ok(0)
+        }
+        Cmd::ImagePrune { all, .. } => {
+            let (i, freed) = prune_images(all)?;
+            if !i.is_empty() {
+                println!("Deleted Images:\n{}\n", i.join("\n"));
+            }
+            println!("Total reclaimed space: {}", util::human_size(freed));
+            Ok(0)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_run_flags() {
+        let cli = Cli::try_parse_from(["fdock", "run", "-it", "--rm", "-e", "A=1", "-p", "8080:80", "-h", "box", "alpine", "sh", "-c", "echo -n hi"]).unwrap();
+        match cli.cmd {
+            Cmd::Run(a) => {
+                assert!(a.interactive && a.tty && a.rm);
+                assert_eq!(a.hostname.as_deref(), Some("box"));
+                assert_eq!(a.args, vec!["alpine", "sh", "-c", "echo -n hi"]);
+            }
+            _ => panic!("not run"),
+        }
+    }
+
+    #[test]
+    fn management_rewrite() {
+        let a = rewrite_args(vec!["fdock".into(), "container".into(), "ls".into(), "-a".into()]);
+        assert_eq!(a, vec!["fdock", "ps", "-a"]);
+        let a = rewrite_args(vec!["fdock".into(), "image".into(), "inspect".into(), "x".into()]);
+        assert_eq!(a, vec!["fdock", "inspect", "--type=image", "x"]);
+    }
+}

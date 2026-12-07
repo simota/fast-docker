@@ -1,0 +1,1613 @@
+use crate::container::{Container, Spec};
+use crate::image::{self, History, ImageConfig};
+use crate::mounts;
+use crate::network;
+use crate::ops;
+use crate::reference::Reference;
+use crate::runtime;
+use crate::transfer::{self, tempfile_path::TempPath};
+use crate::util::{self, close};
+use anyhow::{anyhow, bail, Context, Result};
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::fs;
+use std::io::{Read, Write};
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+
+pub struct BuildOpts {
+    pub tags: Vec<String>,
+    pub dockerfile: Option<String>,
+    pub build_args: Vec<String>,
+    pub no_cache: bool,
+    pub quiet: bool,
+    pub target: Option<String>,
+    pub labels: Vec<String>,
+    pub platform: Option<String>,
+    pub pull: bool,
+    pub context: String,
+    pub secrets: Vec<String>,
+    pub ssh: Vec<String>,
+    pub session: Option<std::sync::Arc<dyn BuildSession>>,
+    pub named_contexts: Vec<(String, NamedContext)>,
+}
+
+pub enum NamedContext {
+    Image(String),
+    Dir(PathBuf),
+}
+
+pub fn parse_named_context(spec: &str) -> Result<(String, NamedContext)> {
+    let (name, value) = spec.split_once('=').ok_or_else(|| anyhow!("invalid build context {:?}: expected name=value", spec))?;
+    let ctx = match value.strip_prefix("docker-image://") {
+        Some(r) => NamedContext::Image(r.to_string()),
+        None if value.contains("://") => bail!("build context {:?}: only local directories and docker-image:// are supported by fdock", name),
+        None => NamedContext::Dir(std::path::absolute(value)?),
+    };
+    Ok((name.to_string(), ctx))
+}
+
+pub trait BuildSession: Send + Sync {
+    fn secret(&self, id: &str) -> Result<Option<Vec<u8>>>;
+    fn ssh_agent(&self, id: &str) -> Result<Option<PathBuf>>;
+    fn step(&self, name: &str);
+    fn cached(&self);
+}
+
+struct StepMounts {
+    mounts: Vec<crate::container::Mount>,
+    env: Vec<String>,
+    created: Vec<String>,
+    _temps: Vec<TempPath>,
+}
+
+fn parse_kv_list(spec: &str) -> Vec<(String, String)> {
+    spec.split(',').filter(|s| !s.is_empty()).map(|kv| match kv.split_once('=') {
+        Some((k, v)) => (k.trim().to_string(), v.trim().to_string()),
+        None => (kv.trim().to_string(), "true".to_string()),
+    }).collect()
+}
+
+pub fn platform_args(platform: Option<&str>) -> HashMap<String, String> {
+    let (host_arch, host_variant) = image::host_platform();
+    let (arch, variant) = image::parse_platform(platform);
+    let fmt = |a: &str, v: &Option<String>| match v {
+        Some(v) if a != "arm64" || v != "v8" => format!("linux/{}/{}", a, v),
+        _ => format!("linux/{}", a),
+    };
+    let mut m = HashMap::new();
+    m.insert("TARGETPLATFORM".into(), fmt(&arch, &variant));
+    m.insert("TARGETOS".into(), "linux".into());
+    m.insert("TARGETARCH".into(), arch.clone());
+    m.insert("TARGETVARIANT".into(), variant.clone().unwrap_or_default());
+    m.insert("BUILDPLATFORM".into(), fmt(&host_arch, &host_variant));
+    m.insert("BUILDOS".into(), "linux".into());
+    m.insert("BUILDARCH".into(), host_arch.clone());
+    m.insert("BUILDVARIANT".into(), host_variant.unwrap_or_default());
+    m
+}
+
+#[derive(Debug, Clone)]
+pub struct Instruction {
+    pub keyword: String,
+    pub start: usize,
+    pub end: usize,
+    pub comments: Vec<String>,
+    pub empty_continuation: bool,
+    pub cmd: String,
+    pub flags: Vec<(String, String)>,
+    pub args: String,
+    pub heredocs: Vec<(String, String)>,
+    pub original: String,
+}
+
+pub fn split_words(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut in_word = false;
+    let mut chars = s.chars().peekable();
+    let mut quote: Option<char> = None;
+    while let Some(c) = chars.next() {
+        match quote {
+            Some(q) => {
+                if c == q {
+                    quote = None;
+                } else if c == '\\' && q == '"' {
+                    if let Some(n) = chars.next() {
+                        cur.push(n);
+                    }
+                } else {
+                    cur.push(c);
+                }
+            }
+            None => {
+                if c.is_whitespace() {
+                    if in_word {
+                        out.push(std::mem::take(&mut cur));
+                        in_word = false;
+                    }
+                    continue;
+                }
+                in_word = true;
+                if c == '"' || c == '\'' {
+                    quote = Some(c);
+                } else if c == '\\' {
+                    if let Some(n) = chars.next() {
+                        cur.push(n);
+                    }
+                } else {
+                    cur.push(c);
+                }
+            }
+        }
+    }
+    if in_word {
+        out.push(cur);
+    }
+    out
+}
+
+pub fn parse_directives(src: &str) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    for l in src.lines() {
+        let Some(d) = l.trim().strip_prefix('#') else { break };
+        let Some((k, v)) = d.split_once('=') else { break };
+        out.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+    }
+    out
+}
+
+pub fn parse_dockerfile(src: &str) -> Result<Vec<Instruction>> {
+    let mut escape = '\\';
+    let lines: Vec<&str> = src.lines().collect();
+    let mut i = 0;
+    while i < lines.len() {
+        let t = lines[i].trim();
+        if let Some(d) = t.strip_prefix('#') {
+            let d = d.trim();
+            if let Some((k, v)) = d.split_once('=') {
+                if k.trim().eq_ignore_ascii_case("escape") {
+                    escape = v.trim().chars().next().unwrap_or('\\');
+                }
+                i += 1;
+                continue;
+            }
+        }
+        break;
+    }
+    let mut out = Vec::new();
+    let mut comments: Vec<String> = Vec::new();
+    while i < lines.len() {
+        let line = lines[i];
+        i += 1;
+        let start = i;
+        let t = line.trim();
+        if t.is_empty() {
+            comments.clear();
+            continue;
+        }
+        if let Some(c) = t.strip_prefix('#') {
+            comments.push(c.trim().to_string());
+            continue;
+        }
+        let mut empty_continuation = false;
+        let mut full = String::new();
+        let mut cur = t.to_string();
+        loop {
+            let trimmed = cur.trim_end();
+            if trimmed.ends_with(escape) {
+                full.push_str(&trimmed[..trimmed.len() - escape.len_utf8()]);
+                loop {
+                    if i >= lines.len() {
+                        cur = String::new();
+                        break;
+                    }
+                    let nl = lines[i];
+                    i += 1;
+                    let nt = nl.trim();
+                    if nt.is_empty() {
+                        empty_continuation = true;
+                        continue;
+                    }
+                    if nt.starts_with('#') {
+                        continue;
+                    }
+                    cur = nl.to_string();
+                    break;
+                }
+                if cur.is_empty() {
+                    break;
+                }
+            } else {
+                full.push_str(&cur);
+                break;
+            }
+        }
+        let full = full.trim().to_string();
+        let (keyword, rest) = full.split_once(char::is_whitespace).unwrap_or((&full, ""));
+        let keyword = keyword.to_string();
+        let cmd = keyword.to_ascii_uppercase();
+        let mut rest = rest.trim().to_string();
+        let mut flags = Vec::new();
+        while rest.starts_with("--") {
+            let (flag, r) = rest.split_once(char::is_whitespace).unwrap_or((&rest, ""));
+            let f = flag.trim_start_matches("--");
+            let (k, v) = f.split_once('=').unwrap_or((f, "true"));
+            flags.push((k.to_string(), v.to_string()));
+            rest = r.trim().to_string();
+        }
+        let mut heredocs = Vec::new();
+        if !rest.starts_with('[') {
+            let mut search = rest.clone();
+            while let Some(pos) = search.find("<<") {
+                let after = &search[pos + 2..];
+                let strip_tabs = after.starts_with('-');
+                let after = after.trim_start_matches('-');
+                let name: String = after.chars().take_while(|c| !c.is_whitespace()).collect();
+                let tag = name.trim_matches(|c| c == '"' || c == '\'').to_string();
+                if tag.is_empty() || !tag.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                    break;
+                }
+                let mut body = String::new();
+                while i < lines.len() {
+                    let l = lines[i];
+                    i += 1;
+                    let cmp = if strip_tabs { l.trim_start_matches('\t') } else { l };
+                    if cmp.trim_end() == tag {
+                        break;
+                    }
+                    body.push_str(cmp);
+                    body.push('\n');
+                }
+                heredocs.push((tag, body));
+                search = after[name.len()..].to_string();
+            }
+        }
+        out.push(Instruction { keyword, start, end: i, comments: std::mem::take(&mut comments), empty_continuation, cmd, flags, args: rest, heredocs, original: full.clone() });
+    }
+    Ok(out)
+}
+
+pub fn expand(s: &str, vars: &HashMap<String, String>) -> String {
+    let mut out = String::new();
+    let chars: Vec<char> = s.chars().collect();
+    let mut i = 0;
+    let mut in_single = false;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\'' {
+            in_single = !in_single;
+        }
+        if c == '\\' && i + 1 < chars.len() && chars[i + 1] == '$' {
+            out.push('$');
+            i += 2;
+            continue;
+        }
+        if c != '$' || in_single || i + 1 >= chars.len() {
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        if chars[i + 1] == '{' {
+            if let Some(end) = chars[i + 2..].iter().position(|&x| x == '}') {
+                let inner: String = chars[i + 2..i + 2 + end].iter().collect();
+                i += 3 + end;
+                let (name, op, word) = if let Some(p) = inner.find(":-") {
+                    (&inner[..p], ":-", &inner[p + 2..])
+                } else if let Some(p) = inner.find(":+") {
+                    (&inner[..p], ":+", &inner[p + 2..])
+                } else {
+                    (&inner[..], "", "")
+                };
+                let val = vars.get(name).cloned().unwrap_or_default();
+                out.push_str(&match op {
+                    ":-" if val.is_empty() => expand(word, vars),
+                    ":+" if !val.is_empty() => expand(word, vars),
+                    ":+" => String::new(),
+                    _ => val,
+                });
+                continue;
+            }
+        }
+        let name: String = chars[i + 1..].iter().take_while(|c| c.is_ascii_alphanumeric() || **c == '_').collect();
+        if name.is_empty() {
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        out.push_str(&vars.get(&name).cloned().unwrap_or_default());
+        i += 1 + name.len();
+    }
+    out
+}
+
+fn parse_kv(args: &str, vars: &HashMap<String, String>) -> Vec<(String, String)> {
+    let words = split_words(args);
+    if !words.is_empty() && !words[0].contains('=') {
+        let (k, v) = args.trim().split_once(char::is_whitespace).unwrap_or((args.trim(), ""));
+        return vec![(k.to_string(), expand(v.trim(), vars))];
+    }
+    let raw_words = split_raw(args);
+    raw_words
+        .iter()
+        .filter_map(|w| {
+            let (k, v) = w.split_once('=')?;
+            let v = expand(v, vars);
+            let v = split_words(&v).join(" ");
+            let v = if v.is_empty() && w.ends_with("=\"\"") { String::new() } else { v };
+            Some((k.to_string(), v))
+        })
+        .collect()
+}
+
+fn split_raw(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        match quote {
+            Some(q) => {
+                cur.push(c);
+                if c == '\\' && q == '"' {
+                    if let Some(n) = chars.next() {
+                        cur.push(n);
+                    }
+                } else if c == q {
+                    quote = None;
+                }
+            }
+            None => {
+                if c.is_whitespace() {
+                    if !cur.is_empty() {
+                        out.push(std::mem::take(&mut cur));
+                    }
+                } else {
+                    if c == '"' || c == '\'' {
+                        quote = Some(c);
+                    }
+                    if c == '\\' {
+                        cur.push(c);
+                        if let Some(n) = chars.next() {
+                            cur.push(n);
+                        }
+                        continue;
+                    }
+                    cur.push(c);
+                }
+            }
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+fn json_or_shell(args: &str, shell: &[String]) -> (Vec<String>, bool) {
+    let t = args.trim();
+    if t.starts_with('[') {
+        if let Ok(v) = serde_json::from_str::<Vec<String>>(t) {
+            return (v, true);
+        }
+    }
+    let mut v = shell.to_vec();
+    v.push(t.to_string());
+    (v, false)
+}
+
+fn default_shell(cfg: &ImageConfig) -> Vec<String> {
+    cfg.config.shell.clone().unwrap_or_else(|| vec!["/bin/sh".into(), "-c".into()])
+}
+
+fn env_map(cfg: &ImageConfig) -> HashMap<String, String> {
+    cfg.config
+        .env
+        .clone()
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|e| e.split_once('=').map(|(k, v)| (k.to_string(), v.to_string())))
+        .collect()
+}
+
+fn set_env(cfg: &mut ImageConfig, k: &str, v: &str) {
+    let mut env = cfg.config.env.clone().unwrap_or_default();
+    let entry = format!("{}={}", k, v);
+    match env.iter().position(|e| e.split('=').next() == Some(k)) {
+        Some(p) => env[p] = entry,
+        None => env.push(entry),
+    }
+    cfg.config.env = Some(env);
+}
+
+pub fn apply_config_instruction(cfg: &mut ImageConfig, cmd: &str, args: &str, vars: &HashMap<String, String>) -> Result<bool> {
+    let shell = default_shell(cfg);
+    match cmd {
+        "CMD" => {
+            let (v, _) = json_or_shell(args, &shell);
+            cfg.config.cmd = Some(v);
+        }
+        "ENTRYPOINT" => {
+            let (v, _) = json_or_shell(args, &shell);
+            cfg.config.entrypoint = Some(v);
+            cfg.config.cmd = None;
+        }
+        "ENV" => {
+            let mut all = env_map(cfg);
+            all.extend(vars.clone());
+            for (k, v) in parse_kv(args, &all) {
+                set_env(cfg, &k, &v);
+                all.insert(k, v);
+            }
+        }
+        "LABEL" => {
+            let mut labels = cfg.config.labels.clone().unwrap_or_default();
+            for (k, v) in parse_kv(args, vars) {
+                labels.insert(k, v);
+            }
+            cfg.config.labels = Some(labels);
+        }
+        "EXPOSE" => {
+            let mut ports = cfg.config.exposed_ports.clone().unwrap_or_default();
+            for p in split_words(&expand(args, vars)) {
+                let p = if p.contains('/') { p } else { format!("{}/tcp", p) };
+                ports.insert(p, json!({}));
+            }
+            cfg.config.exposed_ports = Some(ports);
+        }
+        "VOLUME" => {
+            let mut vols = cfg.config.volumes.clone().unwrap_or_default();
+            let t = expand(args.trim(), vars);
+            let list: Vec<String> = if t.starts_with('[') { serde_json::from_str(&t).unwrap_or_default() } else { split_words(&t) };
+            for v in list {
+                vols.insert(v, json!({}));
+            }
+            cfg.config.volumes = Some(vols);
+        }
+        "WORKDIR" => {
+            let w = expand(args.trim(), vars);
+            let w = if w.starts_with('/') {
+                w
+            } else {
+                let base = if cfg.config.working_dir.is_empty() { "/".to_string() } else { cfg.config.working_dir.clone() };
+                Path::new(&base).join(w).to_string_lossy().to_string()
+            };
+            cfg.config.working_dir = w;
+        }
+        "USER" => cfg.config.user = expand(args.trim(), vars),
+        "STOPSIGNAL" => cfg.config.stop_signal = Some(expand(args.trim(), vars)),
+        "SHELL" => {
+            let v: Vec<String> = serde_json::from_str(args.trim()).context("SHELL requires the arguments to be in JSON form")?;
+            cfg.config.shell = Some(v);
+        }
+        "MAINTAINER" => cfg.author = Some(args.trim().to_string()),
+        "HEALTHCHECK" => {
+            let t = args.trim();
+            if t.eq_ignore_ascii_case("NONE") {
+                cfg.config.healthcheck = Some(json!({"Test": ["NONE"]}));
+            } else {
+                let rest = t.trim_start_matches("CMD").trim_start_matches("cmd").trim();
+                let test = if rest.starts_with('[') {
+                    let mut v: Vec<String> = serde_json::from_str(rest).unwrap_or_default();
+                    v.insert(0, "CMD".into());
+                    v
+                } else {
+                    vec!["CMD-SHELL".into(), rest.to_string()]
+                };
+                cfg.config.healthcheck = Some(json!({"Test": test}));
+            }
+        }
+        "ONBUILD" => {
+            let mut ob = cfg.config.extra.get("OnBuild").and_then(|v| v.as_array().cloned()).unwrap_or_default();
+            ob.push(json!(args.trim()));
+            cfg.config.extra.insert("OnBuild".into(), json!(ob));
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+struct Ignore {
+    patterns: Vec<(bool, String)>,
+}
+
+pub fn glob_match(pattern: &str, path: &str) -> bool {
+    fn m(p: &[char], s: &[char]) -> bool {
+        if p.is_empty() {
+            return s.is_empty();
+        }
+        if p.len() >= 2 && p[0] == '*' && p[1] == '*' {
+            let rest = if p.len() > 2 && p[2] == '/' { &p[3..] } else { &p[2..] };
+            for i in 0..=s.len() {
+                if (i == 0 || s[i - 1] == '/' || rest.is_empty()) && m(rest, &s[i..]) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        match p[0] {
+            '*' => {
+                for i in 0..=s.len() {
+                    if i > 0 && s[i - 1] == '/' {
+                        break;
+                    }
+                    if m(&p[1..], &s[i..]) {
+                        return true;
+                    }
+                }
+                false
+            }
+            '?' => !s.is_empty() && s[0] != '/' && m(&p[1..], &s[1..]),
+            '[' => {
+                if s.is_empty() {
+                    return false;
+                }
+                let end = match p.iter().position(|&c| c == ']') {
+                    Some(e) => e,
+                    None => return false,
+                };
+                let class = &p[1..end];
+                let (neg, class) = if class.first() == Some(&'^') || class.first() == Some(&'!') { (true, &class[1..]) } else { (false, class) };
+                let mut hit = false;
+                let mut k = 0;
+                while k < class.len() {
+                    if k + 2 < class.len() && class[k + 1] == '-' {
+                        if s[0] >= class[k] && s[0] <= class[k + 2] {
+                            hit = true;
+                        }
+                        k += 3;
+                    } else {
+                        if s[0] == class[k] {
+                            hit = true;
+                        }
+                        k += 1;
+                    }
+                }
+                hit != neg && m(&p[end + 1..], &s[1..])
+            }
+            '\\' if p.len() > 1 => !s.is_empty() && s[0] == p[1] && m(&p[2..], &s[1..]),
+            c => !s.is_empty() && s[0] == c && m(&p[1..], &s[1..]),
+        }
+    }
+    let p: Vec<char> = pattern.chars().collect();
+    let s: Vec<char> = path.chars().collect();
+    m(&p, &s)
+}
+
+impl Ignore {
+    fn load(ctx: &Path, dockerfile_name: &str) -> Ignore {
+        let specific = ctx.join(format!("{}.dockerignore", dockerfile_name));
+        let content = fs::read_to_string(&specific).or_else(|_| fs::read_to_string(ctx.join(".dockerignore"))).unwrap_or_default();
+        let patterns = content
+            .lines()
+            .map(|l| l.trim())
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .map(|l| {
+                let (neg, p) = match l.strip_prefix('!') {
+                    Some(p) => (true, p.trim()),
+                    None => (false, l),
+                };
+                let p = p.trim_start_matches("./").trim_start_matches('/').trim_end_matches('/');
+                (neg, p.to_string())
+            })
+            .collect();
+        Ignore { patterns }
+    }
+
+    fn excluded(&self, rel: &str) -> bool {
+        let mut ex = false;
+        for (neg, p) in &self.patterns {
+            let mut hit = glob_match(p, rel);
+            if !hit {
+                let mut prefix = String::new();
+                for comp in rel.split('/') {
+                    if !prefix.is_empty() {
+                        prefix.push('/');
+                    }
+                    prefix.push_str(comp);
+                    if prefix.len() < rel.len() && glob_match(p, &prefix) {
+                        hit = true;
+                        break;
+                    }
+                }
+            }
+            if hit {
+                ex = !neg;
+            }
+        }
+        ex
+    }
+}
+
+struct Stage {
+    name: Option<String>,
+    config: ImageConfig,
+}
+
+struct Builder<'a> {
+    opts: &'a BuildOpts,
+    ctx: PathBuf,
+    ignore: Ignore,
+    build_args: HashMap<String, String>,
+    stages: Vec<Stage>,
+    out: Box<dyn Write + 'a>,
+    cache_dir: PathBuf,
+    named: HashMap<String, ImageConfig>,
+}
+
+pub fn cache_dir() -> PathBuf {
+    util::root().join("buildcache")
+}
+
+pub fn cached_layers() -> Vec<String> {
+    let mut out = Vec::new();
+    if let Ok(rd) = fs::read_dir(cache_dir()) {
+        for e in rd.flatten() {
+            if let Ok(cfg) = util::read_json::<ImageConfig>(&e.path()) {
+                out.extend(cfg.rootfs.diff_ids);
+            }
+        }
+    }
+    out
+}
+
+fn config_id(cfg: &ImageConfig) -> Result<String> {
+    image::store_blob(&serde_json::to_vec(cfg)?)
+}
+
+fn short(id: &str) -> &str {
+    &id.trim_start_matches("sha256:")[..12]
+}
+
+fn hash_path(h: &mut Sha256, p: &Path, rel: &str) -> Result<()> {
+    let md = fs::symlink_metadata(p)?;
+    h.update(rel.as_bytes());
+    h.update(md.mode().to_le_bytes());
+    if md.is_file() {
+        let mut f = fs::File::open(p)?;
+        let mut buf = vec![0u8; 1 << 16];
+        loop {
+            let n = f.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            h.update(&buf[..n]);
+        }
+    } else if md.file_type().is_symlink() {
+        h.update(fs::read_link(p)?.to_string_lossy().as_bytes());
+    }
+    Ok(())
+}
+
+fn merged_lookup(layers: &[PathBuf], rel: &Path) -> Option<(usize, fs::Metadata)> {
+    for (i, l) in layers.iter().enumerate() {
+        let p = l.join(rel);
+        if let Ok(md) = fs::symlink_metadata(&p) {
+            if std::os::unix::fs::FileTypeExt::is_char_device(&md.file_type()) && md.rdev() == 0 {
+                return None;
+            }
+            return Some((i, md));
+        }
+        let mut cur = PathBuf::new();
+        for comp in rel.parent().map(|p| p.components().collect::<Vec<_>>()).unwrap_or_default() {
+            cur.push(comp);
+            if get_opaque(&l.join(&cur)) {
+                return None;
+            }
+        }
+    }
+    None
+}
+
+fn get_opaque(p: &Path) -> bool {
+    let c = util::cpath(p);
+    let n = util::cstr(crate::rootless::opaque_xattr());
+    let mut b = [0u8; 4];
+    let r = unsafe { libc::lgetxattr(c.as_ptr(), n.as_ptr(), b.as_mut_ptr() as *mut _, b.len()) };
+    r == 1 && b[0] == b'y'
+}
+
+fn merged_copy(layers: &[PathBuf], rel: &Path, dst: &Path) -> Result<()> {
+    let (idx, md) = merged_lookup(layers, rel).ok_or_else(|| anyhow!("{}: not found", rel.display()))?;
+    let src = layers[idx].join(rel);
+    if !md.is_dir() {
+        return mounts::copy_tree(&src, dst);
+    }
+    fs::create_dir_all(dst)?;
+    let mut names = std::collections::BTreeSet::new();
+    for l in &layers[idx..] {
+        let d = l.join(rel);
+        match fs::symlink_metadata(&d) {
+            Ok(m) if m.is_dir() => {
+                for e in fs::read_dir(&d)?.flatten() {
+                    names.insert(e.file_name());
+                }
+                if get_opaque(&d) {
+                    break;
+                }
+            }
+            _ => break,
+        }
+    }
+    for n in names {
+        let child = rel.join(&n);
+        if merged_lookup(&layers[idx..], &child).is_some() {
+            merged_copy(&layers[idx..], &child, &dst.join(&n))?;
+        }
+    }
+    fs::set_permissions(dst, fs::Permissions::from_mode(md.mode() & 0o7777))?;
+    let c = util::cpath(dst);
+    unsafe { libc::lchown(c.as_ptr(), md.uid(), md.gid()) };
+    Ok(())
+}
+
+pub fn flatten_image(id: &str, dst: &Path) -> Result<()> {
+    let cfg: ImageConfig = serde_json::from_slice(&image::read_blob(id)?)?;
+    let layers: Vec<PathBuf> = cfg.rootfs.diff_ids.iter().rev().map(|d| image::layer_dir(d)).collect();
+    if layers.is_empty() {
+        return Ok(fs::create_dir_all(dst)?);
+    }
+    merged_copy(&layers, Path::new(""), dst)
+}
+
+fn merged_read(layers: &[PathBuf], rel: &str) -> String {
+    match merged_lookup(layers, Path::new(rel)) {
+        Some((i, _)) => fs::read_to_string(layers[i].join(rel)).unwrap_or_default(),
+        None => String::new(),
+    }
+}
+
+fn resolve_chown(spec: &str, layers: &[PathBuf]) -> Result<(u32, u32)> {
+    let (u, g) = spec.split_once(':').unwrap_or((spec, spec));
+    let passwd = merged_read(layers, "etc/passwd");
+    let group = merged_read(layers, "etc/group");
+    let find = |db: &str, name: &str, field: usize| -> Option<u32> {
+        db.lines().find_map(|l| {
+            let p: Vec<&str> = l.split(':').collect();
+            if p.len() > field && p[0] == name { p[field].parse().ok() } else { None }
+        })
+    };
+    let uid = u.parse().ok().or_else(|| find(&passwd, u, 2)).ok_or_else(|| anyhow!("unable to find user {}", u))?;
+    let gid = if spec.contains(':') {
+        g.parse().ok().or_else(|| find(&group, g, 2)).ok_or_else(|| anyhow!("unable to find group {}", g))?
+    } else {
+        u.parse().ok().or_else(|| find(&passwd, u, 3)).unwrap_or(uid)
+    };
+    Ok((uid, gid))
+}
+
+fn chown_tree(p: &Path, uid: u32, gid: u32) {
+    let c = util::cpath(p);
+    unsafe { libc::lchown(c.as_ptr(), uid, gid) };
+    if let Ok(md) = fs::symlink_metadata(p) {
+        if md.is_dir() {
+            if let Ok(rd) = fs::read_dir(p) {
+                for e in rd.flatten() {
+                    chown_tree(&e.path(), uid, gid);
+                }
+            }
+        }
+    }
+}
+
+fn chmod_tree(p: &Path, mode: u32) {
+    if let Ok(md) = fs::symlink_metadata(p) {
+        if md.file_type().is_symlink() {
+            return;
+        }
+        let _ = fs::set_permissions(p, fs::Permissions::from_mode(mode));
+        if md.is_dir() {
+            if let Ok(rd) = fs::read_dir(p) {
+                for e in rd.flatten() {
+                    chmod_tree(&e.path(), mode);
+                }
+            }
+        }
+    }
+}
+
+fn is_archive(p: &Path) -> Option<&'static str> {
+    let mut f = fs::File::open(p).ok()?;
+    let mut head = [0u8; 262];
+    let n = f.read(&mut head).ok()?;
+    if n >= 2 && head[..2] == [0x1f, 0x8b] {
+        return Some("gzip");
+    }
+    if n >= 4 && head[..4] == [0x28, 0xb5, 0x2f, 0xfd] {
+        return Some("zstd");
+    }
+    if n >= 262 && &head[257..262] == b"ustar" {
+        return Some("tar");
+    }
+    None
+}
+
+impl Builder<'_> {
+    fn say(&mut self, s: &str) {
+        if !self.opts.quiet && self.opts.session.is_none() {
+            let _ = writeln!(self.out, "{}", s);
+            let _ = self.out.flush();
+        }
+    }
+
+    fn step(&mut self, n: usize, total: usize, original: &str) {
+        match &self.opts.session {
+            Some(sess) => sess.step(&format!("[{}/{}] {}", n, total, original)),
+            None => self.say(&format!("Step {}/{} : {}", n, total, original)),
+        }
+    }
+
+    fn using_cache(&mut self) {
+        match &self.opts.session {
+            Some(sess) => sess.cached(),
+            None => self.say(" ---> Using cache"),
+        }
+    }
+
+    fn cache_get(&self, key: &str) -> Option<ImageConfig> {
+        if self.opts.no_cache {
+            return None;
+        }
+        let cfg: ImageConfig = util::read_json(&self.cache_dir.join(key)).ok()?;
+        if cfg.rootfs.diff_ids.iter().all(|d| image::layer_dir(d).exists() && image::recover_layer_blob(d).unwrap_or(false)) {
+            Some(cfg)
+        } else {
+            None
+        }
+    }
+
+    fn cache_put(&self, key: &str, cfg: &ImageConfig) -> Result<()> {
+        fs::create_dir_all(&self.cache_dir)?;
+        util::write_json(&self.cache_dir.join(key), cfg)
+    }
+
+    fn cache_key(&self, parent: &ImageConfig, instr: &str, extra: &[u8]) -> Result<String> {
+        let mut h = Sha256::new();
+        h.update(config_id(parent)?.as_bytes());
+        h.update(instr.as_bytes());
+        h.update(extra);
+        Ok(hex::encode(h.finalize()))
+    }
+
+    fn base_image(&mut self, name: &str) -> Result<ImageConfig> {
+        let p = self.opts.platform.clone();
+        self.base_image_for(name, p.as_deref())
+    }
+
+    fn base_image_for(&mut self, name: &str, platform: Option<&str>) -> Result<ImageConfig> {
+        if name == "scratch" {
+            let (arch, variant) = image::parse_platform(platform);
+            let mut c = ImageConfig { architecture: arch, os: "linux".into(), variant, ..Default::default() };
+            c.rootfs.kind = "layers".into();
+            return Ok(c);
+        }
+        if let Some(c) = self.named.get(name) {
+            return Ok(c.clone());
+        }
+        if let Some(s) = self.stages.iter().find(|s| s.name.as_deref() == Some(name)) {
+            return Ok(s.config.clone());
+        }
+        let pull = if self.opts.pull { "always" } else { "missing" };
+        let mut sink: Box<dyn Write> = if self.opts.quiet { Box::new(std::io::sink()) } else { Box::new(std::io::stdout()) };
+        let id = ops::ensure_image(name, pull, platform, &mut sink)?;
+        Ok(image::load(&id)?.config)
+    }
+
+    fn step_mounts(&self, cfg: &ImageConfig, ins: &Instruction, vars: &HashMap<String, String>) -> Result<StepMounts> {
+        use crate::container::Mount;
+        let mut sm = StepMounts { mounts: vec![], env: vec![], created: vec![], _temps: vec![] };
+        let layers: Vec<PathBuf> = cfg.rootfs.diff_ids.iter().rev().map(|d| image::layer_dir(d)).collect();
+        let workdir = if cfg.config.working_dir.is_empty() { "/".to_string() } else { cfg.config.working_dir.clone() };
+        let abs = |t: &str| if t.starts_with('/') { t.to_string() } else { format!("{}/{}", workdir.trim_end_matches('/'), t) };
+        for (k, v) in &ins.flags {
+            if k != "mount" {
+                continue;
+            }
+            let kv = parse_kv_list(&expand(v, vars));
+            let get = |key: &str| kv.iter().find(|(k2, _)| k2 == key || (key == "target" && (k2 == "dst" || k2 == "destination")) || (key == "source" && k2 == "src")).map(|(_, v)| v.clone());
+            let kind = get("type").unwrap_or_else(|| "bind".into());
+            let target = get("target");
+            let readonly = |default: bool| match (get("readonly").or(get("ro")), get("rw")) {
+                (Some(v), _) => v != "false",
+                (_, Some(v)) => v == "false",
+                _ => default,
+            };
+            let mut mount = |src: &Path, dst: &str, ro: bool| {
+                sm.mounts.push(Mount { kind: "bind".into(), source: src.to_string_lossy().to_string(), destination: dst.to_string(), readonly: ro, ..Default::default() });
+            };
+            match kind.as_str() {
+                "cache" => {
+                    let t = abs(&target.ok_or_else(|| anyhow!("cache mount requires target"))?);
+                    let cid = get("id").unwrap_or_else(|| t.clone());
+                    let dir = cache_dir().join("mounts").join(hex::encode(Sha256::digest(cid.as_bytes())));
+                    if !dir.exists() {
+                        fs::create_dir_all(&dir)?;
+                        let mode = get("mode").and_then(|m| u32::from_str_radix(&m, 8).ok()).unwrap_or(0o755);
+                        fs::set_permissions(&dir, fs::Permissions::from_mode(mode))?;
+                        let (uid, gid) = (get("uid").and_then(|u| u.parse().ok()).unwrap_or(0), get("gid").and_then(|g| g.parse().ok()).unwrap_or(0));
+                        let c = util::cpath(&dir);
+                        unsafe { libc::chown(c.as_ptr(), uid, gid) };
+                    }
+                    mount(&dir, &t, readonly(false));
+                }
+                "tmpfs" => {
+                    let t = abs(&target.ok_or_else(|| anyhow!("tmpfs mount requires target"))?);
+                    let opts = get("size").map(|s| vec![format!("size={}", s)]).unwrap_or_default();
+                    sm.mounts.push(Mount { kind: "tmpfs".into(), destination: t, options: opts, ..Default::default() });
+                }
+                "bind" => {
+                    let t = abs(&target.ok_or_else(|| anyhow!("bind mount requires target"))?);
+                    let source = get("source").unwrap_or_else(|| ".".into());
+                    let tmp = TempPath::new()?;
+                    fs::create_dir_all(tmp.path())?;
+                    let staged = tmp.path().join("src");
+                    match get("from") {
+                        Some(from) => {
+                            let src_cfg = match from.parse::<usize>() {
+                                Ok(i) if i < self.stages.len() => self.stages[i].config.clone(),
+                                _ if self.named.contains_key(&from) => self.named[&from].clone(),
+                                _ => match self.stages.iter().find(|s| s.name.as_deref() == Some(from.as_str())) {
+                                    Some(s) => s.config.clone(),
+                                    None => {
+                                        let mut sink = std::io::sink();
+                                        let id = ops::ensure_image(&from, "missing", self.opts.platform.as_deref(), &mut sink)?;
+                                        image::load(&id)?.config
+                                    }
+                                },
+                            };
+                            let src_layers: Vec<PathBuf> = src_cfg.rootfs.diff_ids.iter().rev().map(|d| image::layer_dir(d)).collect();
+                            merged_copy(&src_layers, Path::new(source.trim_start_matches('/').trim_start_matches("./")), &staged)?;
+                        }
+                        None => {
+                            let rel = source.trim_start_matches("./").trim_start_matches('/').trim_end_matches('/');
+                            let rel = if rel == "." { "" } else { rel };
+                            self.copy_filtered(&self.ctx.join(rel), rel, &staged)?;
+                        }
+                    }
+                    mount(&staged, &t, readonly(true));
+                    sm._temps.push(tmp);
+                }
+                "secret" => {
+                    let id = get("id").or_else(|| target.as_ref().and_then(|t| Path::new(t).file_name().map(|f| f.to_string_lossy().to_string()))).ok_or_else(|| anyhow!("secret mount requires id"))?;
+                    let t = target.map(|t| abs(&t)).unwrap_or_else(|| format!("/run/secrets/{}", id));
+                    let required = get("required").map(|r| r == "true").unwrap_or(false);
+                    let spec = self.opts.secrets.iter().map(|s| parse_kv_list(s)).find(|kv| kv.iter().any(|(k, v)| k == "id" && *v == id));
+                    let data = match (&self.opts.session, spec) {
+                        (Some(sess), _) => sess.secret(&id)?,
+                        (None, Some(kv)) => {
+                            let f = |key: &str| kv.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
+                            match (f("src").or(f("source")), f("env")) {
+                                (Some(p), _) => Some(fs::read(&p).with_context(|| format!("secret {}: read {}", id, p))?),
+                                (None, Some(e)) => std::env::var(&e).ok().map(|v| v.into_bytes()),
+                                (None, None) => std::env::var(&id).ok().map(|v| v.into_bytes()),
+                            }
+                        }
+                        (None, None) => None,
+                    };
+                    match data {
+                        Some(d) => {
+                            let tmp = TempPath::new()?;
+                            fs::write(tmp.path(), d)?;
+                            let mode = get("mode").and_then(|m| u32::from_str_radix(&m, 8).ok()).unwrap_or(0o400);
+                            fs::set_permissions(tmp.path(), fs::Permissions::from_mode(mode))?;
+                            let (uid, gid) = (get("uid").and_then(|u| u.parse().ok()).unwrap_or(0), get("gid").and_then(|g| g.parse().ok()).unwrap_or(0));
+                            let c = util::cpath(tmp.path());
+                            unsafe { libc::chown(c.as_ptr(), uid, gid) };
+                            mount(tmp.path(), &t, true);
+                            sm._temps.push(tmp);
+                        }
+                        None if required => bail!("secret {} not found", id),
+                        None => {}
+                    }
+                }
+                "ssh" => {
+                    let sock = match &self.opts.session {
+                        Some(sess) => sess.ssh_agent(&get("id").unwrap_or_else(|| "default".into()))?.map(|p| p.to_string_lossy().to_string()),
+                        None => std::env::var("SSH_AUTH_SOCK").ok().filter(|_| !self.opts.ssh.is_empty()),
+                    };
+                    let t = target.map(|t| abs(&t)).unwrap_or_else(|| "/run/buildkit/ssh_agent.0".into());
+                    match sock {
+                        Some(s) => {
+                            mount(Path::new(&s), &t, false);
+                            sm.env.push(format!("SSH_AUTH_SOCK={}", t));
+                        }
+                        None if get("required").map(|r| r == "true").unwrap_or(false) => bail!("no SSH key available; pass --ssh default"),
+                        None => {}
+                    }
+                }
+                other => bail!("unsupported mount type {}", other),
+            }
+        }
+        for m in &sm.mounts {
+            if merged_lookup(&layers, Path::new(m.destination.trim_start_matches('/'))).is_none() {
+                sm.created.push(m.destination.clone());
+            }
+        }
+        Ok(sm)
+    }
+
+    fn run_step(&mut self, cfg: &ImageConfig, argv: Vec<String>, stage_args: &HashMap<String, String>, network_mode: &str, sm: &StepMounts, privileged: bool) -> Result<String> {
+        let parent_id = config_id(cfg)?;
+        let id = util::random_id();
+        let mut env = cfg.config.env.clone().unwrap_or_default();
+        env.extend(sm.env.iter().cloned());
+        for (k, v) in stage_args {
+            if !env.iter().any(|e| e.split('=').next() == Some(k.as_str())) {
+                env.push(format!("{}={}", k, v));
+            }
+        }
+        let spec = Spec {
+            image: parent_id.clone(),
+            image_id: parent_id,
+            entrypoint: vec![],
+            cmd: argv,
+            env,
+            working_dir: cfg.config.working_dir.clone(),
+            user: cfg.config.user.clone(),
+            hostname: id[..12].to_string(),
+            network: if network_mode.is_empty() { network::DEFAULT_NETWORK.into() } else { network_mode.into() },
+            log_driver: "none".into(),
+            restart_policy: "no".into(),
+            mounts: sm.mounts.clone(),
+            privileged,
+            ..Default::default()
+        };
+        let mut c = Container { id: id.clone(), name: format!("fdock-build-{}", &id[..12]), created: util::now_nanos(), spec, state: Default::default() };
+        c.save()?;
+        self.say(&format!(" ---> Running in {}", &id[..12]));
+        let result = (|| -> Result<String> {
+            let l = runtime::launch(&mut c)?;
+            let mut fds: Vec<i32> = [l.stdout_r, l.stderr_r].into_iter().flatten().collect();
+            let mut buf = vec![0u8; 32 * 1024];
+            while !fds.is_empty() {
+                let mut pfds: Vec<libc::pollfd> = fds.iter().map(|&fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 }).collect();
+                if unsafe { libc::poll(pfds.as_mut_ptr(), pfds.len() as libc::nfds_t, -1) } < 0 {
+                    continue;
+                }
+                let mut done = Vec::new();
+                for p in &pfds {
+                    if p.revents == 0 {
+                        continue;
+                    }
+                    match util::read_fd(p.fd, &mut buf) {
+                        Ok(n) if n > 0 => {
+                            if !self.opts.quiet {
+                                let _ = self.out.write_all(&buf[..n]);
+                                let _ = self.out.flush();
+                            }
+                        }
+                        _ => done.push(p.fd),
+                    }
+                }
+                fds.retain(|fd| {
+                    if done.contains(fd) {
+                        close(*fd);
+                        false
+                    } else {
+                        true
+                    }
+                });
+            }
+            let code = crate::exec::reap(l.pid);
+            crate::cgroup::remove(&c.id);
+            network::release_all(&c);
+            if code != 0 {
+                bail!("The command '{}' returned a non-zero code: {}", c.command_line(), code);
+            }
+            for d in &sm.created {
+                let p = c.upper().join(d.trim_start_matches('/'));
+                if p.is_dir() && !p.is_symlink() {
+                    let _ = fs::remove_dir(&p);
+                } else {
+                    let _ = fs::remove_file(&p);
+                }
+                let mut parent = p.parent().map(|x| x.to_path_buf());
+                while let Some(pp) = parent {
+                    if pp == c.upper() || fs::remove_dir(&pp).is_err() {
+                        break;
+                    }
+                    parent = pp.parent().map(|x| x.to_path_buf());
+                }
+            }
+            let tmp = TempPath::new()?;
+            let f = fs::File::create(tmp.path())?;
+            transfer::write_tree_tar(&c.upper(), f, true)?;
+            let (diff_id, _) = transfer::store_layer_from_tar_file(tmp.path())?;
+            Ok(diff_id)
+        })();
+        let _ = image::remove_tree(&c.dir());
+        result
+    }
+
+    fn context_sources(&self, srcs: &[String]) -> Result<Vec<(PathBuf, String)>> {
+        let mut out = Vec::new();
+        for s in srcs {
+            let pat = s.trim_start_matches("./").trim_start_matches('/');
+            let pat = if pat.is_empty() || pat == "." { "" } else { pat.trim_end_matches('/') };
+            if pat.is_empty() {
+                out.push((self.ctx.clone(), String::new()));
+                continue;
+            }
+            if pat.contains(['*', '?', '[']) {
+                let mut found = false;
+                let mut stack = vec![PathBuf::new()];
+                while let Some(rel) = stack.pop() {
+                    for e in fs::read_dir(self.ctx.join(&rel))?.flatten() {
+                        let r = rel.join(e.file_name());
+                        let rs = r.to_string_lossy().to_string();
+                        if self.ignore.excluded(&rs) {
+                            continue;
+                        }
+                        if glob_match(pat, &rs) {
+                            out.push((self.ctx.join(&r), rs.clone()));
+                            found = true;
+                        } else if e.path().is_dir() && pat.matches('/').count() > rs.matches('/').count() {
+                            stack.push(r);
+                        }
+                    }
+                }
+                if !found {
+                    bail!("COPY failed: no source files were specified");
+                }
+                continue;
+            }
+            let p = self.ctx.join(pat);
+            if self.ignore.excluded(pat) || fs::symlink_metadata(&p).is_err() {
+                bail!("COPY failed: file not found in build context or excluded by .dockerignore: stat {}: file does not exist", pat);
+            }
+            out.push((p, pat.to_string()));
+        }
+        Ok(out)
+    }
+
+    fn copy_filtered(&self, src: &Path, rel: &str, dst: &Path) -> Result<()> {
+        let md = fs::symlink_metadata(src)?;
+        if md.is_dir() {
+            fs::create_dir_all(dst)?;
+            for e in fs::read_dir(src)?.flatten() {
+                let r = if rel.is_empty() { e.file_name().to_string_lossy().to_string() } else { format!("{}/{}", rel, e.file_name().to_string_lossy()) };
+                if self.ignore.excluded(&r) {
+                    continue;
+                }
+                self.copy_filtered(&e.path(), &r, &dst.join(e.file_name()))?;
+            }
+            let mode = if rel.is_empty() { 0o755 } else { md.mode() & 0o7777 };
+            fs::set_permissions(dst, fs::Permissions::from_mode(mode))?;
+            let c = util::cpath(dst);
+            unsafe { libc::lchown(c.as_ptr(), 0, 0) };
+            Ok(())
+        } else {
+            if let Some(p) = dst.parent() {
+                fs::create_dir_all(p)?;
+            }
+            mounts::copy_tree(src, dst)?;
+            let c = util::cpath(dst);
+            unsafe { libc::lchown(c.as_ptr(), 0, 0) };
+            Ok(())
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn copy_step(&mut self, cfg: &ImageConfig, ins: &Instruction, args: &[String], is_add: bool, vars: &HashMap<String, String>) -> Result<ImageConfig> {
+        let flag = |k: &str| ins.flags.iter().find(|(fk, _)| fk == k).map(|(_, v)| expand(v, vars));
+        let from = flag("from");
+        let chown = flag("chown");
+        let chmod = flag("chmod");
+        if args.len() < 2 && ins.heredocs.is_empty() {
+            bail!("{} requires at least two arguments", ins.cmd);
+        }
+        let dest_raw = args.last().cloned().unwrap_or_default();
+        let srcs = &args[..args.len() - 1];
+        let workdir = if cfg.config.working_dir.is_empty() { "/".to_string() } else { cfg.config.working_dir.clone() };
+        let dest = if dest_raw.starts_with('/') { dest_raw.clone() } else { format!("{}/{}", workdir.trim_end_matches('/'), dest_raw) };
+        let dest_is_dir = dest_raw.ends_with('/') || dest_raw == "." || srcs.len() > 1;
+        let stage = TempPath::new()?;
+        fs::create_dir_all(stage.path())?;
+        let mut h = Sha256::new();
+        let base_layers: Vec<PathBuf> = cfg.rootfs.diff_ids.iter().rev().map(|d| image::layer_dir(d)).collect();
+        let target_in = |rel_name: &str| -> PathBuf {
+            let d = dest.trim_start_matches('/');
+            if dest_is_dir || rel_name.is_empty() {
+                stage.path().join(d).join(rel_name)
+            } else {
+                stage.path().join(d)
+            }
+        };
+        if !ins.heredocs.is_empty() {
+            for (tag, body) in &ins.heredocs {
+                let t = if dest_is_dir { target_in(tag) } else { target_in("") };
+                fs::create_dir_all(t.parent().unwrap())?;
+                fs::write(&t, body)?;
+                h.update(body.as_bytes());
+            }
+        } else if let Some(from) = &from {
+            let src_cfg = match from.parse::<usize>() {
+                Ok(i) if i < self.stages.len() => self.stages[i].config.clone(),
+                _ => self.base_image(from)?,
+            };
+            let layers: Vec<PathBuf> = src_cfg.rootfs.diff_ids.iter().rev().map(|d| image::layer_dir(d)).collect();
+            h.update(src_cfg.rootfs.diff_ids.join(",").as_bytes());
+            for s in srcs {
+                let rel = s.trim_start_matches('/');
+                let (_, md) = merged_lookup(&layers, Path::new(rel)).ok_or_else(|| anyhow!("COPY failed: stat {}: file does not exist", s))?;
+                let name = Path::new(rel).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                let t = if md.is_dir() { target_in("") } else { target_in(&name) };
+                if let Some(p) = t.parent() {
+                    fs::create_dir_all(p)?;
+                }
+                merged_copy(&layers, Path::new(rel), &t)?;
+                h.update(rel.as_bytes());
+            }
+        } else {
+            for s in srcs {
+                if is_add && (s.starts_with("http://") || s.starts_with("https://")) {
+                    let resp = ureq::get(s).call().with_context(|| format!("ADD {}", s))?;
+                    let name = s.rsplit('/').next().filter(|n| !n.is_empty()).unwrap_or("index.html").to_string();
+                    let t = target_in(&name);
+                    fs::create_dir_all(t.parent().unwrap())?;
+                    let mut data = Vec::new();
+                    resp.into_reader().read_to_end(&mut data)?;
+                    h.update(&data);
+                    fs::write(&t, &data)?;
+                    fs::set_permissions(&t, fs::Permissions::from_mode(0o600))?;
+                    continue;
+                }
+                for (p, rel) in self.context_sources(std::slice::from_ref(s))? {
+                    let md = fs::symlink_metadata(&p)?;
+                    if is_add && md.is_file() {
+                        if let Some(kind) = is_archive(&p) {
+                            hash_path(&mut h, &p, &rel)?;
+                            let dir = stage.path().join(dest.trim_start_matches('/'));
+                            fs::create_dir_all(&dir)?;
+                            let f = fs::File::open(&p)?;
+                            let r: Box<dyn Read> = match kind {
+                                "gzip" => Box::new(flate2::read::MultiGzDecoder::new(f)),
+                                "zstd" => Box::new(zstd::stream::read::Decoder::new(f)?),
+                                _ => Box::new(f),
+                            };
+                            image::unpack_tar(r, &dir)?;
+                            continue;
+                        }
+                    }
+                    let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                    let t = if md.is_dir() { target_in("") } else { target_in(&name) };
+                    let mut stack = vec![(p.clone(), rel.clone())];
+                    while let Some((sp, sr)) = stack.pop() {
+                        if !sr.is_empty() && self.ignore.excluded(&sr) {
+                            continue;
+                        }
+                        hash_path(&mut h, &sp, &sr)?;
+                        if fs::symlink_metadata(&sp)?.is_dir() {
+                            let mut es: Vec<_> = fs::read_dir(&sp)?.flatten().collect();
+                            es.sort_by_key(|e| e.file_name());
+                            for e in es {
+                                let r = if sr.is_empty() { e.file_name().to_string_lossy().to_string() } else { format!("{}/{}", sr, e.file_name().to_string_lossy()) };
+                                stack.push((e.path(), r));
+                            }
+                        }
+                    }
+                    self.copy_filtered(&p, &rel, &t)?;
+                }
+            }
+        }
+        if let Some(o) = &chown {
+            h.update(o.as_bytes());
+            let (uid, gid) = resolve_chown(o, &base_layers)?;
+            let top = stage.path().join(dest.trim_start_matches('/'));
+            chown_tree(&top, uid, gid);
+        }
+        if let Some(m) = &chmod {
+            h.update(m.as_bytes());
+            let mode = u32::from_str_radix(m, 8).with_context(|| format!("invalid --chmod {}", m))?;
+            chmod_tree(&stage.path().join(dest.trim_start_matches('/')), mode);
+        }
+        let key = self.cache_key(cfg, &ins.original, &h.finalize())?;
+        if let Some(c) = self.cache_get(&key) {
+            self.using_cache();
+            return Ok(c);
+        }
+        let tmp = TempPath::new()?;
+        let f = fs::File::create(tmp.path())?;
+        transfer::write_tree_tar(stage.path(), f, false)?;
+        let (diff_id, _) = transfer::store_layer_from_tar_file(tmp.path())?;
+        let mut next = cfg.clone();
+        next.rootfs.diff_ids.push(diff_id);
+        next.history.push(History {
+            created: Some(util::rfc3339(util::now_nanos())),
+            created_by: Some(format!("{} {}", ins.cmd, ins.args)),
+            comment: Some("buildkit.dockerfile.v0".into()),
+            empty_layer: false,
+        });
+        self.cache_put(&key, &next)?;
+        Ok(next)
+    }
+
+    fn build(&mut self, instrs: &[Instruction]) -> Result<ImageConfig> {
+        let mut global_args: HashMap<String, String> = platform_args(self.opts.platform.as_deref());
+        let total = instrs.len();
+        let mut cur: Option<(ImageConfig, HashMap<String, String>, Option<String>)> = None;
+        for (n, ins) in instrs.iter().enumerate() {
+            self.step(n + 1, total, &ins.original);
+            match ins.cmd.as_str() {
+                "FROM" => {
+                    if let Some((cfg, _, name)) = cur.take() {
+                        let done = self.opts.target.is_some() && self.opts.target == name;
+                        self.stages.push(Stage { name, config: cfg });
+                        if done {
+                            return Ok(self.stages.last().unwrap().config.clone());
+                        }
+                    }
+                    let words = split_words(&expand(&ins.args, &global_args));
+                    let base = words.first().cloned().ok_or_else(|| anyhow!("FROM requires one argument"))?;
+                    let name = if words.len() >= 3 && words[1].eq_ignore_ascii_case("as") { Some(words[2].to_lowercase()) } else { None };
+                    let plat = ins.flags.iter().find(|(k, _)| k == "platform").map(|(_, v)| expand(v, &global_args)).or_else(|| self.opts.platform.clone());
+                    let cfg = self.base_image_for(&base, plat.as_deref())?;
+                    if let Ok(id) = config_id(&cfg) {
+                        self.say(&format!(" ---> {}", short(&id)));
+                    }
+                    cur = Some((cfg, HashMap::new(), name));
+                }
+                "ARG" => {
+                    for w in split_words(&ins.args) {
+                        let (k, default) = match w.split_once('=') {
+                            Some((k, v)) => (k.to_string(), Some(v.to_string())),
+                            None => (w.clone(), None),
+                        };
+                        let v = self.build_args.get(&k).cloned().or(default.clone());
+                        match &mut cur {
+                            Some((cfg, args, _)) => {
+                                let mut vars = env_map(cfg);
+                                vars.extend(args.clone());
+                                let v = v.or_else(|| global_args.get(&k).cloned()).map(|x| expand(&x, &vars)).unwrap_or_default();
+                                args.insert(k, v);
+                            }
+                            None => {
+                                if let Some(v) = v {
+                                    global_args.insert(k, expand(&v, &global_args));
+                                } else {
+                                    global_args.insert(k, String::new());
+                                }
+                            }
+                        }
+                    }
+                }
+                "RUN" => {
+                    let (cfg, args, _) = cur.as_mut().ok_or_else(|| anyhow!("no build stage in current context"))?;
+                    let shell = default_shell(cfg);
+                    let argv = if let Some((_, body)) = ins.heredocs.first() {
+                        let mut v = shell.clone();
+                        v.push(body.clone());
+                        v
+                    } else {
+                        json_or_shell(&ins.args, &shell).0
+                    };
+                    let net = ins.flags.iter().find(|(k, _)| k == "network").map(|(_, v)| match v.as_str() {
+                        "none" => "none".to_string(),
+                        "host" => "host".to_string(),
+                        _ => String::new(),
+                    });
+                    let arg_desc: Vec<String> = {
+                        let mut a: Vec<_> = args.iter().map(|(k, v)| format!("{}={}", k, v)).collect();
+                        a.sort();
+                        a
+                    };
+                    let mount_flags: Vec<String> = ins.flags.iter().filter(|(k, _)| k == "mount" || k == "security" || k == "network").map(|(k, v)| format!("{}={}", k, v)).collect();
+                    let key = self.cache_key(cfg, &format!("RUN {:?} {:?} {:?}", argv, arg_desc, mount_flags), &[])?;
+                    if let Some(c) = self.cache_get(&key) {
+                        self.using_cache();
+                        *cfg = c;
+                    } else {
+                        let a = args.clone();
+                        let mut vars = env_map(cfg);
+                        vars.extend(a.clone());
+                        let cfg_snapshot = cfg.clone();
+                        let sm = self.step_mounts(&cfg_snapshot, ins, &vars)?;
+                        let privileged = ins.flags.iter().any(|(k, v)| k == "security" && v == "insecure");
+                        let diff_id = self.run_step(&cfg_snapshot, argv.clone(), &a, net.as_deref().unwrap_or(""), &sm, privileged)?;
+                        let mut next = cfg.clone();
+                        next.rootfs.diff_ids.push(diff_id);
+                        let created_by = if arg_desc.is_empty() { format!("RUN {}", ins.args) } else { format!("RUN |{} {} {}", arg_desc.len(), arg_desc.join(" "), ins.args) };
+                        next.history.push(History { created: Some(util::rfc3339(util::now_nanos())), created_by: Some(created_by), comment: Some("buildkit.dockerfile.v0".into()), empty_layer: false });
+                        self.cache_put(&key, &next)?;
+                        *cfg = next;
+                    }
+                    let id = config_id(cfg)?;
+                    self.say(&format!(" ---> {}", short(&id)));
+                }
+                "COPY" | "ADD" => {
+                    let (cfg, args, _) = cur.clone().ok_or_else(|| anyhow!("no build stage in current context"))?;
+                    let mut vars = env_map(&cfg);
+                    vars.extend(args.clone());
+                    let t = ins.args.trim();
+                    let words: Vec<String> = if t.starts_with('[') {
+                        serde_json::from_str::<Vec<String>>(t).unwrap_or_default().iter().map(|w| expand(w, &vars)).collect()
+                    } else {
+                        split_words(t).iter().filter(|w| !w.starts_with("<<")).map(|w| expand(w, &vars)).collect()
+                    };
+                    let next = self.copy_step(&cfg, ins, &words, ins.cmd == "ADD", &vars)?;
+                    let id = config_id(&next)?;
+                    self.say(&format!(" ---> {}", short(&id)));
+                    if let Some(c) = cur.as_mut() {
+                        c.0 = next;
+                    }
+                }
+                other => {
+                    let (cfg, args, _) = cur.as_mut().ok_or_else(|| anyhow!("no build stage in current context"))?;
+                    let mut vars = env_map(cfg);
+                    vars.extend(args.clone());
+                    if !apply_config_instruction(cfg, other, &ins.args, &vars)? {
+                        bail!("unknown instruction: {}", other);
+                    }
+                    if other == "WORKDIR" {
+                        let wd = cfg.config.working_dir.clone();
+                        let layers: Vec<PathBuf> = cfg.rootfs.diff_ids.iter().rev().map(|d| image::layer_dir(d)).collect();
+                        if merged_lookup(&layers, Path::new(wd.trim_start_matches('/'))).is_none() {
+                            let key = self.cache_key(cfg, &format!("WORKDIR {}", wd), &[])?;
+                            let next = match self.cache_get(&key) {
+                                Some(c) => c,
+                                None => {
+                                    let stage = TempPath::new()?;
+                                    fs::create_dir_all(stage.path().join(wd.trim_start_matches('/')))?;
+                                    let tmp = TempPath::new()?;
+                                    transfer::write_tree_tar(stage.path(), fs::File::create(tmp.path())?, false)?;
+                                    let (diff_id, _) = transfer::store_layer_from_tar_file(tmp.path())?;
+                                    let mut n = cfg.clone();
+                                    n.rootfs.diff_ids.push(diff_id);
+                                    n.history.push(History { created: Some(util::rfc3339(util::now_nanos())), created_by: Some(format!("WORKDIR {}", wd)), comment: Some("buildkit.dockerfile.v0".into()), empty_layer: false });
+                                    self.cache_put(&key, &n)?;
+                                    n
+                                }
+                            };
+                            *cfg = next;
+                        } else {
+                            cfg.history.push(History { created: Some(util::rfc3339(util::now_nanos())), created_by: Some(format!("WORKDIR {}", wd)), comment: Some("buildkit.dockerfile.v0".into()), empty_layer: true });
+                        }
+                    } else {
+                        cfg.history.push(History { created: Some(util::rfc3339(util::now_nanos())), created_by: Some(format!("{} {}", other, ins.args)), comment: Some("buildkit.dockerfile.v0".into()), empty_layer: true });
+                    }
+                    let id = config_id(cfg)?;
+                    self.say(&format!(" ---> {}", short(&id)));
+                }
+            }
+        }
+        let (cfg, args, name) = cur.ok_or_else(|| anyhow!("Dockerfile has no FROM instruction"))?;
+        if let Some(t) = &self.opts.target {
+            if name.as_deref() != Some(t.as_str()) {
+                bail!("target stage \"{}\" could not be found", t);
+            }
+        }
+        let _ = args;
+        Ok(cfg)
+    }
+}
+
+pub fn build(opts: &BuildOpts) -> Result<String> {
+    build_with_output(opts, Box::new(std::io::stdout()))
+}
+
+pub fn build_with_output<'a>(opts: &'a BuildOpts, out: Box<dyn Write + 'a>) -> Result<String> {
+    image::init_dirs()?;
+    let (ctx, dockerfile_text, df_name) = if opts.context == "-" {
+        let mut s = String::new();
+        std::io::stdin().read_to_string(&mut s)?;
+        let empty = TempPath::new()?;
+        fs::create_dir_all(empty.path())?;
+        let p = empty.path().to_path_buf();
+        std::mem::forget(empty);
+        (p, s, "Dockerfile".to_string())
+    } else {
+        let ctx = std::path::absolute(&opts.context)?;
+        if !ctx.is_dir() {
+            bail!("unable to prepare context: path {:?} not found", opts.context);
+        }
+        let df = match &opts.dockerfile {
+            Some(f) if f == "-" => {
+                let mut s = String::new();
+                std::io::stdin().read_to_string(&mut s)?;
+                (s, "Dockerfile".to_string())
+            }
+            Some(f) => {
+                let p = if Path::new(f).is_absolute() { PathBuf::from(f) } else if Path::new(f).exists() { std::path::absolute(f)? } else { ctx.join(f) };
+                (fs::read_to_string(&p).with_context(|| format!("failed to read dockerfile: open {}", p.display()))?, p.file_name().unwrap().to_string_lossy().to_string())
+            }
+            None => (fs::read_to_string(ctx.join("Dockerfile")).context("failed to read dockerfile: open Dockerfile: no such file or directory")?, "Dockerfile".to_string()),
+        };
+        (ctx, df.0, df.1)
+    };
+    let instrs = parse_dockerfile(&dockerfile_text)?;
+    let build_args: HashMap<String, String> = opts
+        .build_args
+        .iter()
+        .filter_map(|a| match a.split_once('=') {
+            Some((k, v)) => Some((k.to_string(), v.to_string())),
+            None => std::env::var(a).ok().map(|v| (a.clone(), v)),
+        })
+        .collect();
+    let mut b = Builder {
+        opts,
+        ignore: Ignore::load(&ctx, &df_name),
+        ctx,
+        build_args,
+        stages: Vec::new(),
+        out,
+        cache_dir: cache_dir(),
+        named: HashMap::new(),
+    };
+    for (name, nc) in &opts.named_contexts {
+        let cfg = match nc {
+            NamedContext::Image(r) => b.base_image_for(r, opts.platform.as_deref())?,
+            NamedContext::Dir(d) => {
+                if !d.is_dir() {
+                    bail!("build context {:?}: {} is not a directory", name, d.display());
+                }
+                let mut cfg = b.base_image_for("scratch", opts.platform.as_deref())?;
+                let tmp = TempPath::new()?;
+                transfer::write_tree_tar(d, fs::File::create(tmp.path())?, false)?;
+                let (diff_id, _) = transfer::store_layer_from_tar_file(tmp.path())?;
+                cfg.rootfs.diff_ids.push(diff_id);
+                cfg
+            }
+        };
+        b.named.insert(name.clone(), cfg);
+    }
+    let mut cfg = b.build(&instrs)?;
+    if !opts.labels.is_empty() {
+        let mut labels = cfg.config.labels.clone().unwrap_or_default();
+        for l in &opts.labels {
+            let (k, v) = l.split_once('=').unwrap_or((l, ""));
+            labels.insert(k.into(), v.into());
+        }
+        cfg.config.labels = Some(labels);
+    }
+    cfg.created = Some(util::rfc3339(util::now_nanos()));
+    let bytes = serde_json::to_vec(&cfg)?;
+    let id = image::register(&bytes, None, None)?;
+    for t in &opts.tags {
+        image::tag(&id, t)?;
+    }
+    b.say(&format!("Successfully built {}", short(&id)));
+    for t in &opts.tags {
+        let r = Reference::parse(t)?;
+        b.say(&format!("Successfully tagged {}", r.familiar_string()));
+    }
+    Ok(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_basic() {
+        let df = "# escape=\\\nFROM alpine AS base\nRUN echo a \\\n  && echo b\n# comment\nENV A=1 B=\"two words\"\nCMD [\"sh\"]\nRUN <<EOF\necho heredoc\nEOF\nCOPY --chown=1:1 a b /dst/\n";
+        let ins = parse_dockerfile(df).unwrap();
+        assert_eq!(ins.len(), 6);
+        assert_eq!(ins[1].args, "echo a   && echo b");
+        assert_eq!(ins[4].heredocs[0].1, "echo heredoc\n");
+        assert_eq!(ins[5].flags, vec![("chown".to_string(), "1:1".to_string())]);
+        let mut cfg = ImageConfig::default();
+        apply_config_instruction(&mut cfg, "ENV", &ins[2].args, &HashMap::new()).unwrap();
+        assert_eq!(cfg.config.env.unwrap(), vec!["A=1", "B=two words"]);
+    }
+
+    #[test]
+    fn expansion() {
+        let mut v = HashMap::new();
+        v.insert("A".to_string(), "x".to_string());
+        assert_eq!(expand("$A/${A}/${B:-def}/${A:+alt}/\\$A", &v), "x/x/def/alt/$A");
+    }
+
+    #[test]
+    fn globbing() {
+        assert!(glob_match("*.md", "README.md"));
+        assert!(!glob_match("*.md", "docs/README.md"));
+        assert!(glob_match("**/*.md", "docs/README.md"));
+        assert!(glob_match("target", "target"));
+        let ig = Ignore { patterns: vec![(false, "target".into()), (false, "*.log".into()), (true, "keep.log".into())] };
+        assert!(ig.excluded("target/release/x"));
+        assert!(ig.excluded("a.log"));
+        assert!(!ig.excluded("keep.log"));
+        assert!(!ig.excluded("src/main.rs"));
+    }
+}

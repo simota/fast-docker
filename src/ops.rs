@@ -1,0 +1,843 @@
+use crate::cgroup;
+use crate::container::{self, Container, Mount, PortBinding, Spec};
+use crate::image::{self, PullOutput};
+use crate::network;
+use crate::shim;
+use crate::util;
+use anyhow::{anyhow, bail, Context, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::Write;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+#[derive(Default, Clone)]
+pub struct CreateOpts {
+    pub name: Option<String>,
+    pub spec: Spec,
+    pub cmd: Option<Vec<String>>,
+    pub entrypoint: Option<Vec<String>>,
+    pub env: Vec<String>,
+    pub volumes: Vec<String>,
+    pub mounts: Vec<String>,
+    pub tmpfs: Vec<String>,
+    pub publish: Vec<String>,
+    pub expose: Vec<String>,
+    pub workdir: Option<String>,
+    pub user: Option<String>,
+    pub pull: String,
+    pub platform: Option<String>,
+}
+
+pub fn ensure_image(name: &str, pull: &str, platform: Option<&str>, err: &mut dyn Write) -> Result<String> {
+    if pull != "always" {
+        if let Some(id) = image::resolve_platform(name, platform)? {
+            return Ok(id);
+        }
+        if pull == "never" {
+            bail!("No such image: {}", name);
+        }
+        let r = crate::reference::Reference::parse(name)?;
+        writeln!(err, "Unable to find image '{}' locally", r.familiar_string())?;
+    }
+    let prev = image::resolve(name)?;
+    let mut out = PullOutput { out: err, quiet: false };
+    let id = image::pull(name, platform, &mut out)?;
+    if let (Some(prev), Some(_)) = (prev, platform) {
+        if prev != id {
+            let prev_cfg = image::load(&prev)?.config;
+            let new_cfg = image::load(&id)?.config;
+            if image::platform_string(&prev_cfg) != image::platform_string(&new_cfg) {
+                let mut v = image::variants(name);
+                v.insert(image::platform_string(&prev_cfg), prev.clone());
+                v.insert(image::platform_string(&new_cfg), id.clone());
+                let host = image::host_platform();
+                let host = format!("linux/{}{}", host.0, host.1.map(|v| format!("/{}", v)).unwrap_or_default());
+                let default = v.values().find(|i| image::load(i).map(|img| image::platform_matches(&img.config, &host)).unwrap_or(false)).cloned().unwrap_or(prev);
+                image::set_variants(name, &default, v)?;
+            }
+        }
+    }
+    Ok(id)
+}
+
+fn merge_env(base: &[String], overrides: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = base.to_vec();
+    for o in overrides {
+        let (k, v) = match o.split_once('=') {
+            Some((k, v)) => (k.to_string(), v.to_string()),
+            None => match std::env::var(o) {
+                Ok(v) => (o.clone(), v),
+                Err(_) => continue,
+            },
+        };
+        let entry = format!("{}={}", k, v);
+        if let Some(pos) = out.iter().position(|e| e.split('=').next() == Some(&k)) {
+            out[pos] = entry;
+        } else {
+            out.push(entry);
+        }
+    }
+    out
+}
+
+pub fn parse_volume(spec: &str) -> Result<Mount> {
+    let parts: Vec<&str> = spec.split(':').collect();
+    let (src, dst, opts) = match parts.len() {
+        1 => ("", parts[0], ""),
+        2 if parts[1].starts_with('/') => (parts[0], parts[1], ""),
+        2 => ("", parts[0], parts[1]),
+        3 => (parts[0], parts[1], parts[2]),
+        _ => bail!("invalid volume specification: '{}'", spec),
+    };
+    if !dst.starts_with('/') {
+        bail!("invalid volume specification: '{}': invalid mount config: mount path must be absolute", spec);
+    }
+    let options: Vec<String> = opts.split(',').filter(|s| !s.is_empty()).map(String::from).collect();
+    let readonly = options.iter().any(|o| o == "ro");
+    if src.is_empty() {
+        return Ok(Mount {
+            kind: "volume".into(),
+            name: util::random_id(),
+            destination: dst.into(),
+            readonly,
+            options: {
+                let mut o = options;
+                o.push("anonymous".into());
+                o
+            },
+            ..Default::default()
+        });
+    }
+    if src.starts_with('/') || src.starts_with('.') || src.starts_with('~') {
+        let p = if let Some(rest) = src.strip_prefix('~') {
+            format!("{}{}", std::env::var("HOME").unwrap_or_default(), rest)
+        } else {
+            src.to_string()
+        };
+        let abs = std::path::absolute(&p).unwrap_or_else(|_| PathBuf::from(&p));
+        if !abs.exists() {
+            fs::create_dir_all(&abs).with_context(|| format!("create bind source {}", abs.display()))?;
+        }
+        return Ok(Mount {
+            kind: "bind".into(),
+            source: abs.to_string_lossy().to_string(),
+            destination: dst.into(),
+            readonly,
+            options,
+            ..Default::default()
+        });
+    }
+    Ok(Mount {
+        kind: "volume".into(),
+        name: src.into(),
+        source: crate::runtime::volume_dir(src).to_string_lossy().to_string(),
+        destination: dst.into(),
+        readonly,
+        options,
+    })
+}
+
+pub fn parse_mount(spec: &str) -> Result<Mount> {
+    let mut m = Mount { kind: "volume".into(), ..Default::default() };
+    for kv in spec.split(',') {
+        let (k, v) = kv.split_once('=').unwrap_or((kv, "true"));
+        match k {
+            "type" => m.kind = v.into(),
+            "source" | "src" => m.source = v.into(),
+            "target" | "destination" | "dst" => m.destination = v.into(),
+            "readonly" | "ro" => m.readonly = v != "false" && v != "0",
+            "tmpfs-size" => m.options.push(format!("size={}", v)),
+            "tmpfs-mode" => m.options.push(format!("mode={}", v)),
+            "volume-nocopy" => m.options.push("nocopy".into()),
+            "volume-driver" => m.options.push(format!("driver={}", v)),
+            "volume-opt" => m.options.push(format!("opt:{}", v)),
+            "bind-propagation" | "consistency" | "volume-label" => {}
+            _ => bail!("unexpected key '{}' in '{}'", k, spec),
+        }
+    }
+    if m.destination.is_empty() {
+        bail!("target is required");
+    }
+    match m.kind.as_str() {
+        "bind" => {
+            if !std::path::Path::new(&m.source).exists() {
+                bail!("invalid mount config for type \"bind\": bind source path does not exist: {}", m.source);
+            }
+        }
+        "volume" => {
+            if m.source.is_empty() {
+                m.name = util::random_id();
+                m.options.push("anonymous".into());
+            } else {
+                m.name = m.source.clone();
+            }
+            m.source = crate::runtime::volume_dir(&m.name).to_string_lossy().to_string();
+        }
+        "tmpfs" => {}
+        other => bail!("invalid mount type {}", other),
+    }
+    Ok(m)
+}
+
+pub fn parse_tmpfs(spec: &str) -> Mount {
+    let (dst, opts) = spec.split_once(':').unwrap_or((spec, ""));
+    Mount {
+        kind: "tmpfs".into(),
+        destination: dst.into(),
+        options: opts.split(',').filter(|s| !s.is_empty()).map(String::from).collect(),
+        readonly: opts.split(',').any(|o| o == "ro"),
+        ..Default::default()
+    }
+}
+
+pub fn create(opts: CreateOpts, err: &mut dyn Write) -> Result<Container> {
+    let image_id = ensure_image(&opts.spec.image, &opts.pull, opts.platform.as_deref(), err)?;
+    let img = image::load(&image_id)?;
+    let ic = &img.config.config;
+    let id = util::random_id();
+    let name = match &opts.name {
+        Some(n) => {
+            let n = n.trim_start_matches('/').to_string();
+            container::validate_name(&n)?;
+            n
+        }
+        None => container::generate_name(),
+    };
+    let _lock = util::lock_file(&container::containers_root().join(".names.lock"))?;
+    if let Some(other) = container::list_all()?.into_iter().find(|c| c.name == name) {
+        bail!(
+            "Conflict. The container name \"/{}\" is already in use by container \"{}\". You have to remove (or rename) that container to be able to reuse that name.",
+            name,
+            other.id
+        );
+    }
+    let mut spec = opts.spec.clone();
+    spec.image_id = image_id.clone();
+    let entrypoint_overridden = opts.entrypoint.is_some();
+    spec.entrypoint = match opts.entrypoint {
+        Some(e) => e,
+        None => ic.entrypoint.clone().unwrap_or_default(),
+    };
+    spec.cmd = match opts.cmd {
+        Some(c) if !c.is_empty() => c,
+        _ if entrypoint_overridden => vec![],
+        _ => ic.cmd.clone().unwrap_or_default(),
+    };
+    spec.env = merge_env(&ic.env.clone().unwrap_or_default(), &opts.env);
+    spec.working_dir = opts.workdir.unwrap_or_else(|| ic.working_dir.clone());
+    spec.user = opts.user.unwrap_or_else(|| ic.user.clone());
+    let mut labels: BTreeMap<String, String> = ic.labels.clone().unwrap_or_default();
+    labels.extend(spec.labels.clone());
+    spec.labels = labels;
+    let mut exposed: Vec<String> = ic.exposed_ports.as_ref().map(|m| m.keys().cloned().collect()).unwrap_or_default();
+    for e in &opts.expose {
+        let e = if e.contains('/') { e.clone() } else { format!("{}/tcp", e) };
+        if !exposed.contains(&e) {
+            exposed.push(e);
+        }
+    }
+    let mut ports: Vec<PortBinding> = Vec::new();
+    for p in &opts.publish {
+        for b in network::parse_publish(p)? {
+            let key = format!("{}/{}", b.container_port, b.proto);
+            if !exposed.contains(&key) {
+                exposed.push(key);
+            }
+            ports.push(b);
+        }
+    }
+    if spec.publish_all {
+        for e in &exposed {
+            let (port, proto) = e.split_once('/').unwrap_or((e, "tcp"));
+            let port: u16 = port.parse().unwrap_or(0);
+            if !ports.iter().any(|p| p.container_port == port && p.proto == proto) {
+                ports.push(PortBinding { host_ip: String::new(), host_port: 0, container_port: port, proto: proto.into() });
+            }
+        }
+    }
+    ports.extend(spec.ports.iter().cloned());
+    spec.ports = ports;
+    exposed.sort();
+    spec.exposed_ports = exposed;
+    if spec.stop_signal.is_empty() {
+        spec.stop_signal = ic.stop_signal.clone().unwrap_or_default();
+    }
+    let image_health = ic.healthcheck.as_ref().and_then(crate::health::HealthConfig::from_json);
+    spec.healthcheck = match &spec.healthcheck {
+        Some(o) => Some(o.merged_over(image_health.as_ref())),
+        None => image_health,
+    }
+    .filter(|h| h.enabled());
+    if spec.hostname.is_empty() {
+        spec.hostname = if spec.network == "host" {
+            fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default().trim().to_string()
+        } else {
+            id[..12].to_string()
+        };
+    }
+    if spec.network.is_empty() {
+        spec.network = network::DEFAULT_NETWORK.into();
+    }
+    if !matches!(spec.network.as_str(), "host" | "none") && !spec.network.starts_with("container:") {
+        network::find(&spec.network)?;
+    }
+    for e in &spec.extra_networks {
+        network::find(&e.name)?;
+    }
+    let mut mounts: Vec<Mount> = spec.mounts.clone();
+    for vf in &spec.volumes_from {
+        let (src, mode) = vf.split_once(':').unwrap_or((vf, ""));
+        let other = container::find(src)?;
+        for m in &other.spec.mounts {
+            if m.kind == "tmpfs" {
+                continue;
+            }
+            let mut m = m.clone();
+            match mode {
+                "ro" => m.readonly = true,
+                "rw" => m.readonly = false,
+                _ => {}
+            }
+            m.options.retain(|o| o != "anonymous");
+            mounts.push(m);
+        }
+    }
+    for l in &spec.links {
+        let name = l.split(':').next().unwrap_or(l);
+        container::find(name).map_err(|_| anyhow!("could not get container for {}", name))?;
+    }
+    for v in &opts.volumes {
+        mounts.push(parse_volume(v)?);
+    }
+    for m in &opts.mounts {
+        mounts.push(parse_mount(m)?);
+    }
+    for t in &opts.tmpfs {
+        mounts.push(parse_tmpfs(t));
+    }
+    if let Some(vols) = &ic.volumes {
+        for path in vols.keys() {
+            if !mounts.iter().any(|m| &m.destination == path) {
+                mounts.push(Mount {
+                    kind: "volume".into(),
+                    name: util::random_id(),
+                    destination: path.clone(),
+                    options: vec!["anonymous".into()],
+                    ..Default::default()
+                });
+            }
+        }
+    }
+    for m in mounts.iter_mut() {
+        if m.kind == "volume" {
+            m.source = crate::runtime::volume_dir(&m.name).to_string_lossy().to_string();
+            let driver = m.options.iter().find_map(|o| o.strip_prefix("driver=").map(String::from)).unwrap_or_else(|| spec.volume_driver.clone());
+            let opts: BTreeMap<String, String> = m.options.iter().filter_map(|o| o.strip_prefix("opt:")).filter_map(|kv| kv.split_once('=')).map(|(k, v)| (k.to_string(), v.to_string())).collect();
+            let v = create_volume(&m.name, &driver, opts, BTreeMap::new(), m.options.iter().any(|o| o == "anonymous"))?;
+            if v.driver != "local" {
+                m.source.clear();
+            }
+        }
+    }
+    spec.mounts = mounts;
+    if spec.log_driver.is_empty() {
+        spec.log_driver = "json-file".into();
+    }
+    if spec.restart_policy.is_empty() {
+        spec.restart_policy = "no".into();
+    }
+    let c = Container { id, name, created: util::now_nanos(), spec, state: Default::default() };
+    c.save()?;
+    c.update_state(|s| s.status = "created".into())?;
+    crate::events::container("create", &c, &[]);
+    let mut c = c;
+    c.state.status = "created".into();
+    Ok(c)
+}
+
+pub fn start_detached(c: &Container) -> Result<i32> {
+    start_with_clients(c, 0)
+}
+
+pub fn start_with_clients(c: &Container, wait_clients: usize) -> Result<i32> {
+    start_full(c, wait_clients, None)
+}
+
+pub fn start_from_checkpoint(c: &Container, name: &str, dir: Option<&str>) -> Result<i32> {
+    crate::checkpoint::criu_available()?;
+    let p = crate::checkpoint::path(c, name, dir)?;
+    crate::checkpoint::load(&p)?;
+    start_full(c, 0, Some(&p))
+}
+
+fn start_full(c: &Container, wait_clients: usize, restore: Option<&std::path::Path>) -> Result<i32> {
+    if c.running() {
+        return Ok(c.state.pid);
+    }
+    let mut h = shim::spawn(&c.id, None, wait_clients, restore)?;
+    match h.wait_started() {
+        shim::Started::Ok(pid) => Ok(pid),
+        shim::Started::Err(code, msg) => Err(anyhow!(msg).context(crate::runtime::ExitCodeHint(code))),
+    }
+}
+
+fn wait_until(deadline: Duration, mut f: impl FnMut() -> bool) -> bool {
+    let start = Instant::now();
+    let mut sleep = 1u64;
+    while start.elapsed() < deadline {
+        if f() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(sleep));
+        sleep = (sleep * 2).min(50);
+    }
+    f()
+}
+
+pub fn wait_stopped(id: &str, timeout: Duration) -> Option<Container> {
+    let mut last = None;
+    let ok = wait_until(timeout, || match Container::load(id) {
+        Ok(c) => {
+            let done = c.state.status != "running" && c.state.status != "restarting";
+            last = Some(c);
+            done
+        }
+        Err(_) => {
+            last = None;
+            true
+        }
+    });
+    if ok {
+        last
+    } else {
+        None
+    }
+}
+
+pub fn signal_number(s: &str) -> Result<i32> {
+    let u = s.trim().to_ascii_uppercase();
+    let u = u.strip_prefix("SIG").unwrap_or(&u);
+    if let Ok(n) = u.parse::<i32>() {
+        return Ok(n);
+    }
+    Ok(match u {
+        "HUP" => libc::SIGHUP,
+        "INT" => libc::SIGINT,
+        "QUIT" => libc::SIGQUIT,
+        "ILL" => libc::SIGILL,
+        "TRAP" => libc::SIGTRAP,
+        "ABRT" | "IOT" => libc::SIGABRT,
+        "BUS" => libc::SIGBUS,
+        "FPE" => libc::SIGFPE,
+        "KILL" => libc::SIGKILL,
+        "USR1" => libc::SIGUSR1,
+        "SEGV" => libc::SIGSEGV,
+        "USR2" => libc::SIGUSR2,
+        "PIPE" => libc::SIGPIPE,
+        "ALRM" => libc::SIGALRM,
+        "TERM" => libc::SIGTERM,
+        "CHLD" => libc::SIGCHLD,
+        "CONT" => libc::SIGCONT,
+        "STOP" => libc::SIGSTOP,
+        "TSTP" => libc::SIGTSTP,
+        "TTIN" => libc::SIGTTIN,
+        "TTOU" => libc::SIGTTOU,
+        "URG" => libc::SIGURG,
+        "XCPU" => libc::SIGXCPU,
+        "XFSZ" => libc::SIGXFSZ,
+        "VTALRM" => libc::SIGVTALRM,
+        "PROF" => libc::SIGPROF,
+        "WINCH" => libc::SIGWINCH,
+        "IO" | "POLL" => libc::SIGIO,
+        "PWR" => libc::SIGPWR,
+        "SYS" => libc::SIGSYS,
+        _ => bail!("Invalid signal: {}", s),
+    })
+}
+
+pub fn stop(c: &Container, timeout: Option<i64>, signal: Option<&str>) -> Result<()> {
+    if !c.running() && c.state.status != "restarting" {
+        return Ok(());
+    }
+    c.update_state(|s| s.stopping = true)?;
+    if c.state.status == "restarting" {
+        wait_stopped(&c.id, Duration::from_secs(70));
+        return Ok(());
+    }
+    let sig_name = signal
+        .map(String::from)
+        .or_else(|| Some(c.spec.stop_signal.clone()).filter(|s| !s.is_empty()))
+        .unwrap_or_else(|| "SIGTERM".into());
+    let sig = signal_number(&sig_name)?;
+    let t = timeout.or(c.spec.stop_timeout).unwrap_or(10);
+    if c.state.paused {
+        let _ = cgroup::freeze(&c.id, false);
+    }
+    unsafe { libc::kill(c.state.pid, sig) };
+    let gone = t < 0 || wait_until(Duration::from_secs(t.max(0) as u64), || !c.is_alive());
+    if !gone || (t >= 0 && c.is_alive()) {
+        unsafe { libc::kill(c.state.pid, libc::SIGKILL) };
+    }
+    if wait_stopped(&c.id, Duration::from_secs(10)).is_none() {
+        bail!("timed out waiting for container {} to stop", c.id);
+    }
+    crate::events::container("stop", c, &[]);
+    Ok(())
+}
+
+#[derive(Default)]
+pub struct Update {
+    pub memory: Option<i64>,
+    pub memory_swap: Option<i64>,
+    pub memory_reservation: Option<i64>,
+    pub nano_cpus: Option<i64>,
+    pub cpu_shares: Option<i64>,
+    pub cpu_quota: Option<i64>,
+    pub cpu_period: Option<i64>,
+    pub cpuset_cpus: Option<String>,
+    pub pids_limit: Option<i64>,
+    pub restart: Option<String>,
+}
+
+pub fn update(c: &Container, u: &Update) -> Result<()> {
+    let mut cur = Container::load(&c.id)?;
+    let s = &mut cur.spec;
+    if let Some(v) = u.memory {
+        s.memory = v;
+    }
+    if let Some(v) = u.memory_swap {
+        s.memory_swap = v;
+    }
+    if let Some(v) = u.memory_reservation {
+        s.memory_reservation = v;
+    }
+    if let Some(v) = u.nano_cpus {
+        s.nano_cpus = v;
+    }
+    if let Some(v) = u.cpu_shares {
+        s.cpu_shares = v;
+    }
+    if let Some(v) = u.cpu_quota {
+        s.cpu_quota = v;
+    }
+    if let Some(v) = u.cpu_period {
+        s.cpu_period = v;
+    }
+    if let Some(v) = &u.cpuset_cpus {
+        s.cpuset_cpus = v.clone();
+    }
+    if let Some(v) = u.pids_limit {
+        s.pids_limit = v;
+    }
+    if let Some(r) = &u.restart {
+        let (name, max) = r.split_once(':').unwrap_or((r, "0"));
+        if !["no", "always", "unless-stopped", "on-failure"].contains(&name) {
+            bail!("invalid restart policy {}", r);
+        }
+        if s.auto_remove && name != "no" {
+            bail!("Restart policy cannot be updated because AutoRemove is enabled for the container");
+        }
+        s.restart_policy = name.into();
+        s.restart_max = max.parse().unwrap_or(0);
+    }
+    if cur.running() {
+        cgroup::apply(&cgroup::path_for(&cur.id), &cur.spec)?;
+    }
+    cur.save()?;
+    crate::events::container("update", &cur, &[]);
+    Ok(())
+}
+
+pub fn pause(c: &Container, frozen: bool) -> Result<()> {
+    if frozen && !c.running() {
+        bail!("Container {} is not running", c.id);
+    }
+    if !frozen && !c.state.paused {
+        bail!("Container {} is not paused", c.id);
+    }
+    cgroup::freeze(&c.id, frozen)?;
+    c.update_state(|s| s.paused = frozen)?;
+    crate::events::container(if frozen { "pause" } else { "unpause" }, c, &[]);
+    Ok(())
+}
+
+pub fn rename(c: &Container, new_name: &str) -> Result<()> {
+    let new_name = new_name.trim_start_matches('/');
+    container::validate_name(new_name)?;
+    let _l = util::lock_file(&container::containers_root().join(".names.lock"))?;
+    if container::list_all()?.iter().any(|o| o.name == new_name) {
+        bail!("Conflict. The container name \"/{}\" is already in use", new_name);
+    }
+    let old = c.name.clone();
+    let mut c = c.clone();
+    c.name = new_name.to_string();
+    c.save()?;
+    crate::events::container("rename", &c, &[("oldName", &format!("/{}", old))]);
+    Ok(())
+}
+
+pub fn kill(c: &Container, signal: &str) -> Result<()> {
+    if !c.running() {
+        bail!("cannot kill container: {}: container {} is not running", c.name, c.id);
+    }
+    let sig = signal_number(signal)?;
+    if sig == libc::SIGKILL || sig == libc::SIGTERM {
+        c.update_state(|s| s.stopping = true)?;
+    }
+    if c.state.paused {
+        let _ = cgroup::freeze(&c.id, false);
+    }
+    if unsafe { libc::kill(c.state.pid, sig) } != 0 {
+        bail!("kill: {}", util::errno());
+    }
+    crate::events::container("kill", c, &[("signal", &sig.to_string())]);
+    if sig == libc::SIGKILL {
+        wait_stopped(&c.id, Duration::from_secs(10));
+    }
+    Ok(())
+}
+
+pub fn restore_after_boot() {
+    let current = match fs::read_to_string("/proc/sys/kernel/random/boot_id") {
+        Ok(s) => s.trim().to_string(),
+        Err(_) => return,
+    };
+    let marker = util::root().join("boot_id");
+    if fs::read_to_string(&marker).map(|s| s.trim() == current).unwrap_or(false) {
+        return;
+    }
+    if !util::root().exists() {
+        return;
+    }
+    let _l = match util::lock_file(&util::root().join(".boot.lock")) {
+        Ok(l) => l,
+        Err(_) => return,
+    };
+    if fs::read_to_string(&marker).map(|s| s.trim() == current).unwrap_or(false) {
+        return;
+    }
+    let _ = util::write_atomic(&marker, current.as_bytes());
+    for c in container::list_all().unwrap_or_default() {
+        let wanted = match c.spec.restart_policy.as_str() {
+            "always" => c.state.started_at > 0,
+            "unless-stopped" => c.state.started_at > 0 && !c.state.stopping,
+            _ => false,
+        };
+        let _ = c.update_state(|s| {
+            if s.status == "running" || s.status == "restarting" {
+                s.status = "exited".into();
+                s.pid = 0;
+            }
+        });
+        if wanted {
+            if let Ok(fresh) = Container::load(&c.id) {
+                let _ = start_detached(&fresh);
+            }
+        }
+    }
+}
+
+pub fn exits_dir() -> PathBuf {
+    util::root().join("exits")
+}
+
+pub fn record_exit(id: &str, code: i32) {
+    let _ = fs::create_dir_all(exits_dir());
+    let _ = fs::write(exits_dir().join(id), code.to_string());
+}
+
+pub fn recorded_exit(id: &str) -> Option<i32> {
+    fs::read_to_string(exits_dir().join(id)).ok().and_then(|s| s.trim().parse().ok())
+}
+
+pub fn remove_files(c: &Container) -> Result<()> {
+    cgroup::remove(&c.id);
+    network::release_all(c);
+    if c.spec.auto_remove {
+        remove_anonymous_volumes(c);
+    }
+    image::remove_tree(&c.dir())
+}
+
+fn remove_anonymous_volumes(c: &Container) {
+    for m in &c.spec.mounts {
+        if m.kind == "volume" && m.options.iter().any(|o| o == "anonymous") {
+            let _ = image::remove_tree(&volumes_root().join(&m.name));
+        }
+    }
+}
+
+fn wait_monitor_exit(c: &Container) {
+    let st: crate::container::State = util::read_json(&c.dir().join("state.json")).unwrap_or_default();
+    let pid = st.monitor_pid;
+    if pid <= 0 || pid == unsafe { libc::getpid() } {
+        return;
+    }
+    let is_shim = |p: i32| {
+        fs::read(format!("/proc/{}/cmdline", p))
+            .map(|b| String::from_utf8_lossy(&b).contains(&c.id))
+            .unwrap_or(false)
+    };
+    wait_until(Duration::from_secs(10), || !is_shim(pid));
+}
+
+pub fn remove(c: &Container, force: bool, volumes: bool) -> Result<()> {
+    if c.running() || c.state.status == "restarting" {
+        if !force {
+            bail!(
+                "cannot remove container \"/{}\": container is running: stop the container before removing or force remove",
+                c.name
+            );
+        }
+        c.update_state(|s| s.stopping = true)?;
+        if c.is_alive() {
+            unsafe { libc::kill(c.state.pid, libc::SIGKILL) };
+        }
+        wait_stopped(&c.id, Duration::from_secs(10));
+    }
+    wait_monitor_exit(c);
+    if volumes {
+        remove_anonymous_volumes(c);
+    }
+    remove_files(c)?;
+    crate::events::container("destroy", c, &[]);
+    Ok(())
+}
+
+pub fn wait_exit(c: &Container) -> i32 {
+    loop {
+        match Container::load(&c.id) {
+            Ok(cur) => {
+                if cur.state.status != "running" && cur.state.status != "restarting" && cur.state.status != "created" {
+                    return cur.state.exit_code;
+                }
+                if cur.state.status == "created" && cur.state.started_at == 0 && !cur.is_alive() {
+                    std::thread::sleep(Duration::from_millis(50));
+                    continue;
+                }
+            }
+            Err(_) => return c.state.exit_code,
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct VolumeMeta {
+    pub name: String,
+    pub driver: String,
+    pub created: i128,
+    #[serde(default)]
+    pub labels: BTreeMap<String, String>,
+    #[serde(default)]
+    pub anonymous: bool,
+    #[serde(default)]
+    pub opts: BTreeMap<String, String>,
+}
+
+pub fn volumes_root() -> PathBuf {
+    util::root().join("volumes")
+}
+
+pub fn create_volume(name: &str, driver: &str, opts: BTreeMap<String, String>, labels: BTreeMap<String, String>, anonymous: bool) -> Result<VolumeMeta> {
+    let dir = volumes_root().join(name);
+    let meta_p = dir.join("meta.json");
+    if let Ok(m) = util::read_json::<VolumeMeta>(&meta_p) {
+        if !driver.is_empty() && m.driver != driver {
+            bail!("create {}: a volume with the same name already exists with another driver", name);
+        }
+        return Ok(m);
+    }
+    let driver = if driver.is_empty() { "local" } else { driver };
+    if driver == "local" {
+        fs::create_dir_all(dir.join("_data"))?;
+    } else {
+        crate::plugins::volume_create(driver, name, &opts)?;
+        fs::create_dir_all(&dir)?;
+    }
+    let m = VolumeMeta { name: name.into(), driver: driver.into(), created: util::now_nanos(), labels, anonymous, opts };
+    util::write_json(&meta_p, &m)?;
+    crate::events::emit("volume", "create", name, &[("driver", driver)]);
+    Ok(m)
+}
+
+pub fn volume_driver_of(name: &str) -> String {
+    util::read_json::<VolumeMeta>(&volumes_root().join(name).join("meta.json")).map(|m| m.driver).unwrap_or_else(|_| "local".into())
+}
+
+pub fn volume_mountpoint(v: &VolumeMeta) -> String {
+    if v.driver == "local" {
+        return crate::runtime::volume_dir(&v.name).to_string_lossy().to_string();
+    }
+    crate::plugins::volume_get(&v.driver, &v.name)
+        .map(|g| crate::managed::host_path(&v.driver, &g.mountpoint).to_string_lossy().to_string())
+        .unwrap_or_default()
+}
+
+pub fn unmount_plugin_volumes(c: &Container) {
+    for m in &c.spec.mounts {
+        if m.kind == "volume" {
+            let d = volume_driver_of(&m.name);
+            if d != "local" {
+                let _ = crate::plugins::volume_unmount(&d, &m.name, &c.id);
+            }
+        }
+    }
+}
+
+pub fn list_volumes() -> Vec<VolumeMeta> {
+    let mut out = local_volume_metas();
+    let mut drivers: Vec<String> = crate::managed::list().into_iter().filter(|p| p.enabled && p.implements("VolumeDriver")).map(|p| p.short_name()).collect();
+    drivers.extend(crate::plugins::legacy_names("VolumeDriver"));
+    for d in drivers {
+        for v in crate::plugins::volume_list(&d).unwrap_or_default() {
+            if !out.iter().any(|m| m.name == v.name) {
+                out.push(VolumeMeta { name: v.name, driver: d.clone(), created: 0, labels: BTreeMap::new(), anonymous: false, opts: BTreeMap::new() });
+            }
+        }
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+
+fn local_volume_metas() -> Vec<VolumeMeta> {
+    let mut out = Vec::new();
+    if let Ok(rd) = fs::read_dir(volumes_root()) {
+        for e in rd.flatten() {
+            if let Ok(m) = util::read_json::<VolumeMeta>(&e.path().join("meta.json")) {
+                out.push(m);
+            }
+        }
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+
+pub fn volume_in_use(name: &str) -> Option<String> {
+    container::list_all()
+        .unwrap_or_default()
+        .into_iter()
+        .find(|c| c.spec.mounts.iter().any(|m| m.kind == "volume" && m.name == name))
+        .map(|c| c.id)
+}
+
+pub fn remove_volume(name: &str, force: bool) -> Result<()> {
+    let dir = volumes_root().join(name);
+    let meta: VolumeMeta = match util::read_json(&dir.join("meta.json")) {
+        Ok(m) => m,
+        Err(_) => list_volumes().into_iter().find(|v| v.name == name).ok_or_else(|| anyhow!("get {}: no such volume", name))?,
+    };
+    if !force {
+        if let Some(id) = volume_in_use(name) {
+            bail!("remove {}: volume is in use - [{}]", name, id);
+        }
+    }
+    if meta.driver != "local" {
+        crate::plugins::volume_remove(&meta.driver, name)?;
+    }
+    image::remove_tree(&dir)?;
+    crate::events::emit("volume", "destroy", name, &[("driver", &meta.driver)]);
+    Ok(())
+}

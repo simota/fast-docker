@@ -1,0 +1,509 @@
+use anyhow::{anyhow, bail, Result};
+use serde_json::Value;
+use std::collections::HashMap;
+
+#[derive(Debug, Clone)]
+enum Node {
+    Text(String),
+    Action(Vec<String>),
+    Range { vars: Vec<String>, expr: Vec<String>, body: Vec<Node>, else_body: Vec<Node> },
+    If { expr: Vec<String>, body: Vec<Node>, else_body: Vec<Node> },
+    With { expr: Vec<String>, body: Vec<Node>, else_body: Vec<Node> },
+}
+
+fn tokenize_action(s: &str) -> Result<Vec<String>> {
+    let mut out = Vec::new();
+    let mut chars = s.trim().chars().peekable();
+    while let Some(&c) = chars.peek() {
+        if c.is_whitespace() {
+            chars.next();
+            continue;
+        }
+        if c == '"' || c == '`' {
+            let q = c;
+            chars.next();
+            let mut tok = String::from("\"");
+            while let Some(ch) = chars.next() {
+                if ch == '\\' && q == '"' {
+                    match chars.next() {
+                        Some('n') => tok.push('\n'),
+                        Some('t') => tok.push('\t'),
+                        Some(o) => tok.push(o),
+                        None => {}
+                    }
+                    continue;
+                }
+                if ch == q {
+                    break;
+                }
+                tok.push(ch);
+            }
+            out.push(tok);
+            continue;
+        }
+        if c == '(' || c == ')' || c == '|' {
+            out.push(c.to_string());
+            chars.next();
+            continue;
+        }
+        let mut tok = String::new();
+        while let Some(&ch) = chars.peek() {
+            if ch.is_whitespace() || ch == '(' || ch == ')' || ch == '|' {
+                break;
+            }
+            tok.push(ch);
+            chars.next();
+        }
+        if tok.ends_with(',') && tok.len() > 1 {
+            tok.pop();
+        }
+        out.push(tok);
+    }
+    Ok(out)
+}
+
+fn parse(src: &str) -> Result<Vec<Node>> {
+    let mut items: Vec<(bool, String)> = Vec::new();
+    let mut rest = src;
+    while let Some(start) = rest.find("{{") {
+        let mut text = rest[..start].to_string();
+        let after = &rest[start + 2..];
+        let end = after.find("}}").ok_or_else(|| anyhow!("template: unclosed action"))?;
+        let mut action = after[..end].to_string();
+        if let Some(a) = action.strip_prefix('-') {
+            action = a.to_string();
+            text = text.trim_end().to_string();
+        }
+        let mut next = &after[end + 2..];
+        if let Some(a) = action.strip_suffix('-') {
+            action = a.to_string();
+            next = next.trim_start();
+        }
+        if !text.is_empty() {
+            items.push((false, text));
+        }
+        items.push((true, action.trim().to_string()));
+        rest = next;
+    }
+    if !rest.is_empty() {
+        items.push((false, rest.to_string()));
+    }
+    let mut pos = 0;
+    let (nodes, term) = parse_list(&items, &mut pos)?;
+    if term.is_some() {
+        bail!("template: unexpected {{{{end}}}}");
+    }
+    Ok(nodes)
+}
+
+fn parse_list(items: &[(bool, String)], pos: &mut usize) -> Result<(Vec<Node>, Option<String>)> {
+    let mut out = Vec::new();
+    while *pos < items.len() {
+        let (is_action, s) = &items[*pos];
+        *pos += 1;
+        if !is_action {
+            out.push(Node::Text(s.clone()));
+            continue;
+        }
+        if s.starts_with("/*") {
+            continue;
+        }
+        let toks = tokenize_action(s)?;
+        match toks.first().map(|s| s.as_str()) {
+            Some("end") | Some("else") => return Ok((out, Some(toks[0].clone()))),
+            Some(kw @ ("range" | "if" | "with")) => {
+                let kw = kw.to_string();
+                let mut expr = toks[1..].to_vec();
+                let mut vars = Vec::new();
+                if let Some(i) = expr.iter().position(|t| t == ":=") {
+                    vars = expr[..i].iter().map(|v| v.trim_end_matches(',').to_string()).collect();
+                    expr = expr[i + 1..].to_vec();
+                }
+                let (body, t) = parse_list(items, pos)?;
+                let mut else_body = Vec::new();
+                if t.as_deref() == Some("else") {
+                    let (eb, t2) = parse_list(items, pos)?;
+                    else_body = eb;
+                    if t2.as_deref() != Some("end") {
+                        bail!("template: missing {{{{end}}}}");
+                    }
+                } else if t.as_deref() != Some("end") {
+                    bail!("template: missing {{{{end}}}}");
+                }
+                out.push(match kw.as_str() {
+                    "range" => Node::Range { vars, expr, body, else_body },
+                    "if" => Node::If { expr, body, else_body },
+                    _ => Node::With { expr, body, else_body },
+                });
+            }
+            _ => out.push(Node::Action(toks)),
+        }
+    }
+    Ok((out, None))
+}
+
+fn lookup(v: &Value, path: &str) -> Value {
+    let mut cur = v.clone();
+    for part in path.split('.').filter(|p| !p.is_empty()) {
+        cur = match &cur {
+            Value::Object(m) => m.get(part).cloned().unwrap_or(Value::Null),
+            _ => Value::Null,
+        };
+    }
+    cur
+}
+
+pub fn to_text(v: &Value) -> String {
+    match v {
+        Value::Null => "<no value>".into(),
+        Value::String(s) => s.clone(),
+        Value::Bool(b) => b.to_string(),
+        Value::Number(n) => {
+            if let Some(f) = n.as_f64() {
+                if n.is_f64() && f.abs() >= 1e21 {
+                    return format!("{:e}", f);
+                }
+            }
+            n.to_string()
+        }
+        Value::Array(a) => format!("[{}]", a.iter().map(to_text_inner).collect::<Vec<_>>().join(" ")),
+        Value::Object(m) => format!(
+            "map[{}]",
+            m.iter().map(|(k, v)| format!("{}:{}", k, to_text_inner(v))).collect::<Vec<_>>().join(" ")
+        ),
+    }
+}
+
+fn to_text_inner(v: &Value) -> String {
+    match v {
+        Value::Null => "<nil>".into(),
+        _ => to_text(v),
+    }
+}
+
+fn truthy(v: &Value) -> bool {
+    match v {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::Number(n) => n.as_f64().map(|f| f != 0.0).unwrap_or(false),
+        Value::String(s) => !s.is_empty(),
+        Value::Array(a) => !a.is_empty(),
+        Value::Object(m) => !m.is_empty(),
+    }
+}
+
+struct Ctx<'a> {
+    vars: HashMap<String, Value>,
+    root: &'a Value,
+}
+
+fn eval_arg(tok: &str, dot: &Value, ctx: &Ctx) -> Value {
+    if let Some(s) = tok.strip_prefix('"') {
+        return Value::String(s.to_string());
+    }
+    if tok == "." {
+        return dot.clone();
+    }
+    if let Some(p) = tok.strip_prefix('.') {
+        return lookup(dot, p);
+    }
+    if let Some(v) = tok.strip_prefix('$') {
+        let (name, path) = v.split_once('.').unwrap_or((v, ""));
+        let base = if name.is_empty() {
+            ctx.root.clone()
+        } else {
+            ctx.vars.get(&format!("${}", name)).cloned().unwrap_or(Value::Null)
+        };
+        return lookup(&base, path);
+    }
+    if let Ok(n) = tok.parse::<i64>() {
+        return Value::from(n);
+    }
+    match tok {
+        "true" => Value::Bool(true),
+        "false" => Value::Bool(false),
+        "nil" => Value::Null,
+        _ => Value::String(tok.to_string()),
+    }
+}
+
+fn eval_cmd(toks: &[String], dot: &Value, ctx: &Ctx, piped: Option<Value>) -> Result<Value> {
+    if toks.is_empty() {
+        return Ok(piped.unwrap_or(Value::Null));
+    }
+    let mut args: Vec<Value> = Vec::new();
+    let mut i = 1;
+    while i < toks.len() {
+        if toks[i] == "(" {
+            let mut depth = 1;
+            let mut j = i + 1;
+            while j < toks.len() && depth > 0 {
+                if toks[j] == "(" {
+                    depth += 1;
+                }
+                if toks[j] == ")" {
+                    depth -= 1;
+                }
+                j += 1;
+            }
+            args.push(eval_pipeline(&toks[i + 1..j - 1], dot, ctx)?);
+            i = j;
+        } else {
+            args.push(eval_arg(&toks[i], dot, ctx));
+            i += 1;
+        }
+    }
+    if let Some(p) = piped {
+        args.push(p);
+    }
+    let f = toks[0].as_str();
+    let s = |i: usize| args.get(i).map(to_text).unwrap_or_default();
+    Ok(match f {
+        "json" => Value::String(serde_json::to_string(args.first().unwrap_or(&Value::Null))?),
+        "upper" => Value::String(s(0).to_uppercase()),
+        "lower" => Value::String(s(0).to_lowercase()),
+        "title" => {
+            let t = s(0);
+            let mut c = t.chars();
+            Value::String(c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default())
+        }
+        "len" => Value::from(match args.first() {
+            Some(Value::Array(a)) => a.len(),
+            Some(Value::Object(m)) => m.len(),
+            Some(Value::String(st)) => st.len(),
+            _ => 0,
+        }),
+        "join" => {
+            let sep = s(1);
+            match args.first() {
+                Some(Value::Array(a)) => Value::String(a.iter().map(to_text).collect::<Vec<_>>().join(&sep)),
+                Some(v) => Value::String(to_text(v)),
+                None => Value::Null,
+            }
+        }
+        "split" => Value::Array(s(0).split(&s(1)).map(|x| Value::String(x.into())).collect()),
+        "index" => {
+            let mut cur = args.first().cloned().unwrap_or(Value::Null);
+            for k in args.iter().skip(1) {
+                cur = match (&cur, k) {
+                    (Value::Object(m), _) => m.get(&to_text(k)).cloned().unwrap_or(Value::Null),
+                    (Value::Array(a), Value::Number(n)) => {
+                        a.get(n.as_u64().unwrap_or(0) as usize).cloned().unwrap_or(Value::Null)
+                    }
+                    _ => Value::Null,
+                };
+            }
+            cur
+        }
+        "printf" => {
+            let fmtstr = s(0);
+            let mut out = String::new();
+            let mut ai = 1;
+            let mut chars = fmtstr.chars().peekable();
+            while let Some(c) = chars.next() {
+                if c == '%' {
+                    match chars.next() {
+                        Some('%') => out.push('%'),
+                        Some(_) => {
+                            out.push_str(&s(ai));
+                            ai += 1;
+                        }
+                        None => out.push('%'),
+                    }
+                } else {
+                    out.push(c);
+                }
+            }
+            Value::String(out)
+        }
+        "print" => Value::String(args.iter().map(to_text).collect::<Vec<_>>().join("")),
+        "println" => Value::String(args.iter().map(to_text).collect::<Vec<_>>().join(" ") + "\n"),
+        "eq" => Value::Bool(args.len() >= 2 && args[1..].iter().any(|a| a == &args[0])),
+        "ne" => Value::Bool(args.len() >= 2 && args[0] != args[1]),
+        "not" => Value::Bool(!args.first().map(truthy).unwrap_or(false)),
+        "and" => Value::Bool(args.iter().all(truthy)),
+        "or" => Value::Bool(args.iter().any(truthy)),
+        "pad" => Value::String(format!("{:width$}", s(0), width = args.get(1).and_then(|v| v.as_u64()).unwrap_or(0) as usize)),
+        "truncate" => Value::String(s(0).chars().take(args.get(1).and_then(|v| v.as_u64()).unwrap_or(0) as usize).collect()),
+        _ if toks.len() == 1 => eval_arg(f, dot, ctx),
+        _ => bail!("template: function \"{}\" not defined", f),
+    })
+}
+
+fn eval_pipeline(toks: &[String], dot: &Value, ctx: &Ctx) -> Result<Value> {
+    let mut val: Option<Value> = None;
+    for cmd in toks.split(|t| t == "|") {
+        val = Some(eval_cmd(cmd, dot, ctx, val)?);
+    }
+    Ok(val.unwrap_or(Value::Null))
+}
+
+fn exec_nodes(nodes: &[Node], dot: &Value, ctx: &mut Ctx, out: &mut String) -> Result<()> {
+    for n in nodes {
+        match n {
+            Node::Text(t) => out.push_str(t),
+            Node::Action(toks) => {
+                if toks.len() >= 3 && toks[0].starts_with('$') && toks[1] == ":=" {
+                    let v = eval_pipeline(&toks[2..], dot, ctx)?;
+                    ctx.vars.insert(toks[0].clone(), v);
+                    continue;
+                }
+                let v = eval_pipeline(toks, dot, ctx)?;
+                out.push_str(&to_text(&v));
+            }
+            Node::If { expr, body, else_body } => {
+                let v = eval_pipeline(expr, dot, ctx)?;
+                if truthy(&v) {
+                    exec_nodes(body, dot, ctx, out)?;
+                } else {
+                    exec_nodes(else_body, dot, ctx, out)?;
+                }
+            }
+            Node::With { expr, body, else_body } => {
+                let v = eval_pipeline(expr, dot, ctx)?;
+                if truthy(&v) {
+                    exec_nodes(body, &v, ctx, out)?;
+                } else {
+                    exec_nodes(else_body, dot, ctx, out)?;
+                }
+            }
+            Node::Range { vars, expr, body, else_body } => {
+                let v = eval_pipeline(expr, dot, ctx)?;
+                let items: Vec<(Value, Value)> = match &v {
+                    Value::Array(a) => a.iter().enumerate().map(|(i, x)| (Value::from(i), x.clone())).collect(),
+                    Value::Object(m) => m.iter().map(|(k, x)| (Value::String(k.clone()), x.clone())).collect(),
+                    _ => vec![],
+                };
+                if items.is_empty() {
+                    exec_nodes(else_body, dot, ctx, out)?;
+                }
+                for (k, item) in items {
+                    match vars.len() {
+                        1 => {
+                            ctx.vars.insert(vars[0].clone(), item.clone());
+                        }
+                        2 => {
+                            ctx.vars.insert(vars[0].clone(), k);
+                            ctx.vars.insert(vars[1].clone(), item.clone());
+                        }
+                        _ => {}
+                    }
+                    exec_nodes(body, &item, ctx, out)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub struct Template {
+    nodes: Vec<Node>,
+}
+
+impl Template {
+    pub fn new(src: &str) -> Result<Template> {
+        let src = src.replace("\\t", "\t").replace("\\n", "\n");
+        Ok(Template { nodes: parse(&src)? })
+    }
+    pub fn render(&self, v: &Value) -> Result<String> {
+        let mut out = String::new();
+        let mut ctx = Ctx { vars: HashMap::new(), root: v };
+        exec_nodes(&self.nodes, v, &mut ctx, &mut out)?;
+        Ok(out)
+    }
+}
+
+pub fn tabwrite(rows: &[Vec<String>]) -> String {
+    let cols = rows.iter().map(|r| r.len()).max().unwrap_or(0);
+    let mut widths = vec![0usize; cols];
+    for r in rows {
+        for (i, c) in r.iter().enumerate() {
+            if i + 1 < r.len() {
+                widths[i] = widths[i].max(c.chars().count());
+            }
+        }
+    }
+    let mut out = String::new();
+    for r in rows {
+        let mut line = String::new();
+        for (i, c) in r.iter().enumerate() {
+            if i + 1 < r.len() {
+                line.push_str(c);
+                line.push_str(&" ".repeat(widths[i] - c.chars().count() + 3));
+            } else {
+                line.push_str(c);
+            }
+        }
+        out.push_str(line.trim_end());
+        out.push('\n');
+    }
+    out
+}
+
+pub fn render_list(format: &str, rows: &[Value], headers: &[(&str, &str)]) -> Result<String> {
+    let (is_table, body) = match format.strip_prefix("table") {
+        Some(rest) => (true, rest.trim_start().to_string()),
+        None => (false, format.to_string()),
+    };
+    if body == "json" || format == "json" {
+        let mut out = String::new();
+        for r in rows {
+            out.push_str(&serde_json::to_string(r)?);
+            out.push('\n');
+        }
+        return Ok(out);
+    }
+    let tpl = Template::new(&body)?;
+    if !is_table {
+        let mut out = String::new();
+        for r in rows {
+            out.push_str(&tpl.render(r)?);
+            out.push('\n');
+        }
+        return Ok(out);
+    }
+    let mut header_obj = serde_json::Map::new();
+    for (k, h) in headers {
+        header_obj.insert(k.to_string(), Value::String(h.to_string()));
+    }
+    let mut lines: Vec<Vec<String>> = Vec::new();
+    let header = Template::new(&body)?.render(&Value::Object(header_obj))?;
+    lines.push(header.split('\t').map(String::from).collect());
+    for r in rows {
+        lines.push(tpl.render(r)?.split('\t').map(String::from).collect());
+    }
+    Ok(tabwrite(&lines))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn basic() {
+        let v = json!({"State": {"Pid": 42, "Status": "running"}, "Name": "/x", "Env": ["A=1", "B=2"], "Labels": {"k": "v"}});
+        assert_eq!(Template::new("{{.State.Pid}}").unwrap().render(&v).unwrap(), "42");
+        assert_eq!(Template::new("{{json .Labels}}").unwrap().render(&v).unwrap(), r#"{"k":"v"}"#);
+        assert_eq!(Template::new("{{index .Labels \"k\"}}").unwrap().render(&v).unwrap(), "v");
+        assert_eq!(Template::new("{{range .Env}}{{.}};{{end}}").unwrap().render(&v).unwrap(), "A=1;B=2;");
+        assert_eq!(Template::new("{{join .Env \",\"}}").unwrap().render(&v).unwrap(), "A=1,B=2");
+        assert_eq!(
+            Template::new("{{range $k, $v := .Labels}}{{$k}}={{$v}}{{end}}").unwrap().render(&v).unwrap(),
+            "k=v"
+        );
+        assert_eq!(
+            Template::new("{{if eq .State.Status \"running\"}}up{{else}}down{{end}}").unwrap().render(&v).unwrap(),
+            "up"
+        );
+        assert_eq!(Template::new("{{.Missing}}").unwrap().render(&v).unwrap(), "<no value>");
+        assert_eq!(Template::new("{{.Name | upper}}").unwrap().render(&v).unwrap(), "/X");
+    }
+
+    #[test]
+    fn table() {
+        let rows = vec![json!({"ID": "abc", "Names": "n1"}), json!({"ID": "defghi", "Names": "n2"})];
+        let s = render_list("table {{.ID}}\t{{.Names}}", &rows, &[("ID", "CONTAINER ID"), ("Names", "NAMES")]).unwrap();
+        assert_eq!(s, "CONTAINER ID   NAMES\nabc            n1\ndefghi         n2\n");
+    }
+}

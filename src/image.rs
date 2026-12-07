@@ -1,0 +1,968 @@
+use crate::reference::Reference;
+use crate::registry::{self, Registry};
+use crate::util;
+use anyhow::{anyhow, bail, Context, Result};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct RunConfig {
+    #[serde(rename = "User", default, skip_serializing_if = "String::is_empty")]
+    pub user: String,
+    #[serde(rename = "ExposedPorts", default, skip_serializing_if = "Option::is_none")]
+    pub exposed_ports: Option<BTreeMap<String, serde_json::Value>>,
+    #[serde(rename = "Env", default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<Vec<String>>,
+    #[serde(rename = "Entrypoint", default, skip_serializing_if = "Option::is_none")]
+    pub entrypoint: Option<Vec<String>>,
+    #[serde(rename = "Cmd", default, skip_serializing_if = "Option::is_none")]
+    pub cmd: Option<Vec<String>>,
+    #[serde(rename = "Volumes", default, skip_serializing_if = "Option::is_none")]
+    pub volumes: Option<BTreeMap<String, serde_json::Value>>,
+    #[serde(rename = "WorkingDir", default, skip_serializing_if = "String::is_empty")]
+    pub working_dir: String,
+    #[serde(rename = "Labels", default, skip_serializing_if = "Option::is_none")]
+    pub labels: Option<BTreeMap<String, String>>,
+    #[serde(rename = "StopSignal", default, skip_serializing_if = "Option::is_none")]
+    pub stop_signal: Option<String>,
+    #[serde(rename = "Shell", default, skip_serializing_if = "Option::is_none")]
+    pub shell: Option<Vec<String>>,
+    #[serde(rename = "Healthcheck", default, skip_serializing_if = "Option::is_none")]
+    pub healthcheck: Option<serde_json::Value>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_json::Value>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct RootFs {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub diff_ids: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct History {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comment: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub empty_layer: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct ImageConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    #[serde(default)]
+    pub architecture: String,
+    #[serde(default)]
+    pub os: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variant: Option<String>,
+    #[serde(default)]
+    pub config: RunConfig,
+    #[serde(default)]
+    pub rootfs: RootFs,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub history: Vec<History>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct ImageMeta {
+    pub id: String,
+    #[serde(default)]
+    pub repo_digests: Vec<String>,
+    #[serde(default)]
+    pub size: u64,
+    #[serde(default)]
+    pub parent: String,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct Repositories {
+    tags: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    variants: BTreeMap<String, BTreeMap<String, String>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    indexes: BTreeMap<String, String>,
+}
+
+pub struct Image {
+    pub id: String,
+    pub config: ImageConfig,
+    pub meta: ImageMeta,
+    pub tags: Vec<String>,
+    pub variant_of: Vec<String>,
+    pub index_id: Option<String>,
+}
+
+impl Image {
+    pub fn display_id(&self) -> &str {
+        self.index_id.as_deref().unwrap_or(&self.id)
+    }
+    pub fn dangling(&self) -> bool {
+        self.tags.is_empty() && self.variant_of.is_empty()
+    }
+    pub fn listed(&self) -> bool {
+        !self.tags.is_empty() || self.variant_of.is_empty()
+    }
+    pub fn short_id(&self) -> &str {
+        &self.display_id()[7..19]
+    }
+    pub fn layer_dirs(&self) -> Vec<PathBuf> {
+        self.config
+            .rootfs
+            .diff_ids
+            .iter()
+            .map(|d| layer_dir(d))
+            .collect()
+    }
+    pub fn created_nanos(&self) -> i128 {
+        self.config
+            .created
+            .as_deref()
+            .and_then(util::parse_rfc3339)
+            .unwrap_or(0)
+    }
+}
+
+fn image_root() -> PathBuf {
+    util::root().join("image")
+}
+
+fn blob_path(digest: &str) -> PathBuf {
+    image_root()
+        .join("blobs/sha256")
+        .join(digest.trim_start_matches("sha256:"))
+}
+
+pub fn layers_root() -> PathBuf {
+    image_root().join("layers")
+}
+
+pub fn layer_dir(diff_id: &str) -> PathBuf {
+    layers_root().join(diff_id.trim_start_matches("sha256:"))
+}
+
+fn meta_path(id: &str) -> PathBuf {
+    image_root().join("meta").join(id.trim_start_matches("sha256:"))
+}
+
+fn repos_path() -> PathBuf {
+    image_root().join("repositories.json")
+}
+
+fn lock() -> Result<util::FileLock> {
+    util::lock_file(&image_root().join(".lock"))
+}
+
+pub fn init_dirs() -> Result<()> {
+    for d in ["blobs/sha256", "layers", "meta", "tmp"] {
+        fs::create_dir_all(image_root().join(d))?;
+    }
+    Ok(())
+}
+
+fn load_repos() -> Repositories {
+    util::read_json(&repos_path()).unwrap_or_default()
+}
+
+fn save_repos(r: &Repositories) -> Result<()> {
+    util::write_json(&repos_path(), r)
+}
+
+pub fn store_blob(data: &[u8]) -> Result<String> {
+    let digest = format!("sha256:{}", hex::encode(Sha256::digest(data)));
+    let p = blob_path(&digest);
+    if !p.exists() {
+        fs::create_dir_all(p.parent().unwrap())?;
+        util::write_atomic(&p, data)?;
+    }
+    Ok(digest)
+}
+
+pub fn read_blob(digest: &str) -> Result<Vec<u8>> {
+    fs::read(blob_path(digest)).with_context(|| format!("blob {} not found", digest))
+}
+
+pub fn load(id: &str) -> Result<Image> {
+    let config: ImageConfig = serde_json::from_slice(&read_blob(id)?)?;
+    let meta: ImageMeta = util::read_json(&meta_path(id)).unwrap_or_else(|_| ImageMeta {
+        id: id.to_string(),
+        ..Default::default()
+    });
+    let repos = load_repos();
+    let tags: Vec<String> = repos
+        .tags
+        .iter()
+        .filter(|(_, v)| v.as_str() == id)
+        .map(|(k, _)| k.clone())
+        .collect();
+    let variant_of = repos.variants.iter().filter(|(_, m)| m.values().any(|v| v == id)).map(|(k, _)| k.clone()).collect();
+    let index_id = tags.iter().find_map(|t| repos.indexes.get(t).cloned());
+    Ok(Image { id: id.to_string(), config, meta, tags, variant_of, index_id })
+}
+
+pub fn list() -> Result<Vec<Image>> {
+    let mut out = Vec::new();
+    if let Ok(rd) = fs::read_dir(image_root().join("meta")) {
+        for e in rd.flatten() {
+            let id = format!("sha256:{}", e.file_name().to_string_lossy());
+            if let Ok(img) = load(&id) {
+                out.push(img);
+            }
+        }
+    }
+    out.sort_by_key(|i| std::cmp::Reverse(i.created_nanos()));
+    Ok(out)
+}
+
+pub fn resolve(name: &str) -> Result<Option<String>> {
+    let repos = load_repos();
+    if let Ok(r) = Reference::parse(name) {
+        if let Some(key) = r.tagged_key() {
+            if let Some(id) = repos.tags.get(&key) {
+                return Ok(Some(id.clone()));
+            }
+        }
+        if let Some(d) = &r.digest {
+            let want = format!("{}@{}", r.familiar_name(), d);
+            for img in list()? {
+                if img.meta.repo_digests.iter().any(|x| x == &want) {
+                    return Ok(Some(img.id));
+                }
+            }
+        }
+    }
+    let hexpart = name.trim_start_matches("sha256:");
+    if hexpart.len() >= 4 && hexpart.chars().all(|c| c.is_ascii_hexdigit()) {
+        let hits: Vec<&String> = repos.indexes.iter().filter(|(_, d)| d.trim_start_matches("sha256:").starts_with(hexpart)).map(|(k, _)| k).collect();
+        if let Some(key) = hits.first() {
+            if let Some(id) = repos.tags.get(*key) {
+                return Ok(Some(id.clone()));
+            }
+        }
+        let mut found = Vec::new();
+        if let Ok(rd) = fs::read_dir(image_root().join("meta")) {
+            for e in rd.flatten() {
+                let n = e.file_name().to_string_lossy().to_string();
+                if n.starts_with(hexpart) {
+                    found.push(n);
+                }
+            }
+        }
+        if found.len() == 1 {
+            return Ok(Some(format!("sha256:{}", found[0])));
+        }
+        if found.len() > 1 {
+            bail!("ambiguous image id prefix {}", name);
+        }
+    }
+    Ok(None)
+}
+
+pub fn tag(id: &str, target: &str) -> Result<()> {
+    let r = Reference::parse(target)?;
+    let key = r
+        .tagged_key()
+        .ok_or_else(|| anyhow!("refusing to create a tag with a digest reference"))?;
+    let _l = lock()?;
+    let mut repos = load_repos();
+    repos.tags.insert(key.clone(), id.to_string());
+    if repos.variants.get(&key).map(|m| !m.values().any(|v| v == id)).unwrap_or(false) {
+        repos.variants.remove(&key);
+        repos.indexes.remove(&key);
+    }
+    let source = repos.indexes.keys().find(|k| **k != key && repos.tags.get(*k).map(|v| v == id).unwrap_or(false)).cloned();
+    if let Some(src) = source.filter(|_| !repos.variants.contains_key(&key)) {
+        if let (Some(v), Some(ix)) = (repos.variants.get(&src).cloned(), repos.indexes.get(&src).cloned()) {
+            repos.variants.insert(key.clone(), v);
+            repos.indexes.insert(key.clone(), ix);
+        }
+    }
+    save_repos(&repos)?;
+    crate::events::emit("image", "tag", id, &[("name", &key)]);
+    Ok(())
+}
+
+pub fn platform_string(cfg: &ImageConfig) -> String {
+    let os = if cfg.os.is_empty() { "linux" } else { cfg.os.as_str() };
+    match cfg.variant.as_deref() {
+        Some(v) if !(cfg.architecture == "arm64" && v == "v8") => format!("{}/{}/{}", os, cfg.architecture, v),
+        _ => format!("{}/{}", os, cfg.architecture),
+    }
+}
+
+pub fn platform_matches(cfg: &ImageConfig, platform: &str) -> bool {
+    let (arch, variant) = parse_platform(Some(platform));
+    let norm = |a: &str, v: Option<&str>| match (a, v) {
+        ("arm64", Some("v8")) => None,
+        (_, v) => v.map(String::from),
+    };
+    cfg.architecture == arch && (variant.is_none() || norm(&arch, variant.as_deref()) == norm(&cfg.architecture, cfg.variant.as_deref()))
+}
+
+pub fn variants(name: &str) -> BTreeMap<String, String> {
+    let Some(key) = Reference::parse(name).ok().and_then(|r| r.tagged_key()) else { return BTreeMap::new() };
+    load_repos().variants.get(&key).cloned().unwrap_or_default()
+}
+
+pub fn set_variants(name: &str, default_id: &str, variants: BTreeMap<String, String>) -> Result<()> {
+    let key = Reference::parse(name)?.tagged_key().ok_or_else(|| anyhow!("refusing to create a tag with a digest reference"))?;
+    let ids: Vec<String> = variants.values().cloned().collect();
+    let (_, index) = crate::transfer::index_for(&ids)?;
+    let index_id = store_blob(&index)?;
+    {
+        let _l = lock()?;
+        let mut repos = load_repos();
+        repos.tags.insert(key.clone(), default_id.to_string());
+        repos.variants.insert(key.clone(), variants);
+        repos.indexes.insert(key.clone(), index_id);
+        save_repos(&repos)?;
+    }
+    crate::events::emit("image", "tag", default_id, &[("name", &key)]);
+    Ok(())
+}
+
+pub fn resolve_platform(name: &str, platform: Option<&str>) -> Result<Option<String>> {
+    let id = resolve(name)?;
+    let Some(p) = platform else { return Ok(id) };
+    if let Some(id) = &id {
+        if load(id).map(|i| platform_matches(&i.config, p)).unwrap_or(false) {
+            return Ok(Some(id.clone()));
+        }
+    }
+    for vid in variants(name).values() {
+        if load(vid).map(|i| platform_matches(&i.config, p)).unwrap_or(false) {
+            return Ok(Some(vid.clone()));
+        }
+    }
+    Ok(None)
+}
+
+pub fn untag(key: &str) -> Result<bool> {
+    let _l = lock()?;
+    let mut repos = load_repos();
+    let removed = repos.tags.remove(key);
+    let children: Vec<String> = repos.variants.remove(key).map(|m| m.into_values().collect()).unwrap_or_default();
+    repos.indexes.remove(key);
+    save_repos(&repos)?;
+    drop_unreferenced(&repos, children, removed.as_deref());
+    if let Some(id) = &removed {
+        crate::events::emit("image", "untag", id, &[("name", key)]);
+    }
+    let removed = removed.is_some();
+    Ok(removed)
+}
+
+fn drop_unreferenced(repos: &Repositories, children: Vec<String>, keep: Option<&str>) {
+    let in_use: Vec<String> = crate::container::list_all().map(|l| l.into_iter().map(|c| c.spec.image_id).collect()).unwrap_or_default();
+    for child in children {
+        let referenced = Some(child.as_str()) == keep || repos.tags.values().any(|v| *v == child) || repos.variants.values().any(|m| m.values().any(|v| *v == child)) || in_use.contains(&child);
+        if !referenced {
+            let _ = fs::remove_file(meta_path(&child));
+            let _ = fs::remove_file(blob_path(&child));
+            crate::events::emit("image", "delete", &child, &[]);
+        }
+    }
+}
+
+pub fn delete(id: &str) -> Result<()> {
+    let _l = lock()?;
+    let mut repos = load_repos();
+    let children: Vec<String> = repos.variants.iter().filter(|(k, _)| repos.tags.get(*k).map(|v| v == id).unwrap_or(false)).flat_map(|(_, m)| m.values().cloned()).filter(|c| c != id).collect();
+    repos.tags.retain(|_, v| v != id);
+    for m in repos.variants.values_mut() {
+        m.retain(|_, v| v != id);
+    }
+    repos.variants.retain(|k, m| !m.is_empty() && repos.tags.contains_key(k));
+    let keep: Vec<String> = repos.variants.keys().cloned().collect();
+    repos.indexes.retain(|k, _| keep.contains(k));
+    save_repos(&repos)?;
+    drop_unreferenced(&repos, children, None);
+    let _ = fs::remove_file(meta_path(id));
+    let _ = fs::remove_file(blob_path(id));
+    crate::events::emit("image", "delete", id, &[]);
+    Ok(())
+}
+
+pub fn gc_layers() -> Result<u64> {
+    let mut used = std::collections::HashSet::new();
+    used.insert("empty".to_string());
+    for d in crate::managed::in_use_layers() {
+        used.insert(d.trim_start_matches("sha256:").to_string());
+    }
+    for d in crate::build::cached_layers() {
+        used.insert(d.trim_start_matches("sha256:").to_string());
+    }
+    for img in list()? {
+        for d in img.config.rootfs.diff_ids {
+            used.insert(d.trim_start_matches("sha256:").to_string());
+        }
+    }
+    let mut freed = 0;
+    if let Ok(rd) = fs::read_dir(layers_root()) {
+        for e in rd.flatten() {
+            let n = e.file_name().to_string_lossy().to_string();
+            if let Some((stem, _)) = n.split_once('.') {
+                if !used.contains(stem) {
+                    let _ = fs::remove_file(e.path());
+                }
+                continue;
+            }
+            if !used.contains(&n) {
+                freed += util::dir_size(&e.path());
+                remove_tree(&e.path())?;
+            }
+        }
+    }
+    Ok(freed)
+}
+
+pub fn remove_tree(p: &Path) -> Result<()> {
+    match fs::remove_dir_all(p) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(_) => {
+            make_writable(p);
+            fs::remove_dir_all(p).with_context(|| format!("remove {}", p.display()))
+        }
+    }
+}
+
+fn make_writable(p: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    if let Ok(md) = fs::symlink_metadata(p) {
+        if md.is_dir() {
+            let _ = fs::set_permissions(p, fs::Permissions::from_mode(0o755));
+            if let Ok(rd) = fs::read_dir(p) {
+                for e in rd.flatten() {
+                    make_writable(&e.path());
+                }
+            }
+        }
+    }
+}
+
+pub fn register(config_bytes: &[u8], repo_digest: Option<String>, tag_name: Option<&str>) -> Result<String> {
+    let id = store_blob(config_bytes)?;
+    let config: ImageConfig = serde_json::from_slice(config_bytes)?;
+    let size = config
+        .rootfs
+        .diff_ids
+        .iter()
+        .map(|d| layer_size(d))
+        .sum();
+    let _l = lock()?;
+    let mut meta: ImageMeta = util::read_json(&meta_path(&id)).unwrap_or_default();
+    meta.id = id.clone();
+    meta.size = size;
+    if let Some(d) = repo_digest {
+        if !meta.repo_digests.contains(&d) {
+            meta.repo_digests.push(d);
+        }
+    }
+    util::write_json(&meta_path(&id), &meta)?;
+    if let Some(t) = tag_name {
+        let mut repos = load_repos();
+        repos.tags.insert(t.to_string(), id.clone());
+        save_repos(&repos)?;
+    }
+    Ok(id)
+}
+
+pub fn set_parent(id: &str, parent: &str) -> Result<()> {
+    let mut meta: ImageMeta = util::read_json(&meta_path(id))?;
+    meta.parent = parent.to_string();
+    util::write_json(&meta_path(id), &meta)
+}
+
+pub fn layer_size(diff_id: &str) -> u64 {
+    let p = layer_dir(diff_id).with_extension("size");
+    if let Ok(s) = fs::read_to_string(&p) {
+        if let Ok(v) = s.trim().parse() {
+            return v;
+        }
+    }
+    let v = util::dir_size(&layer_dir(diff_id));
+    let _ = fs::write(&p, v.to_string());
+    v
+}
+
+struct HashReader<R> {
+    inner: R,
+    hasher: Sha256,
+    count: u64,
+}
+
+impl<R: Read> Read for HashReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.hasher.update(&buf[..n]);
+        self.count += n as u64;
+        Ok(n)
+    }
+}
+
+fn mknod_whiteout(path: &Path) -> Result<()> {
+    let _ = fs::remove_file(path);
+    let c = util::cpath(path);
+    util::check(
+        unsafe { libc::mknod(c.as_ptr(), libc::S_IFCHR, libc::makedev(0, 0)) },
+        "mknod whiteout",
+    )?;
+    Ok(())
+}
+
+pub fn set_opaque(dir: &Path) -> Result<()> {
+    let c = util::cpath(dir);
+    let name = util::cstr(crate::rootless::opaque_xattr());
+    util::check(
+        unsafe { libc::setxattr(c.as_ptr(), name.as_ptr(), b"y".as_ptr() as *const _, 1, 0) },
+        "setxattr opaque",
+    )?;
+    Ok(())
+}
+
+pub fn unpack_tar<R: Read>(reader: R, dest: &Path) -> Result<()> {
+    let mut ar = tar::Archive::new(reader);
+    ar.set_preserve_permissions(true);
+    ar.set_preserve_ownerships(true);
+    ar.set_unpack_xattrs(true);
+    ar.set_overwrite(true);
+    ar.set_preserve_mtime(true);
+    for entry in ar.entries()? {
+        let mut entry = entry?;
+        let path = entry.path()?.into_owned();
+        let fname = path.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+        let parent = path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+        if parent.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+            bail!("invalid path in layer: {}", path.display());
+        }
+        if fname == ".wh..wh..opq" {
+            let d = dest.join(&parent);
+            fs::create_dir_all(&d)?;
+            set_opaque(&d)?;
+            continue;
+        }
+        if let Some(name) = fname.strip_prefix(".wh.") {
+            let d = dest.join(&parent);
+            fs::create_dir_all(&d)?;
+            let target = d.join(name);
+            if target.is_dir() && !target.is_symlink() {
+                remove_tree(&target)?;
+            }
+            mknod_whiteout(&target)?;
+            continue;
+        }
+        entry
+            .unpack_in(dest)
+            .with_context(|| format!("unpack {}", path.display()))?;
+    }
+    Ok(())
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct BlobInfo {
+    pub media_type: String,
+    pub digest: String,
+    pub size: u64,
+}
+
+pub fn layer_blob(diff_id: &str) -> PathBuf {
+    layer_dir(diff_id).with_extension("blob")
+}
+
+pub fn layer_blob_info(diff_id: &str) -> Option<BlobInfo> {
+    let info: BlobInfo = util::read_json(&layer_dir(diff_id).with_extension("blobinfo")).ok()?;
+    if layer_blob(diff_id).exists() {
+        Some(info)
+    } else {
+        None
+    }
+}
+
+struct Tee<R> {
+    inner: R,
+    out: Box<dyn Write>,
+}
+
+impl<R: Read> Read for Tee<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.out.write_all(&buf[..n])?;
+        Ok(n)
+    }
+}
+
+struct CountingHash<W: Write> {
+    inner: W,
+    hasher: Sha256,
+    size: u64,
+}
+
+impl<W: Write> Write for CountingHash<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let n = self.inner.write(buf)?;
+        self.hasher.update(&buf[..n]);
+        self.size += n as u64;
+        Ok(n)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+type SharedGz = std::sync::Arc<std::sync::Mutex<Option<flate2::write::GzEncoder<CountingHash<fs::File>>>>>;
+
+struct GzSink(SharedGz);
+
+impl Write for GzSink {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match self.0.lock().unwrap().as_mut() {
+            Some(w) => w.write(buf),
+            None => Ok(buf.len()),
+        }
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+pub fn unpack_layer(
+    reader: Box<dyn Read + Send>,
+    media_type: &str,
+    digest: Option<&str>,
+    diff_id: &str,
+) -> Result<()> {
+    let final_dir = layer_dir(diff_id);
+    if final_dir.exists() {
+        return Ok(());
+    }
+    init_dirs()?;
+    let tmp = image_root().join("tmp").join(util::random_id());
+    fs::create_dir_all(&tmp)?;
+    let blob_tmp = tmp.with_extension("blob");
+    let is_plain = !media_type.contains("zstd") && !media_type.contains("gzip");
+    let gz: SharedGz = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let mut stored: Option<BlobInfo> = None;
+    let result = (|| -> Result<()> {
+        let blob_file = fs::File::create(&blob_tmp)?;
+        let sink: Box<dyn Write> = if is_plain {
+            *gz.lock().unwrap() = Some(flate2::write::GzEncoder::new(
+                CountingHash { inner: blob_file, hasher: Sha256::new(), size: 0 },
+                flate2::Compression::fast(),
+            ));
+            Box::new(GzSink(gz.clone()))
+        } else {
+            Box::new(io::BufWriter::new(blob_file))
+        };
+        let reader: Box<dyn Read + Send> = reader;
+        let tee = Tee { inner: reader, out: sink };
+        let mut compressed = HashReader { inner: tee, hasher: Sha256::new(), count: 0 };
+        {
+            let decoded: Box<dyn Read> = if media_type.contains("zstd") {
+                Box::new(zstd::stream::read::Decoder::new(&mut compressed)?)
+            } else if media_type.contains("gzip") || media_type.ends_with("diff.tar.gzip") {
+                Box::new(flate2::read::MultiGzDecoder::new(&mut compressed))
+            } else {
+                Box::new(&mut compressed)
+            };
+            let mut plain = HashReader { inner: decoded, hasher: Sha256::new(), count: 0 };
+            unpack_tar(&mut plain, &tmp)?;
+            io::copy(&mut plain, &mut io::sink())?;
+            let got = format!("sha256:{}", hex::encode(plain.hasher.finalize_reset()));
+            if got != diff_id {
+                bail!("layer diff_id mismatch: expected {} got {}", diff_id, got);
+            }
+        }
+        io::copy(&mut compressed, &mut io::sink())?;
+        let count = compressed.count;
+        let got = format!("sha256:{}", hex::encode(compressed.hasher.finalize_reset()));
+        if let Some(d) = digest {
+            if got != d {
+                bail!("layer digest mismatch: expected {} got {}", d, got);
+            }
+        }
+        compressed.inner.out.flush()?;
+        drop(compressed);
+        stored = Some(if is_plain {
+            let enc = gz.lock().unwrap().take().ok_or_else(|| anyhow!("blob encoder missing"))?;
+            let w = enc.finish()?;
+            BlobInfo {
+                media_type: "application/vnd.oci.image.layer.v1.tar+gzip".into(),
+                digest: format!("sha256:{}", hex::encode(w.hasher.finalize())),
+                size: w.size,
+            }
+        } else {
+            BlobInfo { media_type: media_type.to_string(), digest: got, size: count }
+        });
+        Ok(())
+    })();
+    if let Err(e) = result {
+        let _ = remove_tree(&tmp);
+        let _ = fs::remove_file(&blob_tmp);
+        return Err(e);
+    }
+    if let Some(info) = &stored {
+        let _ = fs::rename(&blob_tmp, layer_blob(diff_id));
+        let _ = util::write_json(&layer_dir(diff_id).with_extension("blobinfo"), info);
+    }
+    match fs::rename(&tmp, &final_dir) {
+        Ok(()) => {}
+        Err(_) if final_dir.exists() => remove_tree(&tmp)?,
+        Err(e) => return Err(e.into()),
+    }
+    let _ = fs::write(
+        final_dir.with_extension("size"),
+        util::dir_size(&final_dir).to_string(),
+    );
+    Ok(())
+}
+
+pub fn recover_layer_blob(diff_id: &str) -> Result<bool> {
+    if layer_blob_info(diff_id).is_some() {
+        return Ok(true);
+    }
+    for img in list()? {
+        let Some(idx) = img.config.rootfs.diff_ids.iter().position(|d| d == diff_id) else { continue };
+        for rd in &img.meta.repo_digests {
+            let Some((name, mdigest)) = rd.split_once('@') else { continue };
+            let Ok(r) = Reference::parse(&format!("{}@{}", name, mdigest)) else { continue };
+            let mut reg = Registry::new(&r);
+            let Ok((body, mt, _)) = reg.get_manifest(mdigest) else { continue };
+            let manifest: serde_json::Value = if mt == registry::MT_OCI_INDEX || mt == registry::MT_DOCKER_LIST {
+                let index: serde_json::Value = serde_json::from_slice(&body)?;
+                let arch = if img.config.architecture.is_empty() { host_platform().0 } else { img.config.architecture.clone() };
+                let Ok(d) = select_platform(&index, &arch, img.config.variant.as_deref()) else { continue };
+                let Ok((b, _, _)) = reg.get_manifest(&d) else { continue };
+                serde_json::from_slice(&b)?
+            } else {
+                serde_json::from_slice(&body)?
+            };
+            let Some(layer) = manifest["layers"].get(idx) else { continue };
+            let ld = layer["digest"].as_str().unwrap_or_default().to_string();
+            let lmt = layer["mediaType"].as_str().unwrap_or_default().to_string();
+            let Ok(mut rdr) = reg.get_blob(&ld) else { continue };
+            let tmp = image_root().join("tmp").join(util::random_id());
+            fs::create_dir_all(tmp.parent().unwrap())?;
+            let mut h = Sha256::new();
+            let mut size = 0u64;
+            {
+                let mut f = fs::File::create(&tmp)?;
+                let mut buf = vec![0u8; 1 << 16];
+                loop {
+                    let n = rdr.read(&mut buf)?;
+                    if n == 0 {
+                        break;
+                    }
+                    h.update(&buf[..n]);
+                    size += n as u64;
+                    f.write_all(&buf[..n])?;
+                }
+            }
+            if format!("sha256:{}", hex::encode(h.finalize())) != ld {
+                let _ = fs::remove_file(&tmp);
+                continue;
+            }
+            fs::rename(&tmp, layer_blob(diff_id))?;
+            util::write_json(&layer_dir(diff_id).with_extension("blobinfo"), &BlobInfo { media_type: lmt, digest: ld, size })?;
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+pub fn host_platform() -> (String, Option<String>) {
+    match std::env::consts::ARCH {
+        "x86_64" => ("amd64".into(), None),
+        "aarch64" => ("arm64".into(), Some("v8".into())),
+        "arm" => ("arm".into(), Some("v7".into())),
+        "x86" => ("386".into(), None),
+        other => (other.into(), None),
+    }
+}
+
+pub fn parse_platform(p: Option<&str>) -> (String, Option<String>) {
+    match p {
+        Some(p) => {
+            let parts: Vec<&str> = p.split('/').collect();
+            let arch = parts.get(1).copied().unwrap_or("amd64").to_string();
+            (arch, parts.get(2).map(|s| s.to_string()))
+        }
+        None => host_platform(),
+    }
+}
+
+fn select_platform(index: &serde_json::Value, arch: &str, variant: Option<&str>) -> Result<String> {
+    let manifests = index
+        .get("manifests")
+        .and_then(|m| m.as_array())
+        .ok_or_else(|| anyhow!("index without manifests"))?;
+    let mut best: Option<(i32, String)> = None;
+    for m in manifests {
+        let p = match m.get("platform") {
+            Some(p) => p,
+            None => continue,
+        };
+        if p.get("os").and_then(|v| v.as_str()) != Some("linux") {
+            continue;
+        }
+        if p.get("architecture").and_then(|v| v.as_str()) != Some(arch) {
+            continue;
+        }
+        let v = p.get("variant").and_then(|v| v.as_str());
+        let score = match (v, variant) {
+            (Some(a), Some(b)) if a == b => 3,
+            (None, _) => 2,
+            _ => 1,
+        };
+        let digest = m.get("digest").and_then(|d| d.as_str()).unwrap_or_default().to_string();
+        if best.as_ref().map(|(s, _)| score > *s).unwrap_or(true) {
+            best = Some((score, digest));
+        }
+    }
+    best.map(|(_, d)| d).ok_or_else(|| {
+        anyhow!(
+            "no matching manifest for linux/{} in the manifest list entries",
+            arch
+        )
+    })
+}
+
+pub struct PullOutput<'a> {
+    pub out: &'a mut dyn Write,
+    pub quiet: bool,
+}
+
+impl PullOutput<'_> {
+    fn line(&mut self, s: &str) {
+        if !self.quiet {
+            let _ = writeln!(self.out, "{}", s);
+            let _ = self.out.flush();
+        }
+    }
+}
+
+pub fn pull(name: &str, platform: Option<&str>, out: &mut PullOutput) -> Result<String> {
+    init_dirs()?;
+    let r = Reference::parse(name)?;
+    let (arch, variant) = parse_platform(platform);
+    let mut reg = Registry::new(&r);
+    let tag_disp = r.tag.clone().or_else(|| r.digest.clone()).unwrap_or_default();
+    out.line(&format!("{}: Pulling from {}", tag_disp, r.repository));
+    let (mut body, mut mt, digest) = reg.get_manifest(&r.manifest_ref()).map_err(|e| {
+        anyhow!(
+            "pull access denied for {}, repository does not exist or may require 'docker login': {}",
+            r.familiar_name(),
+            e
+        )
+    })?;
+    if mt == registry::MT_OCI_INDEX || mt == registry::MT_DOCKER_LIST {
+        let index: serde_json::Value = serde_json::from_slice(&body)?;
+        let d = select_platform(&index, &arch, variant.as_deref())?;
+        let (b, m, _) = reg.get_manifest(&d)?;
+        body = b;
+        mt = m;
+    }
+    if mt != registry::MT_OCI_MANIFEST && mt != registry::MT_DOCKER_MANIFEST {
+        bail!("unsupported manifest media type {}", mt);
+    }
+    let manifest: serde_json::Value = serde_json::from_slice(&body)?;
+    let config_digest = manifest["config"]["digest"]
+        .as_str()
+        .ok_or_else(|| anyhow!("manifest without config"))?
+        .to_string();
+    let config_bytes = match read_blob(&config_digest) {
+        Ok(b) => b,
+        Err(_) => reg.get_blob_bytes(&config_digest)?,
+    };
+    let config: ImageConfig = serde_json::from_slice(&config_bytes)?;
+    let layers = manifest["layers"].as_array().cloned().unwrap_or_default();
+    if layers.len() != config.rootfs.diff_ids.len() {
+        bail!("manifest layer count does not match config diff_ids");
+    }
+    let token = reg.token_clone();
+    let mut jobs = Vec::new();
+    for (layer, diff_id) in layers.iter().zip(config.rootfs.diff_ids.iter()) {
+        let ld = layer["digest"].as_str().unwrap_or_default().to_string();
+        let lmt = layer["mediaType"].as_str().unwrap_or_default().to_string();
+        let short = ld.trim_start_matches("sha256:")[..12].to_string();
+        if layer_dir(diff_id).exists() {
+            out.line(&format!("{}: Already exists", short));
+            continue;
+        }
+        jobs.push((short, ld, lmt, diff_id.clone()));
+    }
+    let downloaded = !jobs.is_empty();
+    let parallel = 6;
+    let mut results: Vec<(String, Result<()>)> = Vec::new();
+    for chunk in jobs.chunks(parallel) {
+        let handles: Vec<_> = chunk
+            .iter()
+            .cloned()
+            .map(|(short, ld, lmt, diff_id)| {
+                let mut reg = Registry::new(&r);
+                reg.set_token(token.clone());
+                std::thread::spawn(move || {
+                    let res = reg
+                        .get_blob(&ld)
+                        .and_then(|rd| unpack_layer(rd, &lmt, Some(&ld), &diff_id));
+                    (short, res)
+                })
+            })
+            .collect();
+        for h in handles {
+            results.push(h.join().map_err(|_| anyhow!("download thread panicked"))?);
+        }
+    }
+    for (short, res) in results {
+        match res {
+            Ok(()) => out.line(&format!("{}: Pull complete", short)),
+            Err(e) => return Err(e.context(format!("layer {}", short))),
+        }
+    }
+    let manifest_digest = r.digest.clone().unwrap_or(digest);
+    out.line(&format!("Digest: {}", manifest_digest));
+    let existing = r.tagged_key().and_then(|k| load_repos().tags.get(&k).cloned());
+    let repo_digest = format!("{}@{}", r.familiar_name(), manifest_digest);
+    let id = register(&config_bytes, Some(repo_digest), r.tagged_key().as_deref())?;
+    let status = if existing.as_deref() == Some(id.as_str()) && !downloaded {
+        format!("Status: Image is up to date for {}", r.familiar_string())
+    } else {
+        format!("Status: Downloaded newer image for {}", r.familiar_string())
+    };
+    out.line(&status);
+    crate::events::emit("image", "pull", &r.familiar_string(), &[("name", &r.familiar_name())]);
+    if !out.quiet {
+        out.line(&r.full_string());
+    }
+    Ok(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn platform_selection() {
+        let idx = serde_json::json!({"manifests":[
+            {"digest":"sha256:a","platform":{"os":"linux","architecture":"amd64"}},
+            {"digest":"sha256:b","platform":{"os":"linux","architecture":"arm","variant":"v6"}},
+            {"digest":"sha256:c","platform":{"os":"linux","architecture":"arm64","variant":"v8"}},
+            {"digest":"sha256:d","platform":{"os":"unknown","architecture":"unknown"}}
+        ]});
+        assert_eq!(select_platform(&idx, "arm64", Some("v8")).unwrap(), "sha256:c");
+        assert_eq!(select_platform(&idx, "amd64", None).unwrap(), "sha256:a");
+        assert!(select_platform(&idx, "s390x", None).is_err());
+    }
+}

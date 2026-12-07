@@ -1,0 +1,1073 @@
+use crate::container::{self, Container, EndpointState, NetAttach, PortBinding};
+use crate::netlink::{if_index, Netlink};
+use crate::util;
+use anyhow::{anyhow, bail, Context, Result};
+use serde_json::json;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{Read, Write};
+use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, TcpListener, TcpStream, UdpSocket};
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+
+pub const DEFAULT_NETWORK: &str = "bridge";
+const MTU: u32 = 1500;
+const OVERLAY_MTU: u32 = 1450;
+pub const VXLAN_OPTION: &str = "com.docker.network.driver.overlay.vxlanid_list";
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct Network {
+    pub id: String,
+    pub name: String,
+    pub driver: String,
+    pub bridge: String,
+    pub subnet: String,
+    pub gateway: String,
+    pub created: i128,
+    #[serde(default)]
+    pub labels: BTreeMap<String, String>,
+    #[serde(default)]
+    pub internal: bool,
+    #[serde(default)]
+    pub ipv6: bool,
+    #[serde(default)]
+    pub subnet6: String,
+    #[serde(default)]
+    pub gateway6: String,
+    #[serde(default)]
+    pub options: BTreeMap<String, String>,
+    #[serde(default)]
+    pub ipam_driver: String,
+    #[serde(default)]
+    pub ipam_pool: String,
+    #[serde(default)]
+    pub attachable: bool,
+    #[serde(default)]
+    pub ingress: bool,
+}
+
+impl Network {
+    pub fn prefix(&self) -> (Ipv4Addr, u8) {
+        let (ip, len) = self.subnet.split_once('/').unwrap_or((&self.subnet, "16"));
+        (ip.parse().unwrap_or(Ipv4Addr::new(10, 88, 0, 0)), len.parse().unwrap_or(16))
+    }
+    pub fn gateway_ip(&self) -> Ipv4Addr {
+        self.gateway.parse().unwrap_or(Ipv4Addr::new(10, 88, 0, 1))
+    }
+    pub fn prefix6(&self) -> Option<(Ipv6Addr, u8)> {
+        if !self.ipv6 {
+            return None;
+        }
+        let (ip, len) = self.subnet6.split_once('/')?;
+        Some((ip.parse().ok()?, len.parse().ok()?))
+    }
+    pub fn gateway6_ip(&self) -> Option<Ipv6Addr> {
+        self.gateway6.parse().ok()
+    }
+    pub fn is_user_defined(&self) -> bool {
+        self.name != DEFAULT_NETWORK
+    }
+    pub fn is_remote(&self) -> bool {
+        !matches!(self.driver.as_str(), "bridge" | "host" | "null" | "overlay" | "")
+    }
+    pub fn mtu(&self) -> u32 {
+        if self.driver == "overlay" {
+            OVERLAY_MTU
+        } else {
+            MTU
+        }
+    }
+    pub fn vni(&self) -> Option<u32> {
+        self.options.get(VXLAN_OPTION).and_then(|v| v.split(',').next()).and_then(|v| v.trim().parse().ok())
+    }
+    pub fn vxlan_name(&self) -> String {
+        format!("vx-{}", &self.id[..self.id.len().min(11)])
+    }
+    pub fn scope(&self) -> &'static str {
+        if self.driver == "overlay" {
+            "swarm"
+        } else {
+            "local"
+        }
+    }
+    pub fn uses_ipam_plugin(&self) -> bool {
+        !self.ipam_driver.is_empty() && self.ipam_driver != "default"
+    }
+}
+
+pub fn endpoint_id(cid: &str, n: &Network) -> String {
+    util::random_id_stable(cid, &n.id)
+}
+
+#[derive(Default, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CreateNet {
+    pub subnets: Vec<String>,
+    pub gateways: Vec<String>,
+    pub internal: bool,
+    pub ipv6: bool,
+    pub labels: BTreeMap<String, String>,
+    pub driver: String,
+    pub options: BTreeMap<String, String>,
+    pub ipam_driver: String,
+    pub attachable: bool,
+    pub ingress: bool,
+}
+
+fn net_root() -> PathBuf {
+    util::root().join("networks")
+}
+
+fn net_lock() -> Result<util::FileLock> {
+    util::lock_file(&net_root().join(".lock"))
+}
+
+fn builtin(name: &str) -> Option<Network> {
+    match name {
+        "host" | "none" => Some(Network {
+            id: format!("{:0>64}", hex::encode(name)),
+            name: name.into(),
+            driver: if name == "host" { "host" } else { "null" }.into(),
+            ..Default::default()
+        }),
+        _ => None,
+    }
+}
+
+fn default_bridge() -> Network {
+    Network {
+        id: format!("{:0>64}", hex::encode("fdock0")),
+        name: DEFAULT_NETWORK.into(),
+        driver: "bridge".into(),
+        bridge: "fdock0".into(),
+        subnet: std::env::var("FDOCK_BRIDGE_SUBNET").unwrap_or_else(|_| "10.88.0.0/16".into()),
+        gateway: std::env::var("FDOCK_BRIDGE_GATEWAY").unwrap_or_else(|_| "10.88.0.1".into()),
+        created: 0,
+        ..Default::default()
+    }
+}
+
+pub fn list() -> Result<Vec<Network>> {
+    let mut out = vec![default_bridge(), builtin("host").unwrap(), builtin("none").unwrap()];
+    if let Ok(rd) = fs::read_dir(net_root()) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.extension().map(|x| x == "json").unwrap_or(false)
+                && !p.to_string_lossy().ends_with(".leases.json")
+            {
+                if let Ok(n) = util::read_json::<Network>(&p) {
+                    out.push(n);
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+pub fn find(name: &str) -> Result<Network> {
+    let all = list()?;
+    if let Some(n) = all.iter().find(|n| n.name == name || n.id == name) {
+        return Ok(n.clone());
+    }
+    let m: Vec<_> = all.iter().filter(|n| n.id.starts_with(name)).collect();
+    if m.len() == 1 {
+        return Ok(m[0].clone());
+    }
+    bail!("network {} not found", name)
+}
+
+pub fn create(name: &str, opts: CreateNet) -> Result<Network> {
+    if opts.driver == "overlay" && crate::swarm::is_manager() {
+        if let Some(v) = crate::swarm::forward("network_create", json!([name, opts]))? {
+            return Ok(serde_json::from_value(v)?);
+        }
+        let n = create_local(name, opts)?;
+        crate::swarm::commit()?;
+        return Ok(n);
+    }
+    create_local(name, opts)
+}
+
+fn create_local(name: &str, opts: CreateNet) -> Result<Network> {
+    let _l = net_lock()?;
+    let all = list()?;
+    if all.iter().any(|n| n.name == name) {
+        bail!("network with name {} already exists", name);
+    }
+    let pick = |v6: bool| -> Option<(String, Option<String>)> {
+        opts.subnets.iter().enumerate().find(|(_, s)| s.contains(':') == v6).map(|(i, s)| {
+            let gw = opts.gateways.iter().find(|g| g.contains(':') == v6).cloned().or_else(|| opts.gateways.get(i).cloned().filter(|g| g.contains(':') == v6));
+            (s.clone(), gw)
+        })
+    };
+    let driver = if opts.driver.is_empty() { "bridge".to_string() } else { opts.driver.clone() };
+    if driver == "overlay" && !crate::swarm::is_manager() {
+        bail!("This node is not a swarm manager. Use \"docker swarm init\" or \"docker swarm join\" to connect this node to swarm and try again.");
+    }
+    if driver != "bridge" && driver != "overlay" {
+        let caps = crate::plugins::get(&driver, "NetworkDriver")?.call("NetworkDriver.GetCapabilities", &json!({}))?;
+        if caps["Scope"].as_str().unwrap_or("local") == "global" {
+            bail!("network driver {} has global scope, which requires swarm mode", driver);
+        }
+    }
+    let mut ipam_pool = String::new();
+    let ipam_pick = if !opts.ipam_driver.is_empty() && opts.ipam_driver != "default" {
+        let ipam = crate::plugins::get(&opts.ipam_driver, "IpamDriver")?;
+        let spaces = ipam.call("IpamDriver.GetDefaultAddressSpaces", &json!({}))?;
+        let space = spaces["LocalDefaultAddressSpace"].as_str().unwrap_or("local").to_string();
+        let want = pick(false).map(|(s, _)| s).unwrap_or_default();
+        let pool = ipam.call("IpamDriver.RequestPool", &json!({"AddressSpace": space, "Pool": want, "SubPool": "", "Options": {}, "V6": false}))?;
+        ipam_pool = pool["PoolID"].as_str().unwrap_or_default().to_string();
+        let subnet = pool["Pool"].as_str().ok_or_else(|| anyhow!("{}: RequestPool returned no pool", opts.ipam_driver))?.to_string();
+        let want_gw = pick(false).and_then(|(_, g)| g).unwrap_or_default();
+        let gw = ipam.call("IpamDriver.RequestAddress", &json!({"PoolID": ipam_pool, "Address": want_gw, "Options": {"RequestAddressType": "com.docker.network.gateway"}}))?;
+        let gw = gw["Address"].as_str().unwrap_or_default().split('/').next().unwrap_or_default().to_string();
+        Some((subnet, Some(gw)))
+    } else {
+        None
+    };
+    let (subnet, gw4) = match ipam_pick.or_else(|| pick(false)) {
+        Some(x) => x,
+        None => {
+            let used: Vec<String> = all.iter().map(|n| n.subnet.clone()).collect();
+            let s = if driver == "overlay" {
+                (0..=255).map(|i| format!("10.0.{}.0/24", i)).find(|s| !used.contains(s))
+            } else {
+                (89..=254).map(|i| format!("10.{}.0.0/16", i)).find(|s| !used.contains(s))
+            }
+            .ok_or_else(|| anyhow!("no free subnet"))?;
+            (s, None)
+        }
+    };
+    let (base, _) = subnet.split_once('/').ok_or_else(|| anyhow!("invalid subnet {}", subnet))?;
+    let base: Ipv4Addr = base.parse().with_context(|| format!("invalid subnet {}", subnet))?;
+    let gateway = gw4.unwrap_or_else(|| Ipv4Addr::from(u32::from(base) + 1).to_string());
+    let id = if driver == "overlay" { crate::swarm::new_id() } else { util::random_id() };
+    let mut options = opts.options.clone();
+    if driver == "overlay" && !options.contains_key(VXLAN_OPTION) {
+        let used: Vec<u32> = all.iter().filter_map(|n| n.vni()).collect();
+        let vni = if opts.ingress { 4096 } else { (4097..).find(|v| !used.contains(v)).unwrap_or(4097) };
+        options.insert(VXLAN_OPTION.into(), vni.to_string());
+    }
+    let explicit6 = pick(true);
+    let ipv6 = opts.ipv6 || explicit6.is_some();
+    let (subnet6, gateway6) = if ipv6 {
+        let (s6, g6) = explicit6.unwrap_or_else(|| {
+            let b = hex::decode(&util::random_id_stable(&id, "ipv6")[..10]).unwrap_or_default();
+            (format!("fd{:02x}:{:02x}{:02x}:{:02x}{:02x}::/64", b[0], b[1], b[2], b[3], b[4]), None)
+        });
+        let (b6, _) = s6.split_once('/').ok_or_else(|| anyhow!("invalid subnet {}", s6))?;
+        let b6: Ipv6Addr = b6.parse().with_context(|| format!("invalid subnet {}", s6))?;
+        (s6, g6.unwrap_or_else(|| Ipv6Addr::from(u128::from(b6) + 1).to_string()))
+    } else {
+        (String::new(), String::new())
+    };
+    let n = Network {
+        bridge: if driver == "bridge" || driver == "overlay" { format!("fdk-{}", &id[..11]) } else { String::new() },
+        attachable: opts.attachable,
+        ingress: opts.ingress,
+        id,
+        name: name.into(),
+        driver: driver.clone(),
+        options,
+        ipam_driver: opts.ipam_driver.clone(),
+        ipam_pool,
+        subnet,
+        gateway,
+        created: util::now_nanos(),
+        labels: opts.labels,
+        internal: opts.internal,
+        ipv6,
+        subnet6,
+        gateway6,
+    };
+    if n.is_remote() {
+        let mut v4 = json!({"AddressSpace": "", "Pool": n.subnet, "Gateway": format!("{}/{}", n.gateway, n.prefix().1)});
+        if v4["Gateway"] == "/" {
+            v4["Gateway"] = json!("");
+        }
+        let v6 = if n.ipv6 { json!([{"AddressSpace": "", "Pool": n.subnet6, "Gateway": format!("{}/{}", n.gateway6, n.prefix6().map(|p| p.1).unwrap_or(64))}]) } else { json!([]) };
+        crate::plugins::get(&n.driver, "NetworkDriver")?.call(
+            "NetworkDriver.CreateNetwork",
+            &json!({"NetworkID": n.id, "Options": {"com.docker.network.generic": n.options, "com.docker.network.enable_ipv6": n.ipv6}, "IPv4Data": [v4], "IPv6Data": v6}),
+        )?;
+    }
+    fs::create_dir_all(net_root())?;
+    util::write_json(&net_root().join(format!("{}.json", name)), &n)?;
+    crate::events::emit("network", "create", &n.id, &[("name", name), ("type", &n.driver)]);
+    Ok(n)
+}
+
+pub fn remove(name: &str) -> Result<()> {
+    let n = find(name)?;
+    if !n.is_user_defined() || builtin(&n.name).is_some() {
+        bail!("{} is a pre-defined network and cannot be removed", n.name);
+    }
+    if n.driver == "overlay" && crate::swarm::is_worker() {
+        bail!("{}", crate::swarm::WORKER_ERR);
+    }
+    if n.driver == "overlay" && crate::swarm::is_manager() {
+        if crate::swarm::forward("network_remove", json!([name]))?.is_some() {
+            return Ok(());
+        }
+        remove_network(n)?;
+        return crate::swarm::commit();
+    }
+    remove_network(n)
+}
+
+pub fn remove_replica(name: &str) -> Result<()> {
+    remove_network(find(name)?)
+}
+
+fn remove_network(n: Network) -> Result<()> {
+    if crate::swarm::active() && crate::swarm::network_in_use(&n.id) {
+        bail!("rpc error: code = FailedPrecondition desc = network {} is in use by service", n.id);
+    }
+    for c in container::list_all()? {
+        if c.running() && c.endpoints().iter().any(|e| e.network == n.name) {
+            bail!("error while removing network: network {} id {} has active endpoints", n.name, n.id);
+        }
+    }
+    if n.is_remote() {
+        crate::plugins::get(&n.driver, "NetworkDriver")?.call("NetworkDriver.DeleteNetwork", &json!({"NetworkID": n.id}))?;
+    }
+    if n.uses_ipam_plugin() {
+        if let Ok(ipam) = crate::plugins::get(&n.ipam_driver, "IpamDriver") {
+            let _ = ipam.call("IpamDriver.ReleaseAddress", &json!({"PoolID": n.ipam_pool, "Address": n.gateway}));
+            let _ = ipam.call("IpamDriver.ReleasePool", &json!({"PoolID": n.ipam_pool}));
+        }
+    }
+    let _ = crate::rootless::in_bridge_netns(|| {
+        if n.bridge.is_empty() {
+            return Ok(());
+        }
+        let mut nl = Netlink::open()?;
+        for dev in [n.bridge.clone(), n.vxlan_name()] {
+            if let Some(idx) = if_index(&dev) {
+                let _ = nl.delete_link(idx);
+            }
+        }
+        let _ = iptables_nat(&n, false);
+        Ok(())
+    });
+    fs::remove_file(net_root().join(format!("{}.json", n.name)))?;
+    crate::events::emit("network", "destroy", &n.id, &[("name", &n.name), ("type", "bridge")]);
+    let _ = fs::remove_file(net_root().join(format!("{}.leases.json", n.name)));
+    Ok(())
+}
+
+pub fn run_iptables(args: &[&str]) -> Result<bool> {
+    run_tables(&["iptables", "iptables-nft", "iptables-legacy"], args)
+}
+
+fn run_ip6tables(args: &[&str]) -> Result<bool> {
+    run_tables(&["ip6tables", "ip6tables-nft", "ip6tables-legacy"], args)
+}
+
+fn run_tables(bins: &[&str], args: &[&str]) -> Result<bool> {
+    let bin = bins
+        .iter()
+        .find(|b| which(b))
+        .ok_or_else(|| anyhow!("{} not found", bins[0]))?;
+    let st = Command::new(bin)
+        .args(["-w"])
+        .args(args)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()?;
+    Ok(st.success())
+}
+
+pub fn which(bin: &str) -> bool {
+    std::env::var("PATH")
+        .unwrap_or_else(|_| "/usr/sbin:/usr/bin:/sbin:/bin".into())
+        .split(':')
+        .any(|d| std::path::Path::new(d).join(bin).exists())
+}
+
+fn iptables_nat(n: &Network, add: bool) -> Result<()> {
+    let rule = ["POSTROUTING", "-s", &n.subnet, "!", "-o", &n.bridge, "-j", "MASQUERADE"];
+    let exists = run_iptables(&[&["-t", "nat", "-C"], &rule[..]].concat())?;
+    if add && !exists {
+        run_iptables(&[&["-t", "nat", "-A"], &rule[..]].concat())?;
+    } else if !add && exists {
+        run_iptables(&[&["-t", "nat", "-D"], &rule[..]].concat())?;
+    }
+    let fwd_in = ["FORWARD", "-o", &n.bridge, "-j", "ACCEPT"];
+    let fwd_out = ["FORWARD", "-i", &n.bridge, "-j", "ACCEPT"];
+    for r in [&fwd_in[..], &fwd_out[..]] {
+        let exists = run_iptables(&[&["-C"], r].concat())?;
+        if add && !exists {
+            run_iptables(&[&["-I"], r].concat())?;
+        } else if !add && exists {
+            run_iptables(&[&["-D"], r].concat())?;
+        }
+    }
+    if n.ipv6 && !n.subnet6.is_empty() {
+        let rule6 = ["POSTROUTING", "-s", &n.subnet6, "!", "-o", &n.bridge, "-j", "MASQUERADE"];
+        let exists = run_ip6tables(&[&["-t", "nat", "-C"], &rule6[..]].concat()).unwrap_or(false);
+        if add && !exists {
+            run_ip6tables(&[&["-t", "nat", "-A"], &rule6[..]].concat())?;
+        } else if !add && exists {
+            run_ip6tables(&[&["-t", "nat", "-D"], &rule6[..]].concat())?;
+        }
+    }
+    Ok(())
+}
+
+pub fn leases_of(n: &Network) -> BTreeMap<String, String> {
+    util::read_json(&leases_path(n)).unwrap_or_default()
+}
+
+pub fn set_leases(n: &Network, leases: &BTreeMap<String, String>) -> Result<()> {
+    let _l = net_lock()?;
+    fs::create_dir_all(net_root())?;
+    util::write_json(&leases_path(n), leases)
+}
+
+pub fn adopt(n: &Network) -> Result<()> {
+    let _l = net_lock()?;
+    if find(&n.name).map(|cur| cur.id == n.id).unwrap_or(false) {
+        return Ok(());
+    }
+    fs::create_dir_all(net_root())?;
+    util::write_json(&net_root().join(format!("{}.json", n.name)), n)
+}
+
+pub fn ensure_bridge_index(n: &Network) -> Result<i32> {
+    ensure_bridge_local(n)
+}
+
+pub fn ensure_bridge(n: &Network) -> Result<()> {
+    if n.is_remote() {
+        return Ok(());
+    }
+    crate::rootless::in_bridge_netns(|| ensure_bridge_local(n).map(|_| ()))
+}
+
+fn ensure_bridge_local(n: &Network) -> Result<i32> {
+    if let Some(idx) = if_index(&n.bridge) {
+        return Ok(idx);
+    }
+    let _l = net_lock()?;
+    if let Some(idx) = if_index(&n.bridge) {
+        return Ok(idx);
+    }
+    let mut nl = Netlink::open()?;
+    nl.create_bridge(&n.bridge, n.mtu()).context("create bridge")?;
+    let idx = if_index(&n.bridge).ok_or_else(|| anyhow!("bridge vanished"))?;
+    let (_, len) = n.prefix();
+    nl.add_addr(idx, n.gateway_ip(), len)?;
+    if let (Some((_, len6)), Some(gw6)) = (n.prefix6(), n.gateway6_ip()) {
+        let _ = fs::write(format!("/proc/sys/net/ipv6/conf/{}/disable_ipv6", n.bridge), "0");
+        nl.add_addr6(idx, gw6, len6)?;
+        let _ = fs::write("/proc/sys/net/ipv6/conf/all/forwarding", "1");
+    }
+    nl.set_up(idx)?;
+    let _ = fs::write("/proc/sys/net/ipv4/ip_forward", "1");
+    if !n.internal {
+        if let Err(e) = iptables_nat(n, true) {
+            eprintln!("WARNING: outbound NAT not configured: {}", e);
+        }
+    }
+    Ok(idx)
+}
+
+fn leases_path(n: &Network) -> PathBuf {
+    net_root().join(format!("{}.leases.json", n.name))
+}
+
+pub fn allocate(n: &Network, cid: &str, req4: Option<Ipv4Addr>, req6: Option<Ipv6Addr>) -> Result<(Ipv4Addr, Option<Ipv6Addr>)> {
+    if n.uses_ipam_plugin() {
+        let ipam = crate::plugins::get(&n.ipam_driver, "IpamDriver")?;
+        let r = ipam.call("IpamDriver.RequestAddress", &json!({"PoolID": n.ipam_pool, "Address": req4.map(|i| i.to_string()).unwrap_or_default(), "Options": {}}))?;
+        let addr = r["Address"].as_str().unwrap_or_default().split('/').next().unwrap_or_default().to_string();
+        let ip: Ipv4Addr = addr.parse().with_context(|| format!("{}: invalid address {}", n.ipam_driver, addr))?;
+        let _l = net_lock()?;
+        let mut leases: BTreeMap<String, String> = util::read_json(&leases_path(n)).unwrap_or_default();
+        leases.insert(ip.to_string(), cid.to_string());
+        fs::create_dir_all(net_root())?;
+        util::write_json(&leases_path(n), &leases)?;
+        return Ok((ip, None));
+    }
+    let _l = net_lock()?;
+    let mut leases: BTreeMap<String, String> = util::read_json(&leases_path(n)).unwrap_or_default();
+    let live: Vec<String> = container::list_all()?
+        .into_iter()
+        .filter(|c| c.is_alive() || c.id == cid)
+        .map(|c| c.id)
+        .collect();
+    leases.retain(|_, v| (live.contains(v) || crate::swarm::lease_owner_live(v)) && v != cid);
+    let (base, len) = n.prefix();
+    let base = u32::from(base);
+    let size = 1u32 << (32 - len as u32);
+    let gw = u32::from(n.gateway_ip());
+    let ip = match req4 {
+        Some(ip) => {
+            if leases.get(&ip.to_string()).map(|o| !o.starts_with("task-")).unwrap_or(false) {
+                bail!("Address already in use");
+            }
+            ip
+        }
+        None => (2..size - 1)
+            .map(|i| base + i)
+            .filter(|ip| *ip != gw)
+            .map(Ipv4Addr::from)
+            .find(|ip| !leases.contains_key(&ip.to_string()))
+            .ok_or_else(|| anyhow!("no available IPv4 addresses on this network's address pools"))?,
+    };
+    leases.insert(ip.to_string(), cid.to_string());
+    let ip6 = match n.prefix6() {
+        Some((b6, _)) => {
+            let gw6 = n.gateway6_ip();
+            let v = match req6 {
+                Some(v) => {
+                    if leases.contains_key(&v.to_string()) {
+                        bail!("Address already in use");
+                    }
+                    v
+                }
+                None => (2u128..1 << 20)
+                    .map(|i| Ipv6Addr::from(u128::from(b6) + i))
+                    .find(|v| Some(*v) != gw6 && !leases.contains_key(&v.to_string()))
+                    .ok_or_else(|| anyhow!("no available IPv6 addresses"))?,
+            };
+            leases.insert(v.to_string(), cid.to_string());
+            Some(v)
+        }
+        None => None,
+    };
+    fs::create_dir_all(net_root())?;
+    util::write_json(&leases_path(n), &leases)?;
+    Ok((ip, ip6))
+}
+
+pub fn release_ip(net_name: &str, cid: &str) {
+    if let Ok(n) = find(net_name) {
+        if let Ok(_l) = net_lock() {
+            let mut leases: BTreeMap<String, String> =
+                util::read_json(&leases_path(&n)).unwrap_or_default();
+            if n.uses_ipam_plugin() {
+                if let Ok(ipam) = crate::plugins::get(&n.ipam_driver, "IpamDriver") {
+                    for (ip, owner) in &leases {
+                        if owner == cid {
+                            let _ = ipam.call("IpamDriver.ReleaseAddress", &json!({"PoolID": n.ipam_pool, "Address": ip}));
+                        }
+                    }
+                }
+            }
+            leases.retain(|_, v| v != cid);
+            let _ = util::write_json(&leases_path(&n), &leases);
+        }
+    }
+}
+
+pub fn release_all(c: &Container) {
+    for n in c.network_names() {
+        release_ip(&n, &c.id);
+    }
+    for e in &c.state.endpoints {
+        release_ip(&e.network, &c.id);
+    }
+}
+
+pub fn mac_for(ip: Ipv4Addr) -> [u8; 6] {
+    let o = ip.octets();
+    [0x02, 0x42, o[0], o[1], o[2], o[3]]
+}
+
+pub fn mac_string(m: [u8; 6]) -> String {
+    m.iter().map(|b| format!("{:02x}", b)).collect::<Vec<_>>().join(":")
+}
+
+pub fn parse_mac(s: &str) -> Option<[u8; 6]> {
+    let v: Vec<u8> = s.split(':').filter_map(|x| u8::from_str_radix(x, 16).ok()).collect();
+    v.try_into().ok()
+}
+
+#[derive(Clone)]
+pub struct Endpoint {
+    pub network: Network,
+    pub ifname: String,
+    pub host_veth: String,
+    pub ip: Ipv4Addr,
+    pub prefix: u8,
+    pub gateway: Ipv4Addr,
+    pub ip6: Option<(Ipv6Addr, u8)>,
+    pub gateway6: Option<Ipv6Addr>,
+    pub mac: [u8; 6],
+    pub aliases: Vec<String>,
+}
+
+impl Endpoint {
+    pub fn state(&self) -> EndpointState {
+        EndpointState {
+            network: self.network.name.clone(),
+            ifname: self.ifname.clone(),
+            host_veth: self.host_veth.clone(),
+            ip: self.ip.to_string(),
+            prefix_len: self.prefix,
+            gateway: self.gateway.to_string(),
+            ipv6: self.ip6.map(|(v, _)| v.to_string()).unwrap_or_default(),
+            prefix6: self.ip6.map(|(_, l)| l).unwrap_or(0),
+            gateway6: self.gateway6.map(|g| g.to_string()).unwrap_or_default(),
+            mac: mac_string(self.mac),
+            aliases: self.aliases.clone(),
+        }
+    }
+}
+
+pub fn prepare_endpoint(n: &Network, cid: &str, ifname: &str, att: &NetAttach, mac: Option<[u8; 6]>) -> Result<Endpoint> {
+    let req4 = if att.ipv4.is_empty() { None } else { Some(att.ipv4.parse().with_context(|| format!("invalid IPv4 address {}", att.ipv4))?) };
+    let req6 = if att.ipv6.is_empty() { None } else { Some(att.ipv6.parse().with_context(|| format!("invalid IPv6 address {}", att.ipv6))?) };
+    let (ip, ip6) = allocate(n, cid, req4, req6)?;
+    let suffix = &util::random_id()[..7];
+    let (_, prefix) = n.prefix();
+    Ok(Endpoint {
+        network: n.clone(),
+        ifname: ifname.to_string(),
+        host_veth: format!("veth{}", suffix),
+        ip,
+        prefix,
+        gateway: n.gateway_ip(),
+        ip6: ip6.and_then(|v| n.prefix6().map(|(_, l)| (v, l))),
+        gateway6: n.gateway6_ip(),
+        mac: mac.unwrap_or_else(|| mac_for(ip)),
+        aliases: att.aliases.clone(),
+    })
+}
+
+fn attach_remote(ep: &Endpoint, pid: i32, cid: &str) -> Result<()> {
+    let n = &ep.network;
+    let drv = crate::plugins::get(&n.driver, "NetworkDriver")?;
+    let eid = endpoint_id(cid, n);
+    let mut iface = json!({"Address": format!("{}/{}", ep.ip, ep.prefix), "MacAddress": mac_string(ep.mac)});
+    if let Some((v6, l6)) = ep.ip6 {
+        iface["AddressIPv6"] = json!(format!("{}/{}", v6, l6));
+    }
+    drv.call("NetworkDriver.CreateEndpoint", &json!({"NetworkID": n.id, "EndpointID": eid, "Interface": iface, "Options": {}}))?;
+    let join = drv.call("NetworkDriver.Join", &json!({"NetworkID": n.id, "EndpointID": eid, "SandboxKey": format!("/proc/{}/ns/net", pid), "Options": {}}))?;
+    let src = join["InterfaceName"]["SrcName"].as_str().filter(|s| !s.is_empty()).ok_or_else(|| anyhow!("{}: Join returned no interface", n.driver))?;
+    let idx = if_index(src).ok_or_else(|| anyhow!("{}: interface {} not found", n.driver, src))?;
+    let mut nl = Netlink::open()?;
+    nl.move_to_ns(idx, pid, &ep.ifname).context("move plugin interface into container")?;
+    Ok(())
+}
+
+pub fn detach_remote(c: &Container) {
+    for e in &c.state.endpoints {
+        if let Ok(n) = find(&e.network) {
+            if n.is_remote() {
+                if let Ok(drv) = crate::plugins::get(&n.driver, "NetworkDriver") {
+                    let eid = endpoint_id(&c.id, &n);
+                    let _ = drv.call("NetworkDriver.Leave", &json!({"NetworkID": n.id, "EndpointID": eid}));
+                    let _ = drv.call("NetworkDriver.DeleteEndpoint", &json!({"NetworkID": n.id, "EndpointID": eid}));
+                }
+            }
+        }
+    }
+}
+
+pub fn attach_endpoint_for(ep: &Endpoint, pid: i32, cid: &str) -> Result<()> {
+    if ep.network.is_remote() {
+        return attach_remote(ep, pid, cid);
+    }
+    attach_endpoint(ep, pid)
+}
+
+pub fn attach_endpoint(ep: &Endpoint, pid: i32) -> Result<()> {
+    crate::rootless::in_bridge_netns(|| {
+        let bridge = ensure_bridge_local(&ep.network)?;
+        let mut nl = Netlink::open()?;
+        nl.create_veth_into(&ep.host_veth, bridge, &ep.ifname, pid, ep.mac, ep.network.mtu()).context("create veth")?;
+        if ep.network.driver == "overlay" {
+            if let Some(idx) = if_index(&ep.host_veth) {
+                nl.set_hairpin(idx).context("enable hairpin mode")?;
+            }
+        }
+        Ok(())
+    })
+}
+
+pub fn configure_inside(eps: &[Endpoint], set_lo: bool) -> Result<()> {
+    let mut nl = Netlink::open()?;
+    if set_lo {
+        if let Some(lo) = if_index("lo") {
+            nl.set_up(lo)?;
+        }
+    }
+    for (i, ep) in eps.iter().enumerate() {
+        let idx = if_index(&ep.ifname).ok_or_else(|| anyhow!("container interface {} missing", ep.ifname))?;
+        nl.add_addr(idx, ep.ip, ep.prefix)?;
+        if let Some((v6, l6)) = ep.ip6 {
+            let _ = fs::write(format!("/proc/sys/net/ipv6/conf/{}/disable_ipv6", ep.ifname), "0");
+            nl.add_addr6(idx, v6, l6)?;
+        }
+        nl.set_up(idx)?;
+        if i == 0 && set_lo {
+            nl.add_default_route(ep.gateway)?;
+            if let (Some(_), Some(g6)) = (ep.ip6, ep.gateway6) {
+                nl.add_default_route6(g6)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn in_netns<F: FnOnce() -> Result<()>>(pid: i32, f: F) -> Result<()> {
+    let (r, w) = util::pipe_cloexec()?;
+    let child = unsafe { libc::fork() };
+    if child < 0 {
+        bail!("fork: {}", util::errno());
+    }
+    if child == 0 {
+        util::close(r);
+        let res = (|| -> Result<()> {
+            let ns = util::cstr(&format!("/proc/{}/ns/net", pid));
+            let fd = util::check(unsafe { libc::open(ns.as_ptr(), libc::O_RDONLY | libc::O_CLOEXEC) }, "open netns")?;
+            util::check(unsafe { libc::setns(fd, libc::CLONE_NEWNET) }, "setns")?;
+            f()
+        })();
+        if let Err(e) = res {
+            let _ = util::write_all_fd(w, format!("{:#}", e).as_bytes());
+        }
+        unsafe { libc::_exit(0) };
+    }
+    util::close(w);
+    let msg = util::read_to_end_fd(r);
+    util::close(r);
+    let mut st = 0;
+    unsafe { libc::waitpid(child, &mut st, 0) };
+    if !msg.is_empty() {
+        bail!("{}", String::from_utf8_lossy(&msg));
+    }
+    Ok(())
+}
+
+pub fn connect(c: &Container, n: &Network, att: NetAttach) -> Result<()> {
+    if c.on_network(&n.name) {
+        bail!("endpoint with name {} already exists in network {}", c.name, n.name);
+    }
+    if matches!(c.spec.network.as_str(), "host" | "none") || c.spec.network.starts_with("container:") {
+        bail!("container cannot be disconnected from host network or connected to host network");
+    }
+    if c.running() {
+        let ifname = (0..64).map(|i| format!("eth{}", i)).find(|n| !c.state.endpoints.iter().any(|e| &e.ifname == n)).unwrap_or_else(|| "eth9".into());
+        let ep = prepare_endpoint(n, &c.id, &ifname, &att, None)?;
+        let res = attach_endpoint_for(&ep, c.state.pid, &c.id).and_then(|_| {
+            let e2 = ep.clone();
+            in_netns(c.state.pid, move || configure_inside(std::slice::from_ref(&e2), false))
+        });
+        if let Err(e) = res {
+            release_ip(&n.name, &c.id);
+            return Err(e);
+        }
+        c.update_state(|s| s.endpoints.push(ep.state()))?;
+    }
+    let mut cc = Container::load(&c.id)?;
+    cc.spec.extra_networks.push(att);
+    cc.save()?;
+    crate::events::emit("network", "connect", &n.id, &[("container", &c.id), ("name", &n.name), ("type", "bridge")]);
+    Ok(())
+}
+
+pub fn disconnect(c: &Container, n: &Network) -> Result<()> {
+    if !c.on_network(&n.name) {
+        bail!("container {} is not connected to network {}", c.id, n.name);
+    }
+    if c.running() {
+        if let Some(ep) = c.state.endpoints.iter().find(|e| e.network == n.name).cloned() {
+            if n.is_remote() {
+                let mut only = c.clone();
+                only.state.endpoints = vec![ep.clone()];
+                detach_remote(&only);
+            }
+            let ifname = ep.ifname.clone();
+            in_netns(c.state.pid, move || {
+                let mut nl = Netlink::open()?;
+                if let Some(idx) = if_index(&ifname) {
+                    nl.delete_link(idx)?;
+                }
+                Ok(())
+            })?;
+            c.update_state(|s| s.endpoints.retain(|e| e.network != n.name))?;
+        }
+        release_ip(&n.name, &c.id);
+    }
+    let mut cc = Container::load(&c.id)?;
+    if cc.spec.network == n.name {
+        match cc.spec.extra_networks.first().cloned() {
+            Some(next) => {
+                cc.spec.extra_networks.remove(0);
+                cc.spec.network = next.name;
+                cc.spec.network_aliases = next.aliases;
+                cc.spec.ip = next.ipv4;
+                cc.spec.ip6 = next.ipv6;
+            }
+            None => {
+                cc.spec.network = "none".into();
+                cc.spec.network_aliases.clear();
+            }
+        }
+    } else {
+        cc.spec.extra_networks.retain(|e| e.name != n.name);
+    }
+    cc.save()?;
+    crate::events::emit("network", "disconnect", &n.id, &[("container", &c.id), ("name", &n.name), ("type", "bridge")]);
+    Ok(())
+}
+
+pub fn parse_publish(spec: &str) -> Result<Vec<PortBinding>> {
+    let (body, proto) = match spec.rsplit_once('/') {
+        Some((b, p)) => (b, p.to_string()),
+        None => (spec, "tcp".to_string()),
+    };
+    let parts: Vec<&str> = body.split(':').collect();
+    let (ip, host, ctr) = match parts.len() {
+        1 => ("", "", parts[0]),
+        2 => ("", parts[0], parts[1]),
+        3 => (parts[0], parts[1], parts[2]),
+        _ => bail!("invalid publish spec {}", spec),
+    };
+    let range = |s: &str| -> Result<(u16, u16)> {
+        if s.is_empty() {
+            return Ok((0, 0));
+        }
+        match s.split_once('-') {
+            Some((a, b)) => Ok((a.parse()?, b.parse()?)),
+            None => {
+                let v = s.parse()?;
+                Ok((v, v))
+            }
+        }
+    };
+    let (c0, c1) = range(ctr).with_context(|| format!("invalid containerPort: {}", ctr))?;
+    let (h0, _h1) = range(host).with_context(|| format!("invalid hostPort: {}", host))?;
+    let mut out = Vec::new();
+    for (i, cp) in (c0..=c1).enumerate() {
+        out.push(PortBinding {
+            host_ip: ip.to_string(),
+            host_port: if h0 == 0 { 0 } else { h0 + i as u16 },
+            container_port: cp,
+            proto: proto.clone(),
+        });
+    }
+    Ok(out)
+}
+
+pub fn copy_close(mut from: TcpStream, mut to: TcpStream) {
+    let mut buf = vec![0u8; 32 * 1024];
+    loop {
+        match from.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                if to.write_all(&buf[..n]).is_err() {
+                    break;
+                }
+            }
+        }
+    }
+    let _ = to.shutdown(Shutdown::Write);
+    let _ = from.shutdown(Shutdown::Read);
+}
+
+pub fn bind_ports(ports: &mut [PortBinding]) -> Result<Vec<Listener>> {
+    let mut out = Vec::new();
+    for p in ports.iter_mut() {
+        let ip = if p.host_ip.is_empty() { "0.0.0.0" } else { &p.host_ip };
+        let addr = format!("{}:{}", ip, p.host_port);
+        if p.proto == "udp" {
+            let s = UdpSocket::bind(&addr)
+                .with_context(|| format!("Bind for {} failed: port is already allocated", addr))?;
+            p.host_port = s.local_addr()?.port();
+            out.push(Listener::Udp(s, p.container_port));
+        } else {
+            let l = TcpListener::bind(&addr)
+                .with_context(|| format!("Bind for {} failed: port is already allocated", addr))?;
+            p.host_port = l.local_addr()?.port();
+            out.push(Listener::Tcp(l, p.container_port));
+        }
+    }
+    Ok(out)
+}
+
+pub enum Listener {
+    Tcp(TcpListener, u16),
+    Udp(UdpSocket, u16),
+}
+
+fn enter_netns(fd: Option<i32>) {
+    if let Some(fd) = fd {
+        unsafe { libc::setns(fd, libc::CLONE_NEWNET) };
+    }
+}
+
+pub fn serve_ports(listeners: Vec<Listener>, target: Ipv4Addr, netns: Option<i32>) {
+    for l in listeners {
+        match l {
+            Listener::Tcp(l, port) => {
+                std::thread::spawn(move || {
+                    for conn in l.incoming().flatten() {
+                        std::thread::spawn(move || {
+                            enter_netns(netns);
+                            if let Ok(up) = TcpStream::connect((target, port)) {
+                                let _ = conn.set_nodelay(true);
+                                let _ = up.set_nodelay(true);
+                                let (c2, u2) = match (conn.try_clone(), up.try_clone()) {
+                                    (Ok(a), Ok(b)) => (a, b),
+                                    _ => return,
+                                };
+                                let t = std::thread::spawn(move || copy_close(c2, u2));
+                                copy_close(up, conn);
+                                let _ = t.join();
+                            }
+                        });
+                    }
+                });
+            }
+            Listener::Udp(sock, port) => {
+                std::thread::spawn(move || {
+                    let sock = Arc::new(sock);
+                    let peers: Arc<Mutex<BTreeMap<String, Arc<UdpSocket>>>> = Default::default();
+                    let mut buf = vec![0u8; 65536];
+                    while let Ok((n, from)) = sock.recv_from(&mut buf) {
+                        let key = from.to_string();
+                        let up = {
+                            let mut m = peers.lock().unwrap();
+                            if let Some(u) = m.get(&key) {
+                                u.clone()
+                            } else {
+                                let u = match std::thread::spawn(move || {
+                                    enter_netns(netns);
+                                    UdpSocket::bind("0.0.0.0:0")
+                                })
+                                .join()
+                                .unwrap_or_else(|_| Err(std::io::Error::other("bind thread failed")))
+                                    .and_then(|u| u.connect((target, port)).map(|_| u))
+                                {
+                                    Ok(u) => Arc::new(u),
+                                    Err(_) => continue,
+                                };
+                                m.insert(key.clone(), u.clone());
+                                let (s2, u2, p2) = (sock.clone(), u.clone(), peers.clone());
+                                std::thread::spawn(move || {
+                                    let _ = u2.set_read_timeout(Some(std::time::Duration::from_secs(180)));
+                                    let mut b = vec![0u8; 65536];
+                                    while let Ok(n) = u2.recv(&mut b) {
+                                        let _ = s2.send_to(&b[..n], from);
+                                    }
+                                    p2.lock().unwrap().remove(&key);
+                                });
+                                u
+                            }
+                        };
+                        let _ = up.send(&buf[..n]);
+                    }
+                });
+            }
+        }
+    }
+}
+
+pub fn host_resolv(dns: &[String], search: &[String]) -> String {
+    let mut out = String::new();
+    if !search.is_empty() {
+        out.push_str(&format!("search {}\n", search.join(" ")));
+    }
+    if !dns.is_empty() {
+        for d in dns {
+            out.push_str(&format!("nameserver {}\n", d));
+        }
+        return out;
+    }
+    let host = ["/run/systemd/resolve/resolv.conf", "/etc/resolv.conf"]
+        .iter()
+        .filter_map(|p| fs::read_to_string(p).ok())
+        .find(|s| s.lines().any(|l| l.starts_with("nameserver") && !l.contains(" 127.")))
+        .unwrap_or_default();
+    let mut has_ns = false;
+    for line in host.lines() {
+        let t = line.trim();
+        if t.starts_with("nameserver") {
+            if t.contains(" 127.") || t.contains("::1") {
+                continue;
+            }
+            has_ns = true;
+        }
+        if t.starts_with("search") && !search.is_empty() {
+            continue;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    if !has_ns {
+        out.push_str("nameserver 8.8.8.8\nnameserver 8.8.4.4\n");
+    }
+    out
+}
+
+pub fn embedded_resolv(upstream: &str, search: &[String]) -> String {
+    let mut out = String::new();
+    let host_search: Vec<&str> = upstream.lines().filter_map(|l| l.trim().strip_prefix("search")).collect();
+    if !search.is_empty() {
+        out.push_str(&format!("search {}\n", search.join(" ")));
+    } else if let Some(s) = host_search.first() {
+        out.push_str(&format!("search {}\n", s.trim()));
+    }
+    out.push_str(&format!("nameserver {}\noptions ndots:0\n", crate::dns::RESOLVER));
+    out
+}
+
+pub fn uses_embedded_dns(c: &Container) -> bool {
+    c.attachments().iter().any(|a| a.name != DEFAULT_NETWORK)
+}
+
+pub fn hosts_file(c: &Container, own: &[EndpointState]) -> String {
+    let mut s = String::from(
+        "127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\nfe00::0\tip6-localnet\nff00::0\tip6-mcastprefix\nff02::1\tip6-allnodes\nff02::2\tip6-allrouters\n",
+    );
+    let gw = own.first().map(|e| e.gateway.clone()).unwrap_or_default();
+    for h in &c.spec.extra_hosts {
+        if let Some((name, addr)) = h.split_once(':') {
+            let addr = if addr == "host-gateway" { gw.clone() } else { addr.to_string() };
+            s.push_str(&format!("{}\t{}\n", addr, name));
+        }
+    }
+    for e in own {
+        s.push_str(&format!("{}\t{}\n", e.ip, c.spec.hostname));
+        if !e.ipv6.is_empty() {
+            s.push_str(&format!("{}\t{}\n", e.ipv6, c.spec.hostname));
+        }
+    }
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn publish_specs() {
+        let p = parse_publish("8080:80").unwrap();
+        assert_eq!(p[0].host_port, 8080);
+        assert_eq!(p[0].container_port, 80);
+        assert_eq!(p[0].proto, "tcp");
+        let p = parse_publish("127.0.0.1:53:53/udp").unwrap();
+        assert_eq!(p[0].host_ip, "127.0.0.1");
+        assert_eq!(p[0].proto, "udp");
+        let p = parse_publish("80").unwrap();
+        assert_eq!(p[0].host_port, 0);
+        let p = parse_publish("9000-9002:7000-7002").unwrap();
+        assert_eq!(p.len(), 3);
+        assert_eq!(p[2].host_port, 9002);
+        assert_eq!(p[2].container_port, 7002);
+    }
+
+    #[test]
+    fn mac() {
+        assert_eq!(mac_string(mac_for(Ipv4Addr::new(10, 88, 0, 2))), "02:42:0a:58:00:02");
+    }
+}

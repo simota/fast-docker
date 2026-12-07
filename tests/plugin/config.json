@@ -1,0 +1,10 @@
+{
+  "description": "fdock test volume plugin",
+  "documentation": "tests/plugin",
+  "entrypoint": ["python3", "/volplugin.py", "/run/docker/plugins/vol.sock"],
+  "env": [{"name": "VOL_ROOT", "description": "volume root", "settable": ["value"], "value": "/data/volumes"}],
+  "interface": {"types": ["docker.volumedriver/1.0"], "socket": "vol.sock"},
+  "network": {"type": "host"},
+  "propagatedmount": "/data",
+  "linux": {"capabilities": ["CAP_SYS_ADMIN"]}
+}

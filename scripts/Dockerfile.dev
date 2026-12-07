@@ -1,0 +1,11 @@
+FROM rust:1-bookworm
+RUN apt-get update && apt-get install -y --no-install-recommends iptables time procps iproute2 curl jq && rm -rf /var/lib/apt/lists/*
+RUN arch=$(uname -m) \
+ && curl -fsSL https://download.docker.com/linux/static/stable/${arch}/docker-27.5.1.tgz | tar -xz -C /tmp \
+ && mv /tmp/docker/docker /usr/local/bin/docker-cli && rm -rf /tmp/docker \
+ && mkdir -p /usr/local/lib/docker/cli-plugins \
+ && curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-compose https://github.com/docker/compose/releases/download/v2.32.4/docker-compose-linux-${arch} \
+ && chmod +x /usr/local/lib/docker/cli-plugins/docker-compose \
+ && case $arch in aarch64) barch=arm64;; x86_64) barch=amd64;; esac \
+ && curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-buildx https://github.com/docker/buildx/releases/download/v0.20.1/buildx-v0.20.1.linux-${barch} \
+ && chmod +x /usr/local/lib/docker/cli-plugins/docker-buildx

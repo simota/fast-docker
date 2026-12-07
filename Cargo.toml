@@ -1,0 +1,34 @@
+[package]
+name = "fdock"
+version = "0.1.0"
+edition = "2021"
+description = "Daemonless, Docker-compatible container engine"
+license = "Apache-2.0"
+
+[[bin]]
+name = "fdock"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+hex = "0.4"
+flate2 = "1"
+tar = "0.4"
+zstd = { version = "0.13", default-features = false }
+ureq = { version = "2", default-features = false, features = ["tls", "json"] }
+base64 = "0.22"
+serde_yaml = "0.9"
+ring = "0.17"
+rustls = { version = ">=0.23.27, <0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
