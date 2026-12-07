@@ -181,7 +181,8 @@ fn write_tar<W: Write>(root: &Path, out: W, overlay_whiteouts: bool, skip_init: 
 }
 
 pub struct LayerFile {
-    pub tmp: tempfile_path::TempPath,
+    pub path: PathBuf,
+    _tmp: Option<tempfile_path::TempPath>,
     pub digest: String,
     pub size: u64,
     pub media_type: String,
@@ -193,8 +194,7 @@ pub fn layer_to_file(diff_id: &str, compressed: bool) -> Result<LayerFile> {
     if let Some(info) = image::layer_blob_info(diff_id) {
         let blob = image::layer_blob(diff_id);
         if compressed {
-            fs::copy(&blob, tmp.path())?;
-            return Ok(LayerFile { tmp, digest: info.digest, size: info.size, media_type: info.media_type });
+            return Ok(LayerFile { path: blob, _tmp: None, digest: info.digest, size: info.size, media_type: info.media_type });
         }
         let f = fs::File::open(&blob)?;
         let mut r: Box<dyn Read> = if info.media_type.contains("zstd") {
@@ -208,7 +208,7 @@ pub fn layer_to_file(diff_id: &str, compressed: bool) -> Result<LayerFile> {
         io::copy(&mut r, &mut w)?;
         let d = format!("sha256:{}", hex::encode(w.hasher.finalize()));
         if d == diff_id {
-            return Ok(LayerFile { tmp, digest: d, size: w.size, media_type: "application/vnd.oci.image.layer.v1.tar".into() });
+            return Ok(LayerFile { path: tmp.path().to_path_buf(), _tmp: Some(tmp), digest: d, size: w.size, media_type: "application/vnd.oci.image.layer.v1.tar".into() });
         }
     }
     let f = fs::File::create(tmp.path())?;
@@ -220,12 +220,12 @@ pub fn layer_to_file(diff_id: &str, compressed: bool) -> Result<LayerFile> {
         let inner = write_tree_tar(&dir, inner, true)?;
         let outer = inner.inner.finish()?;
         let digest = format!("sha256:{}", hex::encode(outer.hasher.finalize()));
-        Ok(LayerFile { tmp, digest, size: outer.size, media_type: "application/vnd.docker.image.rootfs.diff.tar.gzip".into() })
+        Ok(LayerFile { path: tmp.path().to_path_buf(), _tmp: Some(tmp), digest, size: outer.size, media_type: "application/vnd.docker.image.rootfs.diff.tar.gzip".into() })
     } else {
         let w = HashWriter { inner: f, hasher: Sha256::new(), size: 0 };
         let w = write_tree_tar(&dir, w, true)?;
         let d = format!("sha256:{}", hex::encode(w.hasher.finalize()));
-        Ok(LayerFile { tmp, digest: d, size: w.size, media_type: "application/vnd.oci.image.layer.v1.tar".into() })
+        Ok(LayerFile { path: tmp.path().to_path_buf(), _tmp: Some(tmp), digest: d, size: w.size, media_type: "application/vnd.oci.image.layer.v1.tar".into() })
     }
 }
 
@@ -586,6 +586,11 @@ pub fn save(names: &[String], output: Option<&str>) -> Result<()> {
             Box::new(io::stdout())
         }
     };
+    save_to(io::BufWriter::with_capacity(1 << 20, w), &save_items(names)?, true)?.flush()?;
+    Ok(())
+}
+
+pub fn save_items(names: &[String]) -> Result<Vec<SaveItem>> {
     let mut items = Vec::new();
     for n in names {
         let id = image::resolve(n)?.ok_or_else(|| anyhow!("No such image: {}", n))?;
@@ -597,8 +602,7 @@ pub fn save(names: &[String], output: Option<&str>) -> Result<()> {
         let variants: Vec<String> = image::variants(n).into_values().collect();
         items.push(SaveItem { id, tags, variants });
     }
-    save_to(w, &items, false)?.flush()?;
-    Ok(())
+    Ok(items)
 }
 
 struct ImageBlobs {
@@ -642,7 +646,7 @@ fn append_image_blobs<W: Write>(b: &mut tar::Builder<W>, written: &mut Vec<Strin
             h.set_size(size);
             h.set_mode(0o644);
             h.set_entry_type(tar::EntryType::Regular);
-            b.append_data(&mut h, format!("blobs/sha256/{}", hexd), fs::File::open(lf.tmp.path())?)?;
+            b.append_data(&mut h, format!("blobs/sha256/{}", hexd), fs::File::open(&lf.path)?)?;
             written.push(hexd.clone());
         }
         layer_paths.push(format!("blobs/sha256/{}", hexd));
@@ -968,7 +972,7 @@ fn push_manifest(reg: &mut Registry, id: &str, quiet: bool, out: &mut dyn Write)
             if lf.digest != l.digest {
                 bail!("layer {} changed while pushing", l.diff_id);
             }
-            reg.upload_blob(&l.digest, &fs::read(lf.tmp.path())?)?;
+            reg.upload_blob(&l.digest, &fs::read(&lf.path)?)?;
             if !quiet {
                 writeln!(out, "{}: Pushed", short)?;
             }

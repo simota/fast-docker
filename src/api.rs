@@ -753,6 +753,24 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
             let path = req.q("path").unwrap_or("/").to_string();
             archive_get(conn, &c, &path, m == "HEAD")?;
         }
+        ("PUT", ["containers", id, "archive"]) if find_container(id).is_ok_and(|c| c.running()) => {
+            let c = find_container(id)?;
+            let path = req.q("path").unwrap_or("/").to_string();
+            let root = std::path::PathBuf::from(format!("/proc/{}/root", c.state.pid));
+            let dst = crate::mounts::secure_join(&root, &path);
+            if !dst.exists() {
+                return Err(not_found(format!("Could not find the file {} in container {}", path, c.name)));
+            }
+            if !dst.is_dir() {
+                bail!("extraction point is not a directory");
+            }
+            {
+                let mut body = conn.body_reader(req);
+                image::unpack_tar(&mut body, &dst)?;
+                io::copy(&mut body, &mut io::sink())?;
+            }
+            conn.empty(200)?;
+        }
         ("PUT", ["containers", id, "archive"]) => {
             let c = find_container(id)?;
             let path = req.q("path").unwrap_or("/").to_string();
@@ -1993,14 +2011,26 @@ fn capture_stdout<F: FnOnce() -> Result<()>>(f: F) -> Result<String> {
 }
 
 fn image_save(conn: &mut Conn, names: &[String]) -> Result<()> {
-    let tmp = crate::transfer::tempfile_path::TempPath::new()?;
-    crate::transfer::save(names, Some(&tmp.path().to_string_lossy()))?;
-    let f = std::fs::File::open(tmp.path())?;
-    let len = f.metadata()?.len();
-    let head = format!("HTTP/1.1 200 OK\r\nApi-Version: {}\r\nContent-Type: application/x-tar\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", cli::API_VERSION, len);
-    conn.stream.write_all(head.as_bytes())?;
-    io::copy(&mut io::BufReader::new(f), &mut conn.stream)?;
+    let items = crate::transfer::save_items(names).map_err(|e| if e.to_string().starts_with("No such image") { not_found(e.to_string()) } else { e })?;
+    conn.start_stream("application/x-tar")?;
+    let w = io::BufWriter::with_capacity(1 << 20, ChunkWriter { conn });
+    crate::transfer::save_to(w, &items, true)?.flush()?;
+    conn.end_stream()?;
     Ok(())
+}
+
+struct ChunkWriter<'a> {
+    conn: &'a mut Conn,
+}
+
+impl Write for ChunkWriter<'_> {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        self.conn.chunk(data)?;
+        Ok(data.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 fn image_routes(conn: &mut Conn, req: &Request, m: &str, rest: &[&str]) -> Result<()> {

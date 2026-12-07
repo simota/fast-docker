@@ -444,8 +444,11 @@ pub fn image(img: &Image) -> Value {
         if let Some(o) = v.as_object_mut() {
             o.remove("GraphDriver");
             o.remove("DockerVersion");
-            o.remove("Author");
-            o.remove("Parent");
+            for k in ["Author", "Parent"] {
+                if o.get(k).and_then(|a| a.as_str()).is_some_and(str::is_empty) {
+                    o.remove(k);
+                }
+            }
         }
     }
     if api_at_least(53) && !img.meta.repo_digests.is_empty() {

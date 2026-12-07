@@ -546,7 +546,7 @@ pub fn push(name: &str, out: &mut dyn Write) -> Result<()> {
     for d in diff_ids(&p.config) {
         let lf = crate::transfer::layer_to_file(&d, true)?;
         if !reg.blob_exists(&lf.digest)? {
-            reg.upload_blob(&lf.digest, &fs::read(lf.tmp.path())?)?;
+            reg.upload_blob(&lf.digest, &fs::read(&lf.path)?)?;
         }
         writeln!(out, "{}: Pushed", &d.trim_start_matches("sha256:")[..12])?;
         descs.push(json!({"mediaType": "application/vnd.docker.image.rootfs.diff.tar.gzip", "digest": lf.digest, "size": lf.size}));
