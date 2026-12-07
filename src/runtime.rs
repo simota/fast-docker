@@ -7,7 +7,7 @@ use crate::security;
 use crate::util::{self, check, close, cpath, cstr};
 use anyhow::{anyhow, bail, Context, Result};
 use std::fs;
-use std::os::unix::fs::{FileTypeExt, MetadataExt};
+use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::io::RawFd;
 use std::path::{Path, PathBuf};
 
@@ -327,6 +327,11 @@ fn setup_rootfs(ctx: &ChildCtx, root: &Path) -> Result<()> {
             );
         }
     }
+    let dockerenv = root.join(".dockerenv");
+    if fs::symlink_metadata(&dockerenv).is_err() {
+        fs::File::create(&dockerenv)?;
+        fs::set_permissions(&dockerenv, fs::Permissions::from_mode(0o755))?;
+    }
     for name in ["hostname", "hosts", "resolv.conf"] {
         let src = c.dir().join(name);
         let target = secure_join(root, &format!("/etc/{}", name));
@@ -545,6 +550,9 @@ fn child_main(ctx: &ChildCtx) -> ChildResult<()> {
         return Err((125, format!("unshare cgroup namespace: {}", util::errno())));
     }
     unsafe { libc::setsid() };
+    if c.spec.oom_score_adj != 0 {
+        fs::write("/proc/self/oom_score_adj", c.spec.oom_score_adj.to_string()).map_err(|e| (125, format!("write oom_score_adj: {}", e)))?;
+    }
     if !ctx.tty {
         unsafe {
             if let Some(fd) = ctx.stdin_r {
@@ -641,11 +649,11 @@ fn write_etc_files(c: &Container, own: &[crate::container::EndpointState]) -> Re
     let upstream = if c.spec.network == "host" && c.spec.dns.is_empty() {
         fs::read_to_string("/etc/resolv.conf").unwrap_or_default()
     } else {
-        network::host_resolv(&c.spec.dns, &c.spec.dns_search)
+        network::host_resolv(&c.spec.dns, &c.spec.dns_search, &c.spec.dns_options)
     };
     fs::write(c.dir().join("resolv.upstream"), &upstream)?;
     let resolv = if network::uses_embedded_dns(c) {
-        network::embedded_resolv(&upstream, &c.spec.dns_search)
+        network::embedded_resolv(&upstream, &c.spec.dns_search, &c.spec.dns_options)
     } else if let Some(other) = c.spec.network.strip_prefix("container:") {
         crate::container::find(other).ok().and_then(|o| fs::read_to_string(o.dir().join("resolv.conf")).ok()).unwrap_or(upstream)
     } else {
@@ -667,6 +675,12 @@ fn empty_layer() -> Result<String> {
 }
 
 pub fn launch(c: &mut Container) -> Result<Launched> {
+    for d in &c.spec.devices {
+        let src = d.split(':').next().unwrap_or_default();
+        if fs::metadata(src).is_err() {
+            bail!("error gathering device information while adding custom device \"{}\": no such file or directory", src);
+        }
+    }
     let img = image::load(&c.spec.image_id).with_context(|| format!("image {} not found", c.spec.image))?;
     let mut layers = img.overlay_lowers();
     if layers.is_empty() {

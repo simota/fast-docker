@@ -55,7 +55,8 @@ fn header_for(md: &fs::Metadata, kind: tar::EntryType) -> tar::Header {
     h
 }
 
-const INIT_PATHS: [&str; 4] = ["etc/resolv.conf", "etc/hostname", "etc/hosts", "sbin/docker-init"];
+const INIT_PATHS: [&str; 5] = ["etc/resolv.conf", "etc/hostname", "etc/hosts", "sbin/docker-init", ".dockerenv"];
+const EXPORT_INIT_FILES: [&str; 4] = [".dockerenv", "etc/hostname", "etc/hosts", "etc/resolv.conf"];
 
 pub fn rw_disk_usage(upper: &Path) -> u64 {
     use std::os::unix::fs::MetadataExt;
@@ -98,15 +99,25 @@ pub fn init_only(root: &Path, rel: &Path) -> bool {
 }
 
 pub fn write_upper_tar<W: Write>(root: &Path, out: W) -> Result<W> {
-    write_tar(root, out, true, true)
+    write_tar(root, out, true, true, &[])
 }
 
 pub fn write_tree_tar<W: Write>(root: &Path, out: W, overlay_whiteouts: bool) -> Result<W> {
-    write_tar(root, out, overlay_whiteouts, false)
+    write_tar(root, out, overlay_whiteouts, false, &[])
 }
 
-fn write_tar<W: Write>(root: &Path, out: W, overlay_whiteouts: bool, skip_init: bool) -> Result<W> {
+fn write_tar<W: Write>(root: &Path, out: W, overlay_whiteouts: bool, skip_init: bool, ensure_files: &[&str]) -> Result<W> {
     let mut b = tar::Builder::new(out);
+    for p in ensure_files.iter().filter(|p| fs::symlink_metadata(root.join(p)).is_err()) {
+        let mut h = tar::Header::new_gnu();
+        h.set_entry_type(tar::EntryType::Regular);
+        h.set_size(0);
+        h.set_mode(if *p == ".dockerenv" { 0o755 } else { 0o644 });
+        h.set_uid(0);
+        h.set_gid(0);
+        h.set_mtime(0);
+        b.append_data(&mut h, p, io::empty())?;
+    }
     b.mode(tar::HeaderMode::Complete);
     let mut links: HashMap<(u64, u64), PathBuf> = HashMap::new();
     let mut stack: Vec<PathBuf> = vec![PathBuf::new()];
@@ -476,7 +487,7 @@ pub fn export(name: &str, output: Option<&str>) -> Result<()> {
             Some(p) => Box::new(fs::File::create(p)?),
             None => Box::new(io::stdout()),
         };
-        let mut w = write_tree_tar(root, w, false)?;
+        let mut w = write_tar(root, w, false, false, &EXPORT_INIT_FILES)?;
         w.flush()?;
         Ok(())
     })

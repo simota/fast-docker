@@ -252,6 +252,7 @@ pub fn supervise(id: &str, attach: Option<AttachIo>, result_fd: RawFd, wait_clie
             s.error.clear();
             s.oom_killed = false;
             s.stopping = false;
+            s.stop_requested = false;
             s.checkpointed = false;
             s.paused = false;
             s.health = if cur.spec.healthcheck.as_ref().map(|h| h.enabled()).unwrap_or(false) { "starting".into() } else { String::new() };
@@ -286,7 +287,9 @@ pub fn supervise(id: &str, attach: Option<AttachIo>, result_fd: RawFd, wait_clie
         if oom {
             crate::events::container("oom", &cur, &[]);
         }
-        crate::events::container("die", &cur, &[("exitCode", &code.to_string())]);
+        if !Container::load(&cur.id).map(|c| c.state.stop_requested).unwrap_or(false) {
+            crate::events::container("die", &cur, &[("exitCode", &code.to_string())]);
+        }
         cgroup::remove(&cur.id);
         network::release_all(&cur);
         let finished = util::now_nanos();

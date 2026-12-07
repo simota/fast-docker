@@ -462,15 +462,27 @@ pub fn signal_number(s: &str) -> Result<i32> {
     })
 }
 
+pub fn restart(c: &Container, timeout: Option<i64>, signal: Option<&str>) -> Result<()> {
+    stop(c, timeout, signal)?;
+    let c = Container::load(&c.id)?;
+    start_detached(&c)?;
+    crate::events::container("restart", &c, &[]);
+    Ok(())
+}
+
 pub fn stop(c: &Container, timeout: Option<i64>, signal: Option<&str>) -> Result<()> {
     if !c.running() && c.state.status != "restarting" {
         return Ok(());
     }
-    c.update_state(|s| s.stopping = true)?;
     if c.state.status == "restarting" {
+        c.update_state(|s| s.stopping = true)?;
         wait_stopped(&c.id, Duration::from_secs(70));
         return Ok(());
     }
+    c.update_state(|s| {
+        s.stopping = true;
+        s.stop_requested = true;
+    })?;
     let sig_name = signal
         .map(String::from)
         .or_else(|| Some(c.spec.stop_signal.clone()).filter(|s| !s.is_empty()))
@@ -481,14 +493,15 @@ pub fn stop(c: &Container, timeout: Option<i64>, signal: Option<&str>) -> Result
         let _ = cgroup::freeze(&c.id, false);
     }
     unsafe { libc::kill(c.state.pid, sig) };
+    crate::events::container("kill", c, &[("signal", &sig.to_string())]);
     let gone = t < 0 || wait_until(Duration::from_secs(t.max(0) as u64), || !c.is_alive());
     if !gone || (t >= 0 && c.is_alive()) {
         unsafe { libc::kill(c.state.pid, libc::SIGKILL) };
+        crate::events::container("kill", c, &[("signal", &libc::SIGKILL.to_string())]);
     }
-    if wait_stopped(&c.id, Duration::from_secs(10)).is_none() {
-        bail!("timed out waiting for container {} to stop", c.id);
-    }
+    let stopped = wait_stopped(&c.id, Duration::from_secs(10)).ok_or_else(|| anyhow!("timed out waiting for container {} to stop", c.id))?;
     crate::events::container("stop", c, &[]);
+    crate::events::container("die", c, &[("exitCode", &stopped.state.exit_code.to_string())]);
     Ok(())
 }
 
@@ -570,7 +583,10 @@ pub fn pause(c: &Container, frozen: bool) -> Result<()> {
 
 pub fn rename(c: &Container, new_name: &str) -> Result<()> {
     let new_name = new_name.trim_start_matches('/');
-    container::validate_name(new_name)?;
+    if new_name == c.name {
+        bail!("Renaming a container with the same name as its current name");
+    }
+    container::validate_name(new_name).map_err(|e| anyhow!("Error when allocating new name: {}", e))?;
     let _l = util::lock_file(&container::containers_root().join(".names.lock"))?;
     if container::list_all()?.iter().any(|o| o.name == new_name) {
         let holder = container::list_all()?.into_iter().find(|o| o.name == new_name).map(|o| o.id).unwrap_or_default();
@@ -700,6 +716,7 @@ pub fn remove(c: &Container, force: bool, volumes: bool) -> Result<()> {
         c.update_state(|s| s.stopping = true)?;
         if c.is_alive() {
             unsafe { libc::kill(c.state.pid, libc::SIGKILL) };
+            crate::events::container("kill", c, &[("signal", &libc::SIGKILL.to_string())]);
         }
         wait_stopped(&c.id, Duration::from_secs(10));
     }

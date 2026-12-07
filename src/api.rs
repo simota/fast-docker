@@ -568,6 +568,9 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
             let c = create_from_api(req.q("name"), &body, req.q("platform"))?;
             let mut warnings = Vec::new();
             let hc = &body["HostConfig"];
+            if hc["MemorySwappiness"].as_i64().is_some_and(|v| v >= 0) {
+                warnings.push("Your kernel does not support memory swappiness capabilities or the cgroup is not mounted. Memory swappiness discarded.");
+            }
             if hc["Links"].as_array().is_some_and(|l| !l.is_empty()) && matches!(hc["NetworkMode"].as_str().unwrap_or(""), "" | "default" | "bridge") {
                 warnings.push("Links on the default bridge network are deprecated and will be removed in a future release. Use a custom network instead.");
             }
@@ -662,8 +665,7 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
         }
         ("POST", ["containers", id, "restart"]) => {
             let c = find_container(id)?;
-            ops::stop(&c, req.q("t").and_then(|t| t.parse().ok()), req.q("signal"))?;
-            ops::start_detached(&Container::load(&c.id)?)?;
+            ops::restart(&c, req.q("t").and_then(|t| t.parse().ok()), req.q("signal"))?;
             conn.empty(204)?;
         }
         ("POST", ["containers", id, "kill"]) => {
@@ -1470,6 +1472,7 @@ fn create_from_api(name: Option<&str>, b: &Value, platform: Option<&str>) -> Res
     s.cpu_period = hc["CpuPeriod"].as_i64().unwrap_or(0);
     s.cpuset_cpus = hc["CpusetCpus"].as_str().unwrap_or_default().to_string();
     s.pids_limit = hc["PidsLimit"].as_i64().unwrap_or(0);
+    s.oom_score_adj = hc["OomScoreAdj"].as_i64().unwrap_or(0);
     s.privileged = hc["Privileged"].as_bool().unwrap_or(false);
     s.cap_add = strs(&hc["CapAdd"]);
     s.cap_drop = strs(&hc["CapDrop"]);
@@ -1479,6 +1482,7 @@ fn create_from_api(name: Option<&str>, b: &Value, platform: Option<&str>) -> Res
     s.init = hc["Init"].as_bool().unwrap_or(false);
     s.dns = strs(&hc["Dns"]);
     s.dns_search = strs(&hc["DnsSearch"]);
+    s.dns_options = strs(&hc["DnsOptions"]);
     s.extra_hosts = strs(&hc["ExtraHosts"]).iter().map(|h| h.replacen('=', ":", 1)).collect();
     s.group_add = strs(&hc["GroupAdd"]);
     s.ipc_mode = hc["IpcMode"].as_str().unwrap_or_default().to_string();

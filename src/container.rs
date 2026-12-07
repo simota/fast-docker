@@ -89,6 +89,8 @@ pub struct Spec {
     pub exposed_ports: Vec<String>,
     pub stop_signal: String,
     pub stop_timeout: Option<i64>,
+    #[serde(default)]
+    pub oom_score_adj: i64,
     pub mounts: Vec<Mount>,
     pub ports: Vec<PortBinding>,
     pub publish_all: bool,
@@ -100,6 +102,8 @@ pub struct Spec {
     pub extra_networks: Vec<NetAttach>,
     pub dns: Vec<String>,
     pub dns_search: Vec<String>,
+    #[serde(default)]
+    pub dns_options: Vec<String>,
     pub extra_hosts: Vec<String>,
     pub memory: i64,
     pub memory_swap: i64,
@@ -155,6 +159,7 @@ pub struct State {
     pub prefix_len: u8,
     pub endpoints: Vec<EndpointState>,
     pub stopping: bool,
+    pub stop_requested: bool,
     pub checkpointed: bool,
     pub paused: bool,
     pub health: String,

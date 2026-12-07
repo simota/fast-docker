@@ -1042,8 +1042,9 @@ pub fn serve_ports(listeners: Vec<Listener>, target: Ipv4Addr, netns: Option<i32
     }
 }
 
-pub fn host_resolv(dns: &[String], search: &[String]) -> String {
+pub fn host_resolv(dns: &[String], search: &[String], options: &[String]) -> String {
     let mut out = String::new();
+    let options_line = if options.is_empty() { String::new() } else { format!("options {}\n", options.join(" ")) };
     if !dns.is_empty() {
         for d in dns {
             out.push_str(&format!("nameserver {}\n", d));
@@ -1051,6 +1052,7 @@ pub fn host_resolv(dns: &[String], search: &[String]) -> String {
         if !search.is_empty() {
             out.push_str(&format!("search {}\n", search.join(" ")));
         }
+        out.push_str(&options_line);
         return out;
     }
     if !search.is_empty() {
@@ -1070,7 +1072,7 @@ pub fn host_resolv(dns: &[String], search: &[String]) -> String {
             }
             has_ns = true;
         }
-        if t.starts_with("search") && !search.is_empty() {
+        if (t.starts_with("search") && !search.is_empty()) || (t.starts_with("options") && !options.is_empty()) {
             continue;
         }
         out.push_str(line);
@@ -1079,10 +1081,11 @@ pub fn host_resolv(dns: &[String], search: &[String]) -> String {
     if !has_ns {
         out.push_str("nameserver 8.8.8.8\nnameserver 8.8.4.4\n");
     }
+    out.push_str(&options_line);
     out
 }
 
-pub fn embedded_resolv(upstream: &str, search: &[String]) -> String {
+pub fn embedded_resolv(upstream: &str, search: &[String], options: &[String]) -> String {
     let mut out = format!("nameserver {}\n", crate::dns::RESOLVER);
     let host_search: Vec<&str> = upstream.lines().filter_map(|l| l.trim().strip_prefix("search")).collect();
     if !search.is_empty() {
@@ -1090,7 +1093,11 @@ pub fn embedded_resolv(upstream: &str, search: &[String]) -> String {
     } else if let Some(s) = host_search.first() {
         out.push_str(&format!("search {}\n", s.trim()));
     }
-    out.push_str("options ndots:0\n");
+    if options.is_empty() {
+        out.push_str("options ndots:0\n");
+    } else {
+        out.push_str(&format!("options {}\n", options.join(" ")));
+    }
     out
 }
 
@@ -1110,10 +1117,11 @@ pub fn hosts_file(c: &Container, own: &[EndpointState], links: &str) -> String {
         }
     }
     s.push_str(links);
+    let names = if c.spec.domainname.is_empty() { c.spec.hostname.clone() } else { format!("{}.{} {}", c.spec.hostname, c.spec.domainname, c.spec.hostname) };
     for e in own {
-        s.push_str(&format!("{}\t{}\n", e.ip, c.spec.hostname));
+        s.push_str(&format!("{}\t{}\n", e.ip, names));
         if !e.ipv6.is_empty() {
-            s.push_str(&format!("{}\t{}\n", e.ipv6, c.spec.hostname));
+            s.push_str(&format!("{}\t{}\n", e.ipv6, names));
         }
     }
     s

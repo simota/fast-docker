@@ -108,6 +108,8 @@ pub struct CreateArgs {
     pub cpuset_cpus: Option<String>,
     #[arg(long = "pids-limit")]
     pub pids_limit: Option<i64>,
+    #[arg(long = "oom-score-adj")]
+    pub oom_score_adj: Option<i64>,
     #[arg(long)]
     pub privileged: bool,
     #[arg(long = "cap-add")]
@@ -1023,6 +1025,7 @@ pub fn create_opts(a: &CreateArgs) -> Result<CreateOpts> {
     s.extra_networks = nets.iter().skip(1).map(|n| container::NetAttach { name: n.clone(), ..Default::default() }).collect();
     s.dns = a.dns.clone();
     s.dns_search = a.dns_search.clone();
+    s.dns_options = a.dns_option.clone();
     s.extra_hosts = a.add_host.iter().map(|h| h.replacen('=', ":", 1)).collect();
     s.memory = a.memory.as_deref().map(util::parse_bytes).transpose()?.unwrap_or(0);
     s.memory_swap = match a.memory_swap.as_deref() {
@@ -1037,6 +1040,7 @@ pub fn create_opts(a: &CreateArgs) -> Result<CreateOpts> {
     s.cpu_period = a.cpu_period.unwrap_or(0);
     s.cpuset_cpus = a.cpuset_cpus.clone().unwrap_or_default();
     s.pids_limit = a.pids_limit.unwrap_or(0);
+    s.oom_score_adj = a.oom_score_adj.unwrap_or(0);
     s.privileged = a.privileged;
     s.cap_add = a.cap_add.clone();
     s.cap_drop = a.cap_drop.clone();
@@ -2323,9 +2327,7 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
             Ok(())
         }),
         Cmd::Restart { time, signal, containers } => each(&containers, |c| {
-            ops::stop(c, time, signal.as_deref())?;
-            let c = Container::load(&c.id)?;
-            ops::start_detached(&c)?;
+            ops::restart(c, time, signal.as_deref())?;
             println!("{}", containers.iter().find(|n| c.id.starts_with(n.as_str()) || &c.name == *n).cloned().unwrap_or_else(|| c.name.clone()));
             Ok(())
         }),
