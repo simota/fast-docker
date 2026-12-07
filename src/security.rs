@@ -313,7 +313,7 @@ pub fn resolve_user(spec: &str, group_add: &[String]) -> Result<User> {
             e[5].clone(),
             e[0].clone(),
         ),
-        (None, Ok(n)) => (n, n, "/".to_string(), String::new()),
+        (None, Ok(n)) => (n, 0, "/".to_string(), String::new()),
         (None, Err(_)) => bail!("unable to find user {}: no matching entries in passwd file", u),
     };
     if let Some(g) = g {

@@ -85,6 +85,10 @@ pub struct ImageMeta {
     pub size: u64,
     #[serde(default)]
     pub parent: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub descriptor: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manifest_descriptor: Option<serde_json::Value>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -125,6 +129,10 @@ impl Image {
             .iter()
             .map(|d| layer_dir(d))
             .collect()
+    }
+    pub fn overlay_lowers(&self) -> Vec<String> {
+        let mut seen = std::collections::HashSet::new();
+        self.config.rootfs.diff_ids.iter().rev().map(|d| d.trim_start_matches("sha256:").to_string()).filter(|d| seen.insert(d.clone())).collect()
     }
     pub fn created_nanos(&self) -> i128 {
         self.config
@@ -478,6 +486,58 @@ pub fn register(config_bytes: &[u8], repo_digest: Option<String>, tag_name: Opti
         save_repos(&repos)?;
     }
     Ok(id)
+}
+
+fn set_descriptors(id: &str, descriptor: serde_json::Value, manifest_descriptor: serde_json::Value) -> Result<()> {
+    let _l = lock()?;
+    let mut meta: ImageMeta = util::read_json(&meta_path(id))?;
+    meta.descriptor = Some(descriptor);
+    meta.manifest_descriptor = Some(manifest_descriptor);
+    util::write_json(&meta_path(id), &meta)
+}
+
+fn platform_descriptor(cfg: &ImageConfig) -> serde_json::Value {
+    let mut p = serde_json::json!({"architecture": cfg.architecture, "os": cfg.os});
+    if let Some(v) = cfg.variant.as_deref().filter(|v| !v.is_empty()) {
+        p["variant"] = serde_json::json!(v);
+    }
+    p
+}
+
+impl Image {
+    fn local_manifest(&self) -> serde_json::Value {
+        let config_size = fs::metadata(blob_path(&self.id)).map(|m| m.len()).unwrap_or(0);
+        let layers: Vec<serde_json::Value> = self
+            .config
+            .rootfs
+            .diff_ids
+            .iter()
+            .map(|d| match layer_blob_info(d) {
+                Some(b) => serde_json::json!({"mediaType": b.media_type, "digest": b.digest, "size": b.size}),
+                None => serde_json::json!({"mediaType": "application/vnd.oci.image.layer.v1.tar", "digest": d, "size": layer_size(d)}),
+            })
+            .collect();
+        let manifest = serde_json::json!({
+            "schemaVersion": 2,
+            "mediaType": registry::MT_OCI_MANIFEST,
+            "config": {"mediaType": "application/vnd.oci.image.config.v1+json", "digest": self.id, "size": config_size},
+            "layers": layers,
+        });
+        let bytes = serde_json::to_vec(&manifest).unwrap_or_default();
+        serde_json::json!({"mediaType": registry::MT_OCI_MANIFEST, "digest": format!("sha256:{}", hex::encode(Sha256::digest(&bytes))), "size": bytes.len()})
+    }
+
+    pub fn descriptor(&self) -> serde_json::Value {
+        self.meta.descriptor.clone().unwrap_or_else(|| self.local_manifest())
+    }
+
+    pub fn manifest_descriptor(&self) -> serde_json::Value {
+        self.meta.manifest_descriptor.clone().unwrap_or_else(|| {
+            let mut d = self.local_manifest();
+            d["platform"] = platform_descriptor(&self.config);
+            d
+        })
+    }
 }
 
 pub fn set_parent(id: &str, parent: &str) -> Result<()> {
@@ -853,23 +913,40 @@ impl PullOutput<'_> {
     }
 }
 
+#[derive(Debug)]
+pub struct PullDenied(pub String);
+
+impl std::fmt::Display for PullDenied {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "pull access denied for {}, repository does not exist or may require 'docker login'", self.0)
+    }
+}
+
+impl std::error::Error for PullDenied {}
+
 pub fn pull(name: &str, platform: Option<&str>, out: &mut PullOutput) -> Result<String> {
     init_dirs()?;
     let r = Reference::parse(name)?;
     let (arch, variant) = parse_platform(platform);
     let mut reg = Registry::new(&r);
     let tag_disp = r.tag.clone().or_else(|| r.digest.clone()).unwrap_or_default();
-    out.line(&format!("{}: Pulling from {}", tag_disp, r.repository));
     let (mut body, mut mt, digest) = reg.get_manifest(&r.manifest_ref()).map_err(|e| {
-        anyhow!(
-            "pull access denied for {}, repository does not exist or may require 'docker login': {}",
-            r.familiar_name(),
+        let text = e.to_string();
+        if ["401", "403", "404"].iter().any(|c| text.starts_with(c)) {
+            anyhow::Error::new(PullDenied(r.familiar_name()))
+        } else {
             e
-        )
+        }
     })?;
+    out.line(&format!("{}: Pulling from {}", tag_disp, r.repository));
+    let top_descriptor = serde_json::json!({"mediaType": mt, "digest": digest, "size": body.len()});
+    let mut manifest_descriptor = top_descriptor.clone();
     if mt == registry::MT_OCI_INDEX || mt == registry::MT_DOCKER_LIST {
         let index: serde_json::Value = serde_json::from_slice(&body)?;
         let d = select_platform(&index, &arch, variant.as_deref())?;
+        if let Some(entry) = index["manifests"].as_array().and_then(|ms| ms.iter().find(|m| m["digest"] == d.as_str())) {
+            manifest_descriptor = entry.clone();
+        }
         let (b, m, _) = reg.get_manifest(&d)?;
         body = b;
         mt = m;
@@ -936,6 +1013,10 @@ pub fn pull(name: &str, platform: Option<&str>, out: &mut PullOutput) -> Result<
     let existing = r.tagged_key().and_then(|k| load_repos().tags.get(&k).cloned());
     let repo_digest = format!("{}@{}", r.familiar_name(), manifest_digest);
     let id = register(&config_bytes, Some(repo_digest), r.tagged_key().as_deref())?;
+    if manifest_descriptor.get("platform").is_none() {
+        manifest_descriptor["platform"] = platform_descriptor(&config);
+    }
+    set_descriptors(&id, top_descriptor, manifest_descriptor)?;
     let status = if existing.as_deref() == Some(id.as_str()) && !downloaded {
         format!("Status: Image is up to date for {}", r.familiar_string())
     } else {

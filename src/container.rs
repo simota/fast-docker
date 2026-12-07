@@ -11,6 +11,26 @@ pub struct PortBinding {
     pub host_port: u16,
     pub container_port: u16,
     pub proto: String,
+    #[serde(default)]
+    pub ipv6: bool,
+}
+
+impl PortBinding {
+    pub fn host_ips(&self) -> Vec<&str> {
+        match self.host_ip.as_str() {
+            "" if self.ipv6 => vec!["0.0.0.0", "::"],
+            "" => vec!["0.0.0.0"],
+            ip => vec![ip],
+        }
+    }
+}
+
+pub fn bracket_ip(ip: &str) -> String {
+    if ip.contains(':') {
+        format!("[{}]", ip)
+    } else {
+        ip.to_string()
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -202,7 +222,8 @@ impl Container {
         if c.state.status.is_empty() {
             c.state.status = "created".into();
         }
-        if (c.state.status == "running" || c.state.status == "restarting") && !c.is_alive() {
+        let monitor_recording = c.state.monitor_pid > 0 && util::process_live(c.state.monitor_pid);
+        if (c.state.status == "running" || c.state.status == "restarting") && !c.is_alive() && !monitor_recording {
             c.state.status = "exited".into();
             if c.state.finished_at == 0 {
                 c.state.finished_at = util::now_nanos();
@@ -314,8 +335,9 @@ impl Container {
         let mut parts: Vec<String> = Vec::new();
         for p in &self.spec.ports {
             if self.running() {
-                let ip = if p.host_ip.is_empty() { "0.0.0.0" } else { &p.host_ip };
-                parts.push(format!("{}:{}->{}/{}", ip, p.host_port, p.container_port, p.proto));
+                for ip in p.host_ips() {
+                    parts.push(format!("{}:{}->{}/{}", bracket_ip(ip), p.host_port, p.container_port, p.proto));
+                }
             }
         }
         for e in &self.spec.exposed_ports {
@@ -394,7 +416,7 @@ pub fn validate_name(name: &str) -> Result<()> {
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == '-');
     if !ok {
         bail!(
-            "Invalid container name ({}), only [a-zA-Z0-9][a-zA-Z0-9_.-] are allowed",
+            "invalid container name ({}): only [a-zA-Z0-9][a-zA-Z0-9_.-] are allowed",
             name
         );
     }

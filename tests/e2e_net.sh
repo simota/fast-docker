@@ -91,5 +91,12 @@ check "boot keeps manual stop" "rus=exited" "$states"
 check "boot keeps no policy" "rn=exited" "$states"
 $F rm -f ra ru rus rn >/dev/null
 
+$F network create concnet >/dev/null
+for i in 1 2 3 4 5 6; do $F run -d --name conc$i --network concnet alpine sleep 1d >/dev/null & done
+wait
+check "concurrent starts get distinct IPs" "6" "$(for i in 1 2 3 4 5 6; do $F inspect conc$i -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}'; done | sort -u | grep -c .)"
+for i in 1 2 3 4 5 6; do $F rm -f conc$i >/dev/null; done
+$F network rm concnet >/dev/null
+
 echo "passed=$pass failed=$fail"
 [ $fail -eq 0 ] || { printf '%s\n' "${failed[@]}"; exit 1; }

@@ -27,7 +27,7 @@ for i in $(seq 1 100); do [ -S $SOCK ] && break; sleep 0.05; done
 $D rm -f $($D ps -aq) >/dev/null 2>&1
 
 check "docker version" "fdock Engine" "$($D version 2>&1)"
-check "docker info" "overlay2" "$($D info 2>&1)"
+check "docker info" "Storage Driver: overlayfs" "$($D info 2>&1)"
 check "docker pull" "alpine" "$($D pull alpine 2>&1)"
 check "docker run" "hello-api" "$($D run --rm alpine echo hello-api 2>&1)"
 $D run --rm alpine sh -c 'exit 9' >/dev/null 2>&1
@@ -90,6 +90,8 @@ $D save -o $B/s.tar apibuild >/dev/null 2>&1
 $D rmi apibuild >/dev/null 2>&1
 check "docker load" "Loaded image: apibuild:latest" "$($D load -i $B/s.tar 2>&1)"
 
+codes=$(for i in $(seq 1 60); do $D run -d --name wq$i alpine sh -c 'exit 42' >/dev/null; $D wait wq$i; $D rm wq$i >/dev/null; done | sort -u | tr '\n' ' ')
+check "wait right after exit reports only the process exit code" "[42 ]" "[$codes]"
 mkdir -p $B/compose
 cat > $B/compose/compose.yaml <<'YML'
 services:
@@ -155,6 +157,29 @@ $D network rm apiconn >/dev/null 2>&1
 sleep 1
 check "docker events" "container destroy" "$($D events --since 60s --until 0s --filter container=ac1 2>&1)"
 rm -rf $B
+
+C=$(mktemp -d)
+cat > $C/compose.yml <<'EOF'
+services:
+  web:
+    image: alpine
+    command: sh -c 'while true; do echo -e "HTTP/1.0 200 OK\r\n\r\ncompose-web" | nc -l -p 80; done'
+    ports: ["18781:80"]
+  client:
+    image: alpine
+    command: sleep 1d
+EOF
+check "compose up" "Started" "$(cd $C && timeout 120 docker-cli compose -p ctest up -d 2>&1)"
+sleep 1
+check "compose published port" "compose-web" "$(curl -s --max-time 5 http://127.0.0.1:18781/)"
+check "compose service dns" "compose-web" "$(cd $C && timeout 30 docker-cli compose -p ctest exec -T client wget -qO- -T 3 http://web 2>&1)"
+check "df shared size" "ok" "$(curl -s --unix-socket $SOCK http://localhost/system/df | python3 -c 'import json,sys; d=json.load(sys.stdin); print("ok" if d["LayersSize"] > 0 and all(i["SharedSize"] >= 0 and i["Containers"] >= 0 for i in d["Images"]) else d["LayersSize"])')"
+check "df counts image users" "ok" "$(curl -s --unix-socket $SOCK http://localhost/system/df | python3 -c 'import json,sys; d=json.load(sys.stdin); print("ok" if any(i["Containers"] >= 2 for i in d["Images"]) else "none")')"
+check "compose down" "Removed" "$(cd $C && timeout 120 docker-cli compose -p ctest down 2>&1)"
+rm -rf $C
+check "docker search" "alpine         A minimal Docker image" "$($D search --limit 3 alpine 2>&1)"
+check "docker search official filter" "[OK]" "$($D search --limit 5 --filter is-official=true nginx 2>&1)"
+check "default network id" "ok" "$($D network ls --filter name=bridge -q 2>&1 | grep -qv '^000000000000$' && echo ok)"
 
 kill $API
 echo "passed=$pass failed=$fail"

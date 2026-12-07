@@ -49,7 +49,16 @@ CMD ["cat", "/a.txt"]
 EOF
 out=$($D build -t bk1 --build-arg GREETING=hello --label lab=v1 --iidfile $B/iid $B 2>&1)
 check "build succeeds" "naming to docker.io/library/bk1:latest" "$out"
-check "build vertex names" "[3/" "$out"
+mkdir -p $B/steps
+printf 'FROM alpine AS base\nENV A=b\nWORKDIR /app\nRUN true\nRUN true\nFROM base\nRUN echo two-empty-layers > /r\nCMD ["cat", "/r"]\n' > $B/steps/Dockerfile
+steps=$($D build --progress=plain --no-cache -t bksteps $B/steps 2>&1)
+check "build step numbering counts filesystem steps" "[base 2/4] WORKDIR /app" "$steps"
+check "build step numbering per stage" "[stage-1 1/1] RUN echo two-empty-layers" "$steps"
+check "build transfer status" "#1 transferring dockerfile:" "$steps"
+check "build repeated empty layers run" "two-empty-layers" "$($F run --rm bksteps 2>&1)"
+$F rmi bksteps >/dev/null
+check "build vertex names" "[base 3/4] COPY a.txt /a.txt" "$out"
+check "build vertex names expand args" "[base 2/4] RUN echo \"run-hello\"" "$out"
 check "build run log" "log-line-from-run" "$out"
 check "build image runs" "ctx-file" "$($F run --rm bk1)"
 check "build arg" "run-hello" "$($F run --rm bk1 cat /greet)"

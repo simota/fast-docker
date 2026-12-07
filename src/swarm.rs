@@ -638,7 +638,8 @@ pub fn init(req: &Value) -> Result<String> {
         network::create("ingress", network::CreateNet { driver: "overlay".into(), subnets: vec!["10.0.0.0/24".into()], ingress: true, ..Default::default() })?;
     }
     if network::find("docker_gwbridge").is_err() {
-        network::create("docker_gwbridge", network::CreateNet { subnets: vec!["172.18.0.0/16".into()], ..Default::default() })?;
+        let options = [(network::BRIDGE_NAME_OPTION, "docker_gwbridge"), (network::ICC_OPTION, "false"), (network::MASQUERADE_OPTION, "true")].into_iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        network::create("docker_gwbridge", network::CreateNet { subnets: vec!["172.18.0.0/16".into()], options, ..Default::default() })?;
     }
     drop(_l);
     ensure_daemon()?;
@@ -782,7 +783,6 @@ pub fn leave(force: bool) -> Result<()> {
     let _ = image::remove_tree(&dir());
     let _ = fs::remove_file(unlocked_path());
     remove_overlays();
-    let _ = network::remove("docker_gwbridge");
     Ok(())
 }
 

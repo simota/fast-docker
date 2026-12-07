@@ -31,6 +31,7 @@ pub struct BuildOpts {
     pub ssh: Vec<String>,
     pub session: Option<std::sync::Arc<dyn BuildSession>>,
     pub named_contexts: Vec<(String, NamedContext)>,
+    pub extra_hosts: Vec<String>,
 }
 
 pub enum NamedContext {
@@ -158,6 +159,10 @@ pub fn parse_directives(src: &str) -> HashMap<String, String> {
     out
 }
 
+const BUILD_CACHE_SCHEMA: &str = "copy-parents-exclude";
+
+const INSTRUCTIONS: [&str; 18] = ["FROM", "RUN", "CMD", "LABEL", "MAINTAINER", "EXPOSE", "ENV", "ADD", "COPY", "ENTRYPOINT", "VOLUME", "USER", "WORKDIR", "ARG", "ONBUILD", "STOPSIGNAL", "HEALTHCHECK", "SHELL"];
+
 pub fn parse_dockerfile(src: &str) -> Result<Vec<Instruction>> {
     let mut escape = '\\';
     let lines: Vec<&str> = src.lines().collect();
@@ -228,6 +233,9 @@ pub fn parse_dockerfile(src: &str) -> Result<Vec<Instruction>> {
         let (keyword, rest) = full.split_once(char::is_whitespace).unwrap_or((&full, ""));
         let keyword = keyword.to_string();
         let cmd = keyword.to_ascii_uppercase();
+        if !INSTRUCTIONS.contains(&cmd.as_str()) {
+            bail!("dockerfile parse error on line {}: unknown instruction: {}", start, keyword);
+        }
         let mut rest = rest.trim().to_string();
         let mut flags = Vec::new();
         while rest.starts_with("--") {
@@ -634,6 +642,23 @@ struct Builder<'a> {
     out: Box<dyn Write + 'a>,
     cache_dir: PathBuf,
     named: HashMap<String, ImageConfig>,
+    vertex: StageSteps,
+}
+
+#[derive(Default)]
+struct StageSteps {
+    label: String,
+    done: usize,
+    total: usize,
+}
+
+fn buildkit_ref() -> String {
+    let alphabet = b"0123456789abcdefghijklmnopqrstuvwxyz";
+    hex::decode(util::random_id()).expect("random_id is hex").iter().take(25).map(|b| alphabet[*b as usize % 36] as char).collect()
+}
+
+fn is_fs_step(cmd: &str) -> bool {
+    matches!(cmd, "RUN" | "COPY" | "ADD" | "WORKDIR")
 }
 
 pub fn cache_dir() -> PathBuf {
@@ -648,6 +673,33 @@ pub fn cached_layers() -> Vec<String> {
                 out.extend(cfg.rootfs.diff_ids);
             }
         }
+    }
+    out
+}
+
+pub fn cache_records() -> Vec<serde_json::Value> {
+    let mut out = Vec::new();
+    let Ok(rd) = fs::read_dir(cache_dir()) else { return out };
+    for e in rd.flatten() {
+        let Ok(cfg) = util::read_json::<ImageConfig>(&e.path()) else { continue };
+        let name = e.file_name().to_string_lossy().to_string();
+        let modified = e.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos() as i128).unwrap_or(0);
+        let last = cfg.history.last();
+        let size = match (last, cfg.rootfs.diff_ids.last()) {
+            (Some(h), Some(d)) if !h.empty_layer => image::layer_size(d),
+            _ => 0,
+        };
+        out.push(json!({
+            "ID": name.chars().take(25).collect::<String>(),
+            "Type": "regular",
+            "Description": last.and_then(|h| h.created_by.clone()).unwrap_or_default(),
+            "InUse": false,
+            "Shared": false,
+            "Size": size,
+            "CreatedAt": util::rfc3339(modified),
+            "LastUsedAt": util::rfc3339(modified),
+            "UsageCount": 1,
+        }));
     }
     out
 }
@@ -831,11 +883,20 @@ impl Builder<'_> {
         }
     }
 
-    fn step(&mut self, n: usize, total: usize, original: &str) {
-        match &self.opts.session {
-            Some(sess) => sess.step(&format!("[{}/{}] {}", n, total, original)),
-            None => self.say(&format!("Step {}/{} : {}", n, total, original)),
+    fn step(&mut self, n: usize, total: usize, ins: &Instruction, vars: &HashMap<String, String>) {
+        if self.opts.session.is_none() {
+            self.say(&format!("Step {}/{} : {}", n, total, ins.original));
+        } else if is_fs_step(&ins.cmd) {
+            self.stage_vertex(&expand(&ins.original, vars));
         }
+    }
+
+    fn stage_vertex(&mut self, text: &str) {
+        let Some(sess) = &self.opts.session else { return };
+        let v = &mut self.vertex;
+        v.done += 1;
+        let width = v.total.to_string().len();
+        sess.step(&format!("[{}{:>width$}/{}] {}", v.label, v.done, v.total, text));
     }
 
     fn using_cache(&mut self) {
@@ -864,6 +925,7 @@ impl Builder<'_> {
 
     fn cache_key(&self, parent: &ImageConfig, instr: &str, extra: &[u8]) -> Result<String> {
         let mut h = Sha256::new();
+        h.update(BUILD_CACHE_SCHEMA.as_bytes());
         h.update(config_id(parent)?.as_bytes());
         h.update(instr.as_bytes());
         h.update(extra);
@@ -962,7 +1024,7 @@ impl Builder<'_> {
                         None => {
                             let rel = source.trim_start_matches("./").trim_start_matches('/').trim_end_matches('/');
                             let rel = if rel == "." { "" } else { rel };
-                            self.copy_filtered(&self.ctx.join(rel), rel, &staged)?;
+                            self.copy_filtered(&self.ctx.join(rel), rel, &staged, &|_| false)?;
                         }
                     }
                     mount(&staged, &t, readonly(true));
@@ -1051,6 +1113,7 @@ impl Builder<'_> {
             restart_policy: "no".into(),
             mounts: sm.mounts.clone(),
             privileged,
+            extra_hosts: self.opts.extra_hosts.iter().map(|h| h.replacen('=', ":", 1)).collect(),
             ..Default::default()
         };
         let mut c = Container { id: id.clone(), name: format!("fdock-build-{}", &id[..12]), created: util::now_nanos(), spec, state: Default::default() };
@@ -1112,7 +1175,7 @@ impl Builder<'_> {
             }
             let tmp = TempPath::new()?;
             let f = fs::File::create(tmp.path())?;
-            transfer::write_tree_tar(&c.upper(), f, true)?;
+            transfer::write_upper_tar(&c.upper(), f)?;
             let (diff_id, _) = transfer::store_layer_from_tar_file(tmp.path())?;
             Ok(diff_id)
         })();
@@ -1130,7 +1193,6 @@ impl Builder<'_> {
                 continue;
             }
             if pat.contains(['*', '?', '[']) {
-                let mut found = false;
                 let mut stack = vec![PathBuf::new()];
                 while let Some(rel) = stack.pop() {
                     for e in fs::read_dir(self.ctx.join(&rel))?.flatten() {
@@ -1141,36 +1203,32 @@ impl Builder<'_> {
                         }
                         if glob_match(pat, &rs) {
                             out.push((self.ctx.join(&r), rs.clone()));
-                            found = true;
                         } else if e.path().is_dir() && pat.matches('/').count() > rs.matches('/').count() {
                             stack.push(r);
                         }
                     }
                 }
-                if !found {
-                    bail!("COPY failed: no source files were specified");
-                }
                 continue;
             }
             let p = self.ctx.join(pat);
             if self.ignore.excluded(pat) || fs::symlink_metadata(&p).is_err() {
-                bail!("COPY failed: file not found in build context or excluded by .dockerignore: stat {}: file does not exist", pat);
+                bail!("failed to compute cache key: failed to calculate checksum of ref {}::{}: \"/{}\": not found", buildkit_ref(), buildkit_ref(), pat.trim_start_matches("./").trim_start_matches('/').trim_end_matches('/'));
             }
             out.push((p, pat.to_string()));
         }
         Ok(out)
     }
 
-    fn copy_filtered(&self, src: &Path, rel: &str, dst: &Path) -> Result<()> {
+    fn copy_filtered(&self, src: &Path, rel: &str, dst: &Path, skip: &dyn Fn(&str) -> bool) -> Result<()> {
         let md = fs::symlink_metadata(src)?;
         if md.is_dir() {
             fs::create_dir_all(dst)?;
             for e in fs::read_dir(src)?.flatten() {
                 let r = if rel.is_empty() { e.file_name().to_string_lossy().to_string() } else { format!("{}/{}", rel, e.file_name().to_string_lossy()) };
-                if self.ignore.excluded(&r) {
+                if self.ignore.excluded(&r) || skip(&r) {
                     continue;
                 }
-                self.copy_filtered(&e.path(), &r, &dst.join(e.file_name()))?;
+                self.copy_filtered(&e.path(), &r, &dst.join(e.file_name()), skip)?;
             }
             let mode = if rel.is_empty() { 0o755 } else { md.mode() & 0o7777 };
             fs::set_permissions(dst, fs::Permissions::from_mode(mode))?;
@@ -1194,6 +1252,8 @@ impl Builder<'_> {
         let from = flag("from");
         let chown = flag("chown");
         let chmod = flag("chmod");
+        let parents = flag("parents").is_some_and(|v| v != "false");
+        let excludes: Vec<String> = ins.flags.iter().filter(|(k, _)| k == "exclude").map(|(_, v)| expand(v, vars)).collect();
         if args.len() < 2 && ins.heredocs.is_empty() {
             bail!("{} requires at least two arguments", ins.cmd);
         }
@@ -1254,6 +1314,13 @@ impl Builder<'_> {
                     continue;
                 }
                 for (p, rel) in self.context_sources(std::slice::from_ref(s))? {
+                    let excluded = |r: &str| {
+                        let within = r.strip_prefix(rel.as_str()).map(|x| x.trim_start_matches('/')).filter(|x| !x.is_empty()).unwrap_or(r);
+                        excludes.iter().any(|pat| glob_match(pat.trim_start_matches("./"), within) || glob_match(pat.trim_start_matches("./"), r))
+                    };
+                    if !rel.is_empty() && excluded(&rel) {
+                        continue;
+                    }
                     let md = fs::symlink_metadata(&p)?;
                     if is_add && md.is_file() {
                         if let Some(kind) = is_archive(&p) {
@@ -1271,10 +1338,14 @@ impl Builder<'_> {
                         }
                     }
                     let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                    let t = if md.is_dir() { target_in("") } else { target_in(&name) };
+                    let t = match (parents, md.is_dir()) {
+                        (true, _) => stage.path().join(dest.trim_start_matches('/')).join(&rel),
+                        (false, true) => target_in(""),
+                        (false, false) => target_in(&name),
+                    };
                     let mut stack = vec![(p.clone(), rel.clone())];
                     while let Some((sp, sr)) = stack.pop() {
-                        if !sr.is_empty() && self.ignore.excluded(&sr) {
+                        if !sr.is_empty() && (self.ignore.excluded(&sr) || (sr != rel && excluded(&sr))) {
                             continue;
                         }
                         hash_path(&mut h, &sp, &sr)?;
@@ -1287,7 +1358,7 @@ impl Builder<'_> {
                             }
                         }
                     }
-                    self.copy_filtered(&p, &rel, &t)?;
+                    self.copy_filtered(&p, &rel, &t, &|r: &str| excluded(r))?;
                 }
             }
         }
@@ -1327,8 +1398,19 @@ impl Builder<'_> {
         let mut global_args: HashMap<String, String> = platform_args(self.opts.platform.as_deref());
         let total = instrs.len();
         let mut cur: Option<(ImageConfig, HashMap<String, String>, Option<String>)> = None;
-        for (n, ins) in instrs.iter().enumerate() {
-            self.step(n + 1, total, &ins.original);
+        let mut instrs = instrs.to_vec();
+        let mut n = 0;
+        while n < instrs.len() {
+            let ins = &instrs[n].clone();
+            let vars = match &cur {
+                Some((cfg, args, _)) => {
+                    let mut v = env_map(cfg);
+                    v.extend(args.clone());
+                    v
+                }
+                None => HashMap::new(),
+            };
+            self.step(n + 1, total, ins, &vars);
             match ins.cmd.as_str() {
                 "FROM" => {
                     if let Some((cfg, _, name)) = cur.take() {
@@ -1342,10 +1424,39 @@ impl Builder<'_> {
                     let base = words.first().cloned().ok_or_else(|| anyhow!("FROM requires one argument"))?;
                     let name = if words.len() >= 3 && words[1].eq_ignore_ascii_case("as") { Some(words[2].to_lowercase()) } else { None };
                     let plat = ins.flags.iter().find(|(k, _)| k == "platform").map(|(_, v)| expand(v, &global_args)).or_else(|| self.opts.platform.clone());
+                    let from_image = base != "scratch" && !self.named.contains_key(&base) && !self.stages.iter().any(|s| s.name.as_deref() == Some(base.as_str()));
+                    let stage_count = instrs.iter().filter(|i| i.cmd == "FROM").count();
+                    self.vertex = StageSteps {
+                        label: if stage_count > 1 { format!("{} ", name.clone().unwrap_or_else(|| format!("stage-{}", self.stages.len()))) } else { String::new() },
+                        done: 0,
+                        total: instrs[n + 1..].iter().take_while(|i| i.cmd != "FROM").filter(|i| is_fs_step(&i.cmd)).count() + from_image as usize,
+                    };
+                    let shown = Reference::parse(&base).ok().filter(|_| from_image && self.opts.session.is_some());
+                    if let (Some(sess), Some(r)) = (&self.opts.session, &shown) {
+                        sess.step(&format!("[internal] load metadata for {}", r.full_string()));
+                    }
                     let cfg = self.base_image_for(&base, plat.as_deref())?;
+                    if let Some(r) = &shown {
+                        let pinned = image::resolve_platform(&base, plat.as_deref())
+                            .ok()
+                            .flatten()
+                            .and_then(|id| image::load(&id).ok())
+                            .and_then(|img| img.meta.repo_digests.iter().find_map(|d| d.strip_prefix(&format!("{}@", r.familiar_name())).map(str::to_string)));
+                        let text = match pinned {
+                            Some(d) => format!("FROM {}@{}", r.full_string(), d),
+                            None => format!("FROM {}", r.full_string()),
+                        };
+                        self.stage_vertex(&text);
+                    }
                     if let Ok(id) = config_id(&cfg) {
                         self.say(&format!(" ---> {}", short(&id)));
                     }
+                    let mut cfg = cfg;
+                    let triggers = cfg.config.extra.remove("OnBuild").and_then(|v| v.as_array().cloned()).unwrap_or_default();
+                    let src: String = triggers.iter().filter_map(|t| t.as_str()).map(|t| format!("{}\n", t)).collect();
+                    let parsed = parse_dockerfile(&src)?;
+                    self.vertex.total += parsed.iter().filter(|i| is_fs_step(&i.cmd)).count();
+                    instrs.splice(n + 1..n + 1, parsed);
                     cur = Some((cfg, HashMap::new(), name));
                 }
                 "ARG" => {
@@ -1470,6 +1581,7 @@ impl Builder<'_> {
                     self.say(&format!(" ---> {}", short(&id)));
                 }
             }
+            n += 1;
         }
         let (cfg, args, name) = cur.ok_or_else(|| anyhow!("Dockerfile has no FROM instruction"))?;
         if let Some(t) = &self.opts.target {
@@ -1533,6 +1645,7 @@ pub fn build_with_output<'a>(opts: &'a BuildOpts, out: Box<dyn Write + 'a>) -> R
         out,
         cache_dir: cache_dir(),
         named: HashMap::new(),
+        vertex: StageSteps::default(),
     };
     for (name, nc) in &opts.named_contexts {
         let cfg = match nc {

@@ -4,7 +4,7 @@ Commands
 
 - Build (Linux, privileged dev container): `scripts/dev.sh cargo build --release`
 - Unit tests: `scripts/dev.sh cargo test --release`
-- E2E suites (inside `scripts/dev.sh bash`): `tests/e2e.sh`, `tests/e2e_build.sh`, `tests/e2e_api.sh`, `tests/e2e_net.sh`, `tests/e2e_checkpoint.sh` (needs `criu`), `tests/e2e_plugin.sh` (needs `python3`; fixtures in `tests/plugin/`), `tests/e2e_buildkit.sh` (needs the `docker-buildx` CLI plugin), `tests/e2e_swarm.sh` (drives swarm through `docker-cli`), `tests/e2e_swarm_multi.sh` (nodes in network namespaces; external CA fixture in `tests/swarm/`), `tests/e2e_rootless.sh` (run as a non-root user with `/etc/subuid` entries, `uidmap` and `slirp4netns`)
+- E2E suites (inside `scripts/dev.sh bash`): `tests/e2e.sh`, `tests/e2e_build.sh`, `tests/e2e_api.sh`, `tests/e2e_net.sh`, `tests/e2e_checkpoint.sh` (needs `criu`), `tests/e2e_plugin.sh` (needs `python3`; fixtures in `tests/plugin/`), `tests/e2e_buildkit.sh` (needs the `docker-buildx` CLI plugin), `tests/e2e_swarm.sh` (drives swarm through `docker-cli`), `tests/e2e_swarm_multi.sh` (nodes in network namespaces; external CA fixture in `tests/swarm/`), `tests/compat/diff.py REF_DOCKER_HOST FDOCK_DOCKER_HOST` (runs the same docker CLI cases against a reference Docker engine and fdock and diffs normalized output), `tests/e2e_rootless.sh` (run as a non-root user with `/etc/subuid` entries, `uidmap` and `slirp4netns`)
 - Benchmark: `N=20 scripts/bench.sh fdock` / `N=20 scripts/bench.sh docker`
 - Docker Engine API socket: `fdock system service --socket /var/run/fdock.sock`, then `DOCKER_HOST=unix:///var/run/fdock.sock docker ...`
 
@@ -20,6 +20,7 @@ Source map
 - `src/checkpoint.rs` — CRIU checkpoint/restore
 - `src/swarm.rs` — swarm: state store, scheduler, `__swarmd` (leader reconciler, node agent, leader election), VXLAN overlay, ingress proxy, service logs
 - `src/swarm_rpc.rs` — encrypted node-to-node RPC on port 2377
+- `init/docker_init.rs` — static `docker-init` (`--init`), compiled by `build.rs` and embedded in fdock
 - `src/swarm_ca.rs` — swarm root CA, node certificates, join token fingerprints
 - `src/swarm_cli.rs` — `swarm`, `node`, `service`, `secret`, `config` subcommands
 - `src/stack.rs` — `stack deploy/ls/ps/services/rm` (compose file → swarm specs)

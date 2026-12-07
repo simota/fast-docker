@@ -3,13 +3,48 @@ use serde_json::Value;
 use std::collections::HashMap;
 
 #[derive(Debug, Clone)]
+struct Span {
+    offset: usize,
+    text: String,
+}
+
 enum Node {
     Text(String),
-    Action(Vec<String>),
-    Range { vars: Vec<String>, expr: Vec<String>, body: Vec<Node>, else_body: Vec<Node> },
-    If { expr: Vec<String>, body: Vec<Node>, else_body: Vec<Node> },
-    With { expr: Vec<String>, body: Vec<Node>, else_body: Vec<Node> },
+    Action(Vec<String>, Span),
+    Range { vars: Vec<String>, expr: Vec<String>, body: Vec<Node>, else_body: Vec<Node>, span: Span },
+    If { expr: Vec<String>, body: Vec<Node>, else_body: Vec<Node>, span: Span },
+    With { expr: Vec<String>, body: Vec<Node>, else_body: Vec<Node>, span: Span },
 }
+
+#[derive(Debug)]
+struct MissingKey {
+    token: String,
+    key_offset: usize,
+    key: String,
+}
+
+impl std::fmt::Display for MissingKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "map has no entry for key \"{}\"", self.key)
+    }
+}
+
+impl std::error::Error for MissingKey {}
+
+#[derive(Debug)]
+struct MissingKeyAt {
+    offset: usize,
+    token: String,
+    key: String,
+}
+
+impl std::fmt::Display for MissingKeyAt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "map has no entry for key \"{}\"", self.key)
+    }
+}
+
+impl std::error::Error for MissingKeyAt {}
 
 fn tokenize_action(s: &str) -> Result<Vec<String>> {
     let mut out = Vec::new();
@@ -63,15 +98,17 @@ fn tokenize_action(s: &str) -> Result<Vec<String>> {
 }
 
 fn parse(src: &str) -> Result<Vec<Node>> {
-    let mut items: Vec<(bool, String)> = Vec::new();
+    let mut items: Vec<(bool, String, usize)> = Vec::new();
     let mut rest = src;
     while let Some(start) = rest.find("{{") {
         let mut text = rest[..start].to_string();
         let after = &rest[start + 2..];
+        let mut action_offset = src.len() - after.len();
         let end = after.find("}}").ok_or_else(|| anyhow!("template: unclosed action"))?;
         let mut action = after[..end].to_string();
         if let Some(a) = action.strip_prefix('-') {
             action = a.to_string();
+            action_offset += 1;
             text = text.trim_end().to_string();
         }
         let mut next = &after[end + 2..];
@@ -80,13 +117,14 @@ fn parse(src: &str) -> Result<Vec<Node>> {
             next = next.trim_start();
         }
         if !text.is_empty() {
-            items.push((false, text));
+            items.push((false, text, 0));
         }
-        items.push((true, action.trim().to_string()));
+        let leading = action.len() - action.trim_start().len();
+        items.push((true, action.trim().to_string(), action_offset + leading));
         rest = next;
     }
     if !rest.is_empty() {
-        items.push((false, rest.to_string()));
+        items.push((false, rest.to_string(), 0));
     }
     let mut pos = 0;
     let (nodes, term) = parse_list(&items, &mut pos)?;
@@ -96,10 +134,11 @@ fn parse(src: &str) -> Result<Vec<Node>> {
     Ok(nodes)
 }
 
-fn parse_list(items: &[(bool, String)], pos: &mut usize) -> Result<(Vec<Node>, Option<String>)> {
+fn parse_list(items: &[(bool, String, usize)], pos: &mut usize) -> Result<(Vec<Node>, Option<String>)> {
     let mut out = Vec::new();
     while *pos < items.len() {
-        let (is_action, s) = &items[*pos];
+        let (is_action, s, offset) = &items[*pos];
+        let span = || Span { offset: *offset, text: s.clone() };
         *pos += 1;
         if !is_action {
             out.push(Node::Text(s.clone()));
@@ -131,12 +170,12 @@ fn parse_list(items: &[(bool, String)], pos: &mut usize) -> Result<(Vec<Node>, O
                     bail!("template: missing {{{{end}}}}");
                 }
                 out.push(match kw.as_str() {
-                    "range" => Node::Range { vars, expr, body, else_body },
-                    "if" => Node::If { expr, body, else_body },
-                    _ => Node::With { expr, body, else_body },
+                    "range" => Node::Range { vars, expr, body, else_body, span: span() },
+                    "if" => Node::If { expr, body, else_body, span: span() },
+                    _ => Node::With { expr, body, else_body, span: span() },
                 });
             }
-            _ => out.push(Node::Action(toks)),
+            _ => out.push(Node::Action(toks, span())),
         }
     }
     Ok((out, None))
@@ -195,17 +234,43 @@ fn truthy(v: &Value) -> bool {
 struct Ctx<'a> {
     vars: HashMap<String, Value>,
     root: &'a Value,
+    strict: bool,
 }
 
-fn eval_arg(tok: &str, dot: &Value, ctx: &Ctx) -> Value {
+fn lookup_checked(v: &Value, path: &str, tok: &str, ctx: &Ctx) -> Result<Value> {
+    if !ctx.strict {
+        return Ok(lookup(v, path));
+    }
+    let mut cur = v.clone();
+    let mut consumed = tok.len() - path.len();
+    for part in path.split('.') {
+        if part.is_empty() {
+            consumed += 1;
+            continue;
+        }
+        cur = match &cur {
+            Value::Object(m) => match m.get(part) {
+                Some(x) => x.clone(),
+                None => {
+                    return Err(anyhow::Error::new(MissingKey { token: tok.to_string(), key_offset: consumed.saturating_sub(1), key: part.to_string() }));
+                }
+            },
+            _ => Value::Null,
+        };
+        consumed += part.len() + 1;
+    }
+    Ok(cur)
+}
+
+fn eval_arg(tok: &str, dot: &Value, ctx: &Ctx) -> Result<Value> {
     if let Some(s) = tok.strip_prefix('"') {
-        return Value::String(s.to_string());
+        return Ok(Value::String(s.to_string()));
     }
     if tok == "." {
-        return dot.clone();
+        return Ok(dot.clone());
     }
     if let Some(p) = tok.strip_prefix('.') {
-        return lookup(dot, p);
+        return lookup_checked(dot, p, tok, ctx);
     }
     if let Some(v) = tok.strip_prefix('$') {
         let (name, path) = v.split_once('.').unwrap_or((v, ""));
@@ -214,17 +279,27 @@ fn eval_arg(tok: &str, dot: &Value, ctx: &Ctx) -> Value {
         } else {
             ctx.vars.get(&format!("${}", name)).cloned().unwrap_or(Value::Null)
         };
-        return lookup(&base, path);
+        return lookup_checked(&base, path, tok, ctx);
     }
     if let Ok(n) = tok.parse::<i64>() {
-        return Value::from(n);
+        return Ok(Value::from(n));
     }
-    match tok {
+    Ok(match tok {
         "true" => Value::Bool(true),
         "false" => Value::Bool(false),
         "nil" => Value::Null,
         _ => Value::String(tok.to_string()),
-    }
+    })
+}
+
+fn at_span<T>(r: Result<T>, span: &Span) -> Result<T> {
+    r.map_err(|e| match e.downcast::<MissingKey>() {
+        Ok(m) => {
+            let within = span.text.find(&m.token).unwrap_or(0);
+            anyhow::Error::new(MissingKeyAt { offset: span.offset + within + m.key_offset, token: m.token, key: m.key })
+        }
+        Err(e) => e,
+    })
 }
 
 fn eval_cmd(toks: &[String], dot: &Value, ctx: &Ctx, piped: Option<Value>) -> Result<Value> {
@@ -249,7 +324,7 @@ fn eval_cmd(toks: &[String], dot: &Value, ctx: &Ctx, piped: Option<Value>) -> Re
             args.push(eval_pipeline(&toks[i + 1..j - 1], dot, ctx)?);
             i = j;
         } else {
-            args.push(eval_arg(&toks[i], dot, ctx));
+            args.push(eval_arg(&toks[i], dot, ctx)?);
             i += 1;
         }
     }
@@ -325,7 +400,7 @@ fn eval_cmd(toks: &[String], dot: &Value, ctx: &Ctx, piped: Option<Value>) -> Re
         "or" => Value::Bool(args.iter().any(truthy)),
         "pad" => Value::String(format!("{:width$}", s(0), width = args.get(1).and_then(|v| v.as_u64()).unwrap_or(0) as usize)),
         "truncate" => Value::String(s(0).chars().take(args.get(1).and_then(|v| v.as_u64()).unwrap_or(0) as usize).collect()),
-        _ if toks.len() == 1 => eval_arg(f, dot, ctx),
+        _ if toks.len() == 1 => eval_arg(f, dot, ctx)?,
         _ => bail!("template: function \"{}\" not defined", f),
     })
 }
@@ -342,33 +417,33 @@ fn exec_nodes(nodes: &[Node], dot: &Value, ctx: &mut Ctx, out: &mut String) -> R
     for n in nodes {
         match n {
             Node::Text(t) => out.push_str(t),
-            Node::Action(toks) => {
+            Node::Action(toks, span) => {
                 if toks.len() >= 3 && toks[0].starts_with('$') && toks[1] == ":=" {
-                    let v = eval_pipeline(&toks[2..], dot, ctx)?;
+                    let v = at_span(eval_pipeline(&toks[2..], dot, ctx), span)?;
                     ctx.vars.insert(toks[0].clone(), v);
                     continue;
                 }
-                let v = eval_pipeline(toks, dot, ctx)?;
+                let v = at_span(eval_pipeline(toks, dot, ctx), span)?;
                 out.push_str(&to_text(&v));
             }
-            Node::If { expr, body, else_body } => {
-                let v = eval_pipeline(expr, dot, ctx)?;
+            Node::If { expr, body, else_body, span } => {
+                let v = at_span(eval_pipeline(expr, dot, ctx), span)?;
                 if truthy(&v) {
                     exec_nodes(body, dot, ctx, out)?;
                 } else {
                     exec_nodes(else_body, dot, ctx, out)?;
                 }
             }
-            Node::With { expr, body, else_body } => {
-                let v = eval_pipeline(expr, dot, ctx)?;
+            Node::With { expr, body, else_body, span } => {
+                let v = at_span(eval_pipeline(expr, dot, ctx), span)?;
                 if truthy(&v) {
                     exec_nodes(body, &v, ctx, out)?;
                 } else {
                     exec_nodes(else_body, dot, ctx, out)?;
                 }
             }
-            Node::Range { vars, expr, body, else_body } => {
-                let v = eval_pipeline(expr, dot, ctx)?;
+            Node::Range { vars, expr, body, else_body, span } => {
+                let v = at_span(eval_pipeline(expr, dot, ctx), span)?;
                 let items: Vec<(Value, Value)> = match &v {
                     Value::Array(a) => a.iter().enumerate().map(|(i, x)| (Value::from(i), x.clone())).collect(),
                     Value::Object(m) => m.iter().map(|(k, x)| (Value::String(k.clone()), x.clone())).collect(),
@@ -398,17 +473,33 @@ fn exec_nodes(nodes: &[Node], dot: &Value, ctx: &mut Ctx, out: &mut String) -> R
 
 pub struct Template {
     nodes: Vec<Node>,
+    src: String,
+    strict: bool,
 }
 
 impl Template {
     pub fn new(src: &str) -> Result<Template> {
         let src = src.replace("\\t", "\t").replace("\\n", "\n");
-        Ok(Template { nodes: parse(&src)? })
+        Ok(Template { nodes: parse(&src)?, src, strict: false })
     }
+
+    pub fn missing_key_error(mut self) -> Template {
+        self.strict = true;
+        self
+    }
+
     pub fn render(&self, v: &Value) -> Result<String> {
         let mut out = String::new();
-        let mut ctx = Ctx { vars: HashMap::new(), root: v };
-        exec_nodes(&self.nodes, v, &mut ctx, &mut out)?;
+        let mut ctx = Ctx { vars: HashMap::new(), root: v, strict: self.strict };
+        exec_nodes(&self.nodes, v, &mut ctx, &mut out).map_err(|e| match e.downcast::<MissingKeyAt>() {
+            Ok(m) => {
+                let before = &self.src[..m.offset.min(self.src.len())];
+                let line = before.matches('\n').count() + 1;
+                let col = before.rfind('\n').map(|i| m.offset - i - 1).unwrap_or(m.offset);
+                anyhow!("template: :{}:{}: executing \"\" at <{}>: map has no entry for key \"{}\"", line, col, m.token, m.key)
+            }
+            Err(e) => e,
+        })?;
         Ok(out)
     }
 }
@@ -497,6 +588,14 @@ mod tests {
             "up"
         );
         assert_eq!(Template::new("{{.Missing}}").unwrap().render(&v).unwrap(), "<no value>");
+        assert_eq!(
+            Template::new("{{.Missing}}").unwrap().missing_key_error().render(&v).unwrap_err().to_string(),
+            "template: :1:2: executing \"\" at <.Missing>: map has no entry for key \"Missing\""
+        );
+        assert_eq!(
+            Template::new("x {{.State.Nope}}").unwrap().missing_key_error().render(&v).unwrap_err().to_string(),
+            "template: :1:10: executing \"\" at <.State.Nope>: map has no entry for key \"Nope\""
+        );
         assert_eq!(Template::new("{{.Name | upper}}").unwrap().render(&v).unwrap(), "/X");
     }
 

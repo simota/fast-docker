@@ -5,6 +5,8 @@ edition = "2021"
 description = "Daemonless, Docker-compatible container engine"
 license = "Apache-2.0"
 
+build = "build.rs"
+
 [[bin]]
 name = "fdock"
 path = "src/main.rs"
@@ -22,6 +24,7 @@ tar = "0.4"
 zstd = { version = "0.13", default-features = false }
 ureq = { version = "2", default-features = false, features = ["tls", "json"] }
 base64 = "0.22"
+regex = { version = "1", default-features = false, features = ["std", "unicode-perl"] }
 serde_yaml = "0.9"
 ring = "0.17"
 rustls = { version = ">=0.23.27, <0.23.48", default-features = false, features = ["ring", "std", "tls12"] }

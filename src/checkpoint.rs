@@ -57,7 +57,7 @@ pub fn mount_sources(c: &Container) -> Vec<(String, PathBuf)> {
         }
     }
     if c.spec.init {
-        if let Ok(exe) = fs::read_link("/proc/self/exe") {
+        if let Ok(exe) = crate::init::binary() {
             out.push(("/sbin/docker-init".into(), exe));
         }
     }

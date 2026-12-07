@@ -668,14 +668,7 @@ fn empty_layer() -> Result<String> {
 
 pub fn launch(c: &mut Container) -> Result<Launched> {
     let img = image::load(&c.spec.image_id).with_context(|| format!("image {} not found", c.spec.image))?;
-    let mut layers: Vec<String> = img
-        .config
-        .rootfs
-        .diff_ids
-        .iter()
-        .rev()
-        .map(|d| d.trim_start_matches("sha256:").to_string())
-        .collect();
+    let mut layers = img.overlay_lowers();
     if layers.is_empty() {
         layers.push(empty_layer()?);
     }
@@ -690,6 +683,7 @@ pub fn launch(c: &mut Container) -> Result<Launched> {
         }
         let driver = crate::ops::volume_driver_of(&m.name);
         if driver == "local" {
+            crate::ops::mount_local_volume(&m.name)?;
             continue;
         }
         match crate::plugins::volume_mount(&driver, &m.name, &c.id) {
@@ -760,8 +754,17 @@ pub fn launch(c: &mut Container) -> Result<Launched> {
         }
         _ => flags |= libc::CLONE_NEWIPC,
     }
-    if c.spec.pid_mode != "host" {
-        flags |= libc::CLONE_NEWPID;
+    let mut pid_join: Option<RawFd> = None;
+    match c.spec.pid_mode.as_str() {
+        "host" => {}
+        m if m.starts_with("container:") => {
+            let other = crate::container::find(&m[10..])?;
+            if !other.running() {
+                bail!("cannot join PID of a non running container: {}", other.id);
+            }
+            pid_join = Some(open_ns(other.state.pid, "pid")?);
+        }
+        _ => flags |= libc::CLONE_NEWPID,
     }
     write_etc_files(c, &c.state.endpoints)?;
     let cg = if crate::rootless::active() {
@@ -774,7 +777,7 @@ pub fn launch(c: &mut Container) -> Result<Launched> {
     } else {
         Some(cgroup::create(&c.id, &c.spec)?)
     };
-    let init_exe = if c.spec.init { Some(fs::read_link("/proc/self/exe")?) } else { None };
+    let init_exe = if c.spec.init { Some(crate::init::binary()?) } else { None };
 
     let (go_r, go_w) = util::pipe_cloexec()?;
     let (err_r, err_w) = util::pipe_cloexec()?;
@@ -830,6 +833,13 @@ pub fn launch(c: &mut Container) -> Result<Launched> {
             let _ = util::write_all_fd(err_w, format!("125\ncreate namespaces: {}", util::errno()).as_bytes());
             unsafe { libc::_exit(125) };
         }
+        if let Some(fd) = pid_join {
+            if unsafe { libc::setns(fd, libc::CLONE_NEWPID) } != 0 {
+                let _ = util::write_all_fd(err_w, format!("125\njoin pid namespace: {}", util::errno()).as_bytes());
+                unsafe { libc::_exit(125) };
+            }
+            close(fd);
+        }
         let pid = unsafe { libc::fork() };
         if pid < 0 {
             let _ = util::write_all_fd(err_w, format!("125\nfork container init: {}", util::errno()).as_bytes());
@@ -862,6 +872,9 @@ pub fn launch(c: &mut Container) -> Result<Launched> {
         unsafe { libc::_exit(0) };
     }
     close(pid_w);
+    if let Some(fd) = pid_join {
+        close(fd);
+    }
     let mut pb = [0u8; 4];
     let got = util::read_fd(pid_r, &mut pb).unwrap_or(0);
     close(pid_r);
@@ -878,7 +891,7 @@ pub fn launch(c: &mut Container) -> Result<Launched> {
         network::release_all(c);
         let s = String::from_utf8_lossy(&msg).to_string();
         let (code, text) = s.split_once('\n').unwrap_or(("125", &s));
-        return Err(anyhow!("{}", text).context(ExitCodeHint(code.parse().unwrap_or(125))));
+        return Err(start_error(code.parse().unwrap_or(125), text));
     }
     let pid = i32::from_ne_bytes(pb);
     drop(ctx);
@@ -987,6 +1000,13 @@ impl std::fmt::Display for ExitCodeHint {
     }
 }
 
+pub fn start_error(code: i32, text: &str) -> anyhow::Error {
+    if (code == 126 || code == 127) && !text.starts_with("failed to create task") {
+        return anyhow!("failed to create task for container: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: error during container init: {}", text).context(ExitCodeHint(code));
+    }
+    anyhow!("{}", text).context(ExitCodeHint(code))
+}
+
 pub fn exit_code_of(e: &anyhow::Error) -> i32 {
     e.downcast_ref::<ExitCodeHint>().map(|h| h.0).unwrap_or(125)
 }
@@ -1009,7 +1029,7 @@ pub fn wait_status_code(status: i32) -> i32 {
 pub fn restore(c: &mut Container, ckdir: &Path) -> Result<Launched> {
     let meta = crate::checkpoint::load(ckdir)?;
     let img = image::load(&c.spec.image_id).with_context(|| format!("image {} not found", c.spec.image))?;
-    let mut layers: Vec<String> = img.config.rootfs.diff_ids.iter().rev().map(|d| d.trim_start_matches("sha256:").to_string()).collect();
+    let mut layers = img.overlay_lowers();
     if layers.is_empty() {
         layers.push(empty_layer()?);
     }

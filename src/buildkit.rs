@@ -138,6 +138,16 @@ impl Build {
         self.emit(Writer::new().msg(3, &log).done());
     }
 
+    fn status(&self, id: &str, current: u64) {
+        if self.cur.lock().unwrap().is_none() {
+            self.start("[internal] build");
+        }
+        let digest = self.cur.lock().unwrap().as_ref().map(|v| v.digest.clone()).unwrap_or_default();
+        let now = proto::timestamp(util::now_nanos());
+        let st = Writer::new().str(1, id).str(2, &digest).int(4, current as i64).msg(6, &now).msg(7, &now).msg(8, &now).done();
+        self.emit(Writer::new().msg(2, &st).done());
+    }
+
     fn warn(&self, w: &crate::frontend::Warning, filename: &str, src: &str) {
         let digest = self.cur.lock().unwrap().as_ref().map(|v| v.digest.clone()).unwrap_or_default();
         let pos = |line: usize| Writer::new().int(1, line as i64).done();
@@ -727,7 +737,7 @@ fn run_frontend(b: &Arc<Build>, frontend: &str, attrs: &BTreeMap<String, String>
     let specific_ignore = format!("{}.dockerignore", dfname);
     b.start(&format!("[internal] load build definition from {}", dfname));
     let n = sync_dir(&conn, "dockerfile", dfdir.path(), &[dfname.clone(), specific_ignore.clone()], &[])?;
-    b.log(format!("transferring dockerfile: {}B done\n", n).as_bytes());
+    b.status("transferring dockerfile:", n);
     let df_path = dfdir.path().join(&dfname);
     if !df_path.is_file() {
         bail!("failed to read dockerfile: open {}: no such file or directory", dfname);
@@ -757,10 +767,10 @@ fn run_frontend(b: &Arc<Build>, frontend: &str, attrs: &BTreeMap<String, String>
             fs::read_to_string(ctxdir.path().join(".dockerignore")).unwrap_or_default()
         }
     };
-    b.log(format!("transferring context: {}B done\n", ignore_text.len()).as_bytes());
+    b.status("transferring context:", ignore_text.len() as u64);
     b.start("[internal] load build context");
     let n = sync_dir(&conn, "context", ctxdir.path(), &[], &ignore_patterns(&ignore_text))?;
-    b.log(format!("transferring context: {}B done\n", n).as_bytes());
+    b.status("transferring context:", n);
     b.complete(None);
     let mut named_contexts = Vec::new();
     let mut named_dirs = Vec::new();
@@ -835,6 +845,7 @@ fn build_platform(b: &Arc<Build>, conn: &Arc<Conn>, attrs: &BTreeMap<String, Str
         ssh: vec![],
         session: Some(session),
         named_contexts,
+        extra_hosts: get("add-hosts").map(|h| h.split(',').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default(),
     };
     let creds = conn.clone();
     let id = crate::registry::with_credentials(Arc::new(move |r: &str| credentials(&creds, r)), || build::build_with_output(&opts, Box::new(LogWriter(b.clone()))))?;
@@ -864,7 +875,7 @@ fn export(b: &Arc<Build>, exporters: &[(String, BTreeMap<String, String>)], imag
             "moby" | "image" => {
                 b.start("exporting to image");
                 for id in &ids {
-                    b.log(format!("writing image {} done\n", id).as_bytes());
+                    b.status(&format!("writing image {}", id), 0);
                 }
                 for n in &names {
                     if multi {
@@ -876,7 +887,7 @@ fn export(b: &Arc<Build>, exporters: &[(String, BTreeMap<String, String>)], imag
                     } else {
                         image::tag(&default_id, n)?;
                     }
-                    b.log(format!("naming to {} done\n", Reference::parse(n)?.full_string()).as_bytes());
+                    b.status(&format!("naming to {}", Reference::parse(n)?.full_string()), 0);
                 }
                 if attrs.get("push").map(|p| p == "true").unwrap_or(false) {
                     for n in &names {

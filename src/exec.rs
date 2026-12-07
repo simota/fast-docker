@@ -36,7 +36,7 @@ pub fn spawn(c: &Container, o: &ExecOpts, io: ExecIo) -> Result<ExecProcess> {
         bail!("container {} is not running", c.id);
     }
     if c.state.paused {
-        bail!("Container {} is paused, unpause the container before exec", c.id);
+        bail!("Container {} is paused, unpause the container before exec", c.name);
     }
     let pid = c.state.pid;
     let mut ns_fds = Vec::new();
@@ -207,7 +207,7 @@ pub fn spawn(c: &Container, o: &ExecOpts, io: ExecIo) -> Result<ExecProcess> {
                 libc::waitpid(gpid, &mut st, libc::WNOHANG);
             }
         }
-        return Err(anyhow!("OCI runtime exec failed: exec failed: unable to start container process: {}: unknown", text)
+        return Err(anyhow!("OCI runtime exec failed: exec failed: unable to start container process: {}", text)
             .context(ExitCodeHint(code.parse().unwrap_or(126))));
     }
     crate::events::container(&format!("exec_start: {}", o.cmd.join(" ")), c, &[]);

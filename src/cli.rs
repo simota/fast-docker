@@ -6,7 +6,7 @@ use crate::inspect;
 use crate::logs;
 use crate::network;
 use crate::ops::{self, CreateOpts};
-use crate::runtime::{self, ExitCodeHint};
+use crate::runtime;
 use crate::shim;
 use crate::term;
 use crate::util;
@@ -18,7 +18,13 @@ use std::io::Write;
 use std::sync::atomic::{AtomicI32, Ordering};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const API_VERSION: &str = "1.47";
+pub const API_VERSION: &str = "1.57";
+
+pub static EXPERIMENTAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn experimental() -> bool {
+    EXPERIMENTAL.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 #[derive(Parser)]
 #[command(name = "fdock", version = VERSION, about = "A fast, daemonless, Docker-compatible container engine", disable_help_subcommand = true)]
@@ -248,6 +254,8 @@ enum NetworkCmd {
     Prune {
         #[arg(short = 'f', long)]
         force: bool,
+        #[arg(long)]
+        filter: Vec<String>,
     },
     Connect {
         #[arg(long)]
@@ -307,6 +315,8 @@ enum VolumeCmd {
         force: bool,
         #[arg(short = 'a', long)]
         all: bool,
+        #[arg(long)]
+        filter: Vec<String>,
     },
 }
 
@@ -404,6 +414,8 @@ enum SystemCmd {
         force: bool,
         #[arg(long)]
         volumes: bool,
+        #[arg(long)]
+        filter: Vec<String>,
     },
     Df,
     Info {
@@ -415,6 +427,8 @@ enum SystemCmd {
         socket: String,
         #[arg(long = "authorization-plugin")]
         authorization_plugin: Vec<String>,
+        #[arg(long)]
+        experimental: bool,
     },
     Events {
         #[arg(long)]
@@ -545,6 +559,17 @@ enum Cmd {
         size: bool,
         #[arg(required = true)]
         names: Vec<String>,
+    },
+    Search {
+        #[arg(long, default_value_t = 25)]
+        limit: usize,
+        #[arg(short = 'f', long)]
+        filter: Vec<String>,
+        #[arg(long = "no-trunc")]
+        no_trunc: bool,
+        #[arg(long)]
+        format: Option<String>,
+        term: String,
     },
     Pull {
         #[arg(short = 'q', long)]
@@ -756,6 +781,8 @@ enum Cmd {
         ssh: Vec<String>,
         #[arg(long = "build-context")]
         build_context: Vec<String>,
+        #[arg(long = "add-host")]
+        add_host: Vec<String>,
         #[arg(long)]
         call: Option<String>,
         #[arg(long)]
@@ -810,6 +837,8 @@ enum Cmd {
     ContainerPrune {
         #[arg(short = 'f', long)]
         force: bool,
+        #[arg(long)]
+        filter: Vec<String>,
     },
     #[command(name = "image-prune", hide = true)]
     ImagePrune {
@@ -817,6 +846,8 @@ enum Cmd {
         all: bool,
         #[arg(short = 'f', long)]
         force: bool,
+        #[arg(long)]
+        filter: Vec<String>,
     },
 }
 
@@ -895,7 +926,8 @@ pub fn main() -> i32 {
         Err(e) => {
             let code = if is_run { runtime::exit_code_of(&e) } else { 1 };
             let msg = runtime::error_message(&e);
-            if e.downcast_ref::<ClientError>().is_some() {
+            if e.downcast_ref::<Reported>().is_some() {
+            } else if e.downcast_ref::<ClientError>().is_some() {
                 eprintln!("{}", msg);
             } else if is_run {
                 eprintln!("{}: Error response from daemon: {}", prog(), msg);
@@ -907,6 +939,17 @@ pub fn main() -> i32 {
         }
     }
 }
+
+#[derive(Debug)]
+pub struct Reported;
+
+impl std::fmt::Display for Reported {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("error already reported")
+    }
+}
+
+impl std::error::Error for Reported {}
 
 #[derive(Debug)]
 pub struct ClientError(pub String);
@@ -1002,7 +1045,7 @@ pub fn create_opts(a: &CreateArgs) -> Result<CreateOpts> {
     if let Some(r) = &a.restart {
         let (name, max) = r.split_once(':').unwrap_or((r, "0"));
         if !["no", "always", "unless-stopped", "on-failure"].contains(&name) {
-            bail!("invalid restart policy {}", r);
+bail!("invalid restart policy: unknown policy '{}'; use one of 'no', 'always', 'on-failure', or 'unless-stopped'", name);
         }
         if a.rm && name != "no" {
             bail!("Conflicting options: --restart and --rm");
@@ -1065,7 +1108,7 @@ fn run_attached(c: &Container, stdin: bool, sig_proxy: bool) -> Result<i32> {
         }
         shim::Started::Err(code, msg) => {
             drop(raw);
-            return Err(anyhow!(msg).context(ExitCodeHint(code)));
+            return Err(runtime::start_error(code, &msg));
         }
     }
     let code = h.wait_exit();
@@ -1144,7 +1187,7 @@ fn container_matches(c: &Container, filters: &[String]) -> bool {
         let (k, v) = f.split_once('=').unwrap_or((f, ""));
         match k {
             "status" => c.state.status == v || (v == "paused" && c.state.paused),
-            "name" => c.name.contains(v.trim_start_matches('/')),
+            "name" => util::filter_regex_match(v, &c.name) || util::filter_regex_match(v, &format!("/{}", c.name)),
             "id" => c.id.starts_with(v),
             "label" => match v.split_once('=') {
                 Some((lk, lv)) => c.spec.labels.get(lk).map(|x| x == lv).unwrap_or(false),
@@ -1329,9 +1372,19 @@ fn cmd_inspect(names: Vec<String>, fmt: Option<String>, kind: Option<String>, si
 pub fn print_inspect(items: &[Value], fmt: Option<&str>) -> Result<()> {
     match fmt {
         Some(f) => {
-            let tpl = format::Template::new(f)?;
+            let tpl = format::Template::new(f).map_err(|e| client_err(format!("template parsing error: {}", e)))?.missing_key_error();
+            let mut failed = false;
             for v in items {
-                println!("{}", tpl.render(v)?);
+                match tpl.render(&crate::inspect::typed_view(v)) {
+                    Ok(line) => println!("{}", line),
+                    Err(e) => {
+                        eprintln!("template parsing error: {}", e);
+                        failed = true;
+                    }
+                }
+            }
+            if failed {
+                return Err(anyhow::Error::new(Reported));
             }
         }
         None => println!("{}", json_pretty(&Value::Array(items.to_vec()))),
@@ -1551,20 +1604,23 @@ fn cmd_rmi(names: Vec<String>, force: bool) -> Result<i32> {
 pub fn version_json() -> Value {
     let (arch, _) = image::host_platform();
     let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default().trim().to_string();
-    json!({
+    let mut v = json!({
         "Platform": {"Name": "fdock Engine"},
-        "Components": [{"Name": "Engine", "Version": VERSION, "Details": {"ApiVersion": API_VERSION, "Arch": arch, "Os": "linux", "KernelVersion": kernel, "MinAPIVersion": "1.24", "Experimental": "true"}}],
-        "Experimental": true,
+        "Components": [{"Name": "Engine", "Version": VERSION, "Details": {"ApiVersion": API_VERSION, "Arch": arch, "Os": "linux", "KernelVersion": kernel, "MinAPIVersion": "1.40", "Experimental": experimental().to_string()}}],
         "Version": VERSION,
         "ApiVersion": API_VERSION,
-        "MinAPIVersion": "1.24",
+        "MinAPIVersion": "1.40",
         "GitCommit": "fdock",
         "GoVersion": "rust",
         "Os": "linux",
         "Arch": arch,
         "KernelVersion": kernel,
         "BuildTime": "",
-    })
+    });
+    if experimental() {
+        v["Experimental"] = json!(true);
+    }
+    v
 }
 
 pub fn info_json() -> Value {
@@ -1572,7 +1628,6 @@ pub fn info_json() -> Value {
     let running = all.iter().filter(|c| c.running() && !c.state.paused).count();
     let paused = all.iter().filter(|c| c.running() && c.state.paused).count();
     let images = image::list().map(|l| l.len()).unwrap_or(0);
-    let (arch, _) = image::host_platform();
     let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default().trim().to_string();
     let hostname = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default().trim().to_string();
     let os = std::fs::read_to_string("/etc/os-release")
@@ -1581,15 +1636,15 @@ pub fn info_json() -> Value {
         .find_map(|l| l.strip_prefix("PRETTY_NAME=").map(|v| v.trim_matches('"').to_string()))
         .unwrap_or_else(|| "Linux".into());
     let ncpu = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
-    json!({
+    let mut v = json!({
         "ID": util::random_id_stable("fdock", &hostname),
         "Containers": all.len(),
         "ContainersRunning": running,
         "ContainersPaused": paused,
         "ContainersStopped": all.len() - running - paused,
         "Images": images,
-        "Driver": "overlay2",
-        "DriverStatus": [["Backing Filesystem", "native"], ["Supports d_type", "true"]],
+        "Driver": "overlayfs",
+        "DriverStatus": [["driver-type", "io.containerd.snapshotter.v1"]],
         "Plugins": {"Volume": ["local"], "Network": ["bridge", "host", "null"], "Log": ["json-file", "none"]},
         "MemoryLimit": true,
         "SwapLimit": true,
@@ -1620,7 +1675,7 @@ pub fn info_json() -> Value {
         "DockerRootDir": util::root(),
         "Name": hostname,
         "Labels": [],
-        "ExperimentalBuild": true,
+        "ExperimentalBuild": experimental(),
         "ServerVersion": VERSION,
         "Runtimes": {"fdock": {"path": "fdock"}},
         "DefaultRuntime": "fdock",
@@ -1630,8 +1685,28 @@ pub fn info_json() -> Value {
         "InitBinary": "docker-init",
         "SecurityOptions": ["name=seccomp,profile=builtin", "name=cgroupns"],
         "Warnings": [],
-        "Arch": arch,
-    })
+        "CDISpecDirs": [],
+        "Containerd": null,
+        "GenericResources": null,
+        "HttpProxy": "",
+        "HttpsProxy": "",
+        "NoProxy": "",
+        "ContainerdCommit": {"ID": ""},
+        "RuncCommit": {"ID": ""},
+        "InitCommit": {"ID": ""},
+    });
+    if !crate::inspect::api_at_least(49) {
+        for k in ["ContainerdCommit", "RuncCommit", "InitCommit"] {
+            v[k]["Expected"] = json!("");
+        }
+    } else {
+        v["FirewallBackend"] = json!({"Driver": "iptables", "Info": [["EnableUserlandProxy", "false"]]});
+    }
+    if !crate::inspect::api_at_least(50) {
+        v["BridgeNfIptables"] = json!(true);
+        v["BridgeNfIp6tables"] = json!(true);
+    }
+    v
 }
 
 fn cmd_version(fmt: Option<String>) -> Result<i32> {
@@ -1672,7 +1747,7 @@ fn cmd_info(fmt: Option<String>) -> Result<i32> {
     println!("  Stopped: {}", v["ContainersStopped"]);
     println!(" Images: {}", v["Images"]);
     println!(" Server Version: {}", VERSION);
-    println!(" Storage Driver: overlay2");
+    println!(" Storage Driver: overlayfs\n  driver-type: io.containerd.snapshotter.v1");
     println!(" Logging Driver: json-file");
     println!(" Cgroup Driver: cgroupfs");
     println!(" Cgroup Version: 2");
@@ -1982,7 +2057,7 @@ fn cmd_network(cmd: NetworkCmd) -> Result<i32> {
                 .filter(|n| filter.iter().all(|f| {
                     let (k, v) = f.split_once('=').unwrap_or((f, ""));
                     match k {
-                        "name" => n.name.contains(v),
+                        "name" => util::filter_regex_match(v, &n.name),
                         "driver" => n.driver == v,
                         "id" => n.id.starts_with(v),
                         "label" => n.labels.contains_key(v.split('=').next().unwrap_or(v)),
@@ -2045,11 +2120,12 @@ fn cmd_network(cmd: NetworkCmd) -> Result<i32> {
             network::disconnect(&c, &n)?;
             Ok(0)
         }
-        NetworkCmd::Prune { .. } => {
+        NetworkCmd::Prune { filter, .. } => {
+            let pf = ops::PruneFilter::from_args(&filter)?;
             let used: Vec<String> = container::list_all()?.into_iter().flat_map(|c| c.network_names()).collect();
             let mut removed = Vec::new();
             for n in network::list()? {
-                if n.is_user_defined() && n.name != "host" && n.name != "none" && !used.contains(&n.name) {
+                if n.is_user_defined() && n.name != "host" && n.name != "none" && !used.contains(&n.name) && pf.matches(&n.labels, n.created) {
                     network::remove(&n.name)?;
                     removed.push(n.name);
                 }
@@ -2076,7 +2152,7 @@ fn cmd_volume(cmd: VolumeCmd) -> Result<i32> {
                 .filter(|v| filter.iter().all(|f| {
                     let (k, val) = f.split_once('=').unwrap_or((f, ""));
                     match k {
-                        "name" => v.name.contains(val),
+                        "name" => util::filter_regex_match(val, &v.name),
                         "dangling" => (val == "true") == ops::volume_in_use(&v.name).is_none(),
                         "label" => v.labels.contains_key(val.split('=').next().unwrap_or(val)),
                         _ => true,
@@ -2123,11 +2199,12 @@ fn cmd_volume(cmd: VolumeCmd) -> Result<i32> {
             print_inspect(&out, fmt.as_deref())?;
             Ok(code)
         }
-        VolumeCmd::Prune { all, .. } => {
+        VolumeCmd::Prune { all, filter, .. } => {
+            let pf = ops::PruneFilter::from_args(&filter)?;
             let mut freed = 0;
             let mut removed = Vec::new();
             for v in ops::list_volumes() {
-                if (all || v.anonymous) && ops::volume_in_use(&v.name).is_none() {
+                if (all || v.anonymous) && pf.labels_match(&v.labels) && ops::volume_in_use(&v.name).is_none() {
                     freed += util::dir_size(&ops::volumes_root().join(&v.name));
                     ops::remove_volume(&v.name, false)?;
                     removed.push(v.name);
@@ -2142,11 +2219,11 @@ fn cmd_volume(cmd: VolumeCmd) -> Result<i32> {
     }
 }
 
-fn prune_containers() -> Result<(Vec<String>, u64)> {
+fn prune_containers(pf: &ops::PruneFilter) -> Result<(Vec<String>, u64)> {
     let mut removed = Vec::new();
     let mut freed = 0;
     for c in container::list_all()? {
-        if !c.running() && c.state.status != "restarting" {
+        if !c.running() && c.state.status != "restarting" && pf.matches(&c.spec.labels, c.created) {
             freed += util::dir_size(&c.upper());
             ops::remove(&c, false, false)?;
             removed.push(c.id);
@@ -2155,11 +2232,11 @@ fn prune_containers() -> Result<(Vec<String>, u64)> {
     Ok((removed, freed))
 }
 
-fn prune_images(all: bool) -> Result<(Vec<String>, u64)> {
+fn prune_images(all: bool, pf: &ops::PruneFilter) -> Result<(Vec<String>, u64)> {
     let used: Vec<String> = container::list_all()?.into_iter().map(|c| c.spec.image_id).collect();
     let mut removed = Vec::new();
     for img in image::list()? {
-        if used.contains(&img.id) {
+        if used.contains(&img.id) || !pf.matches(&img.config.config.labels.clone().unwrap_or_default(), img.created_nanos()) {
             continue;
         }
         if all || img.dangling() {
@@ -2176,22 +2253,23 @@ fn prune_images(all: bool) -> Result<(Vec<String>, u64)> {
 
 fn cmd_system(cmd: SystemCmd) -> Result<i32> {
     match cmd {
-        SystemCmd::Prune { all, volumes, .. } => {
-            let (c, f1) = prune_containers()?;
+        SystemCmd::Prune { all, volumes, filter, .. } => {
+            let pf = ops::PruneFilter::from_args(&filter)?;
+            let (c, f1) = prune_containers(&pf)?;
             if !c.is_empty() {
                 println!("Deleted Containers:\n{}\n", c.join("\n"));
             }
             let mut f3 = 0;
             if volumes {
                 for v in ops::list_volumes() {
-                    if v.anonymous && ops::volume_in_use(&v.name).is_none() {
+                    if v.anonymous && pf.labels_match(&v.labels) && ops::volume_in_use(&v.name).is_none() {
                         f3 += util::dir_size(&ops::volumes_root().join(&v.name));
                         ops::remove_volume(&v.name, false)?;
                     }
                 }
             }
-            cmd_network(NetworkCmd::Prune { force: true })?;
-            let (i, f2) = prune_images(all)?;
+            cmd_network(NetworkCmd::Prune { force: true, filter: filter.clone() })?;
+            let (i, f2) = prune_images(all, &pf)?;
             if !i.is_empty() {
                 println!("Deleted Images:\n{}\n", i.join("\n"));
             }
@@ -2199,25 +2277,25 @@ fn cmd_system(cmd: SystemCmd) -> Result<i32> {
             Ok(0)
         }
         SystemCmd::Df => {
-            let imgs = image::list()?;
+            let (imgs, img_size) = crate::api::df_images()?;
             let cs = container::list_all()?;
             let vols = ops::list_volumes();
-            let img_size: u64 = std::fs::read_dir(image::layers_root()).map(|rd| rd.flatten().filter_map(|e| std::fs::read_to_string(e.path().with_extension("size")).ok().and_then(|s| s.trim().parse::<u64>().ok())).sum()).unwrap_or(0);
+            let img_reclaim: u64 = imgs.iter().filter(|i| i["Containers"].as_u64() == Some(0)).map(|i| i["Size"].as_u64().unwrap_or(0).saturating_sub(i["SharedSize"].as_u64().unwrap_or(0))).sum();
             let c_size: u64 = cs.iter().map(|c| util::dir_size(&c.upper())).sum();
             let v_size: u64 = vols.iter().map(|v| util::dir_size(&ops::volumes_root().join(&v.name))).sum();
-            let used: Vec<&String> = cs.iter().map(|c| &c.spec.image_id).collect();
             let rows = vec![
                 vec!["TYPE".to_string(), "TOTAL".into(), "ACTIVE".into(), "SIZE".into(), "RECLAIMABLE".into()],
-                vec!["Images".into(), imgs.len().to_string(), imgs.iter().filter(|i| used.contains(&&i.id)).count().to_string(), util::human_size(img_size), "0B".into()],
+                vec!["Images".into(), imgs.len().to_string(), imgs.iter().filter(|i| i["Containers"].as_u64().unwrap_or(0) > 0).count().to_string(), util::human_size(img_size), util::human_size(img_reclaim)],
                 vec!["Containers".into(), cs.len().to_string(), cs.iter().filter(|c| c.running()).count().to_string(), util::human_size(c_size), util::human_size(cs.iter().filter(|c| !c.running()).map(|c| util::dir_size(&c.upper())).sum())],
-                vec!["Local Volumes".into(), vols.len().to_string(), vols.iter().filter(|v| ops::volume_in_use(&v.name).is_some()).count().to_string(), util::human_size(v_size), "0B".into()],
+                vec!["Local Volumes".into(), vols.len().to_string(), vols.iter().filter(|v| ops::volume_in_use(&v.name).is_some()).count().to_string(), util::human_size(v_size), util::human_size(vols.iter().filter(|v| ops::volume_in_use(&v.name).is_none()).map(|v| util::dir_size(&ops::volumes_root().join(&v.name))).sum())],
                 vec!["Build Cache".into(), "0".into(), "0".into(), "0B".into(), "0B".into()],
             ];
             print!("{}", format::tabwrite(&rows));
             Ok(0)
         }
         SystemCmd::Info { format: fmt } => cmd_info(fmt),
-        SystemCmd::Service { socket, authorization_plugin } => {
+        SystemCmd::Service { socket, authorization_plugin, experimental } => {
+            EXPERIMENTAL.store(experimental, std::sync::atomic::Ordering::Relaxed);
             let socket = if crate::rootless::active() && socket == "/var/run/fdock.sock" {
                 crate::rootless::runtime_dir().join("fdock.sock").to_string_lossy().to_string()
             } else {
@@ -2280,6 +2358,24 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
             }
         }
         Cmd::Inspect { format, kind, names, size } => cmd_inspect(names, format, kind, size),
+        Cmd::Search { limit, filter, no_trunc, format: fmt, term } => {
+            let mut filters: std::collections::HashMap<String, Vec<String>> = Default::default();
+            for f in &filter {
+                let (k, v) = f.split_once('=').ok_or_else(|| client_err(format!("bad format of filter (expected name=value): {}", f)))?;
+                filters.entry(k.to_string()).or_default().push(v.to_string());
+            }
+            let rows: Vec<Value> = crate::registry::search_filtered(&term, limit, &filters)?
+                .iter()
+                .map(|r| {
+                    let desc = r["description"].as_str().unwrap_or_default().replace('\n', " ");
+                    let desc = if no_trunc || desc.chars().count() <= 45 { desc } else { format!("{}…", desc.chars().take(44).collect::<String>()) };
+                    json!({"Name": r["name"], "Description": desc, "StarCount": r["star_count"], "IsOfficial": if r["is_official"] == true { "[OK]" } else { "" }, "IsAutomated": if r["is_automated"] == true { "[OK]" } else { "" }})
+                })
+                .collect();
+            let f = fmt.unwrap_or_else(|| "table {{.Name}}\t{{.Description}}\t{{.StarCount}}\t{{.IsOfficial}}".into());
+            print!("{}", format::render_list(&f, &rows, &[("Name", "NAME"), ("Description", "DESCRIPTION"), ("StarCount", "STARS"), ("IsOfficial", "OFFICIAL"), ("IsAutomated", "AUTOMATED")])?);
+            Ok(0)
+        }
         Cmd::Pull { quiet, platform, image: name, .. } => {
             let mut out = std::io::stdout();
             let r = crate::reference::Reference::parse(&name)?;
@@ -2354,9 +2450,13 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
                     if want != key {
                         continue;
                     }
-                    println!("{}:{}", if p.host_ip.is_empty() { "0.0.0.0" } else { &p.host_ip }, p.host_port);
+                    for ip in p.host_ips() {
+                        println!("{}:{}", crate::container::bracket_ip(ip), p.host_port);
+                    }
                 } else {
-                    println!("{} -> {}:{}", key, if p.host_ip.is_empty() { "0.0.0.0" } else { &p.host_ip }, p.host_port);
+                    for ip in p.host_ips() {
+                        println!("{} -> {}:{}", key, crate::container::bracket_ip(ip), p.host_port);
+                    }
                 }
             }
             Ok(0)
@@ -2380,13 +2480,13 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
             Ok(0)
         }
         Cmd::History { no_trunc, quiet, format, image: name, .. } => crate::transfer::history(&name, no_trunc, quiet, format).map(|_| 0),
-        Cmd::Build { tag, file, build_arg, no_cache, quiet, target, label, platform, pull, context, secret, ssh, build_context, call, check, .. } => {
+        Cmd::Build { tag, file, build_arg, no_cache, quiet, target, label, platform, pull, context, secret, ssh, build_context, add_host, call, check, .. } => {
             let call = if check { Some("check".to_string()) } else { call.filter(|c| c != "build") };
             if let Some(call) = call {
                 return crate::frontend::cli_call(&call, &context, file.as_deref(), target.as_deref(), &build_arg);
             }
             let named_contexts = build_context.iter().map(|c| crate::build::parse_named_context(c)).collect::<Result<Vec<_>>>()?;
-            let opts = crate::build::BuildOpts { tags: tag, dockerfile: file, build_args: build_arg, no_cache, quiet, target, labels: label, platform, pull, context, secrets: secret, ssh, session: None, named_contexts };
+            let opts = crate::build::BuildOpts { tags: tag, dockerfile: file, build_args: build_arg, no_cache, quiet, target, labels: label, platform, pull, context, secrets: secret, ssh, session: None, named_contexts, extra_hosts: add_host };
             let id = crate::build::build(&opts)?;
             if quiet {
                 println!("{}", id);
@@ -2448,16 +2548,16 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
         Cmd::Network(n) => cmd_network(n),
         Cmd::Volume(v) => cmd_volume(v),
         Cmd::System(s) => cmd_system(s),
-        Cmd::ContainerPrune { .. } => {
-            let (c, freed) = prune_containers()?;
+        Cmd::ContainerPrune { filter, .. } => {
+            let (c, freed) = prune_containers(&ops::PruneFilter::from_args(&filter)?)?;
             if !c.is_empty() {
                 println!("Deleted Containers:\n{}\n", c.join("\n"));
             }
             println!("Total reclaimed space: {}", util::human_size(freed));
             Ok(0)
         }
-        Cmd::ImagePrune { all, .. } => {
-            let (i, freed) = prune_images(all)?;
+        Cmd::ImagePrune { all, filter, .. } => {
+            let (i, freed) = prune_images(all, &ops::PruneFilter::from_args(&filter)?)?;
             if !i.is_empty() {
                 println!("Deleted Images:\n{}\n", i.join("\n"));
             }

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 #[derive(Default, Clone)]
@@ -63,20 +63,25 @@ pub fn ensure_image(name: &str, pull: &str, platform: Option<&str>, err: &mut dy
 }
 
 fn merge_env(base: &[String], overrides: &[String]) -> Vec<String> {
-    let mut out: Vec<String> = base.to_vec();
+    let mut out: Vec<String> = Vec::new();
     for o in overrides {
-        let (k, v) = match o.split_once('=') {
-            Some((k, v)) => (k.to_string(), v.to_string()),
+        let entry = match o.split_once('=') {
+            Some(_) => o.clone(),
             None => match std::env::var(o) {
-                Ok(v) => (o.clone(), v),
+                Ok(v) => format!("{}={}", o, v),
                 Err(_) => continue,
             },
         };
-        let entry = format!("{}={}", k, v);
-        if let Some(pos) = out.iter().position(|e| e.split('=').next() == Some(&k)) {
-            out[pos] = entry;
-        } else {
-            out.push(entry);
+        let key = entry.split('=').next().unwrap_or_default().to_string();
+        match out.iter().position(|e| e.split('=').next() == Some(key.as_str())) {
+            Some(pos) => out[pos] = entry,
+            None => out.push(entry),
+        }
+    }
+    for b in base {
+        let key = b.split('=').next().unwrap_or_default();
+        if !out.iter().any(|e| e.split('=').next() == Some(key)) {
+            out.push(b.clone());
         }
     }
     out
@@ -253,7 +258,7 @@ pub fn create(opts: CreateOpts, err: &mut dyn Write) -> Result<Container> {
             let (port, proto) = e.split_once('/').unwrap_or((e, "tcp"));
             let port: u16 = port.parse().unwrap_or(0);
             if !ports.iter().any(|p| p.container_port == port && p.proto == proto) {
-                ports.push(PortBinding { host_ip: String::new(), host_port: 0, container_port: port, proto: proto.into() });
+                ports.push(PortBinding { host_ip: String::new(), host_port: 0, container_port: port, proto: proto.into(), ipv6: false });
             }
         }
     }
@@ -379,7 +384,7 @@ fn start_full(c: &Container, wait_clients: usize, restore: Option<&std::path::Pa
     let mut h = shim::spawn(&c.id, None, wait_clients, restore)?;
     match h.wait_started() {
         shim::Started::Ok(pid) => Ok(pid),
-        shim::Started::Err(code, msg) => Err(anyhow!(msg).context(crate::runtime::ExitCodeHint(code))),
+        shim::Started::Err(code, msg) => Err(crate::runtime::start_error(code, &msg)),
     }
 }
 
@@ -534,7 +539,7 @@ pub fn update(c: &Container, u: &Update) -> Result<()> {
     if let Some(r) = &u.restart {
         let (name, max) = r.split_once(':').unwrap_or((r, "0"));
         if !["no", "always", "unless-stopped", "on-failure"].contains(&name) {
-            bail!("invalid restart policy {}", r);
+bail!("invalid restart policy: unknown policy '{}'; use one of 'no', 'always', 'on-failure', or 'unless-stopped'", name);
         }
         if s.auto_remove && name != "no" {
             bail!("Restart policy cannot be updated because AutoRemove is enabled for the container");
@@ -568,7 +573,8 @@ pub fn rename(c: &Container, new_name: &str) -> Result<()> {
     container::validate_name(new_name)?;
     let _l = util::lock_file(&container::containers_root().join(".names.lock"))?;
     if container::list_all()?.iter().any(|o| o.name == new_name) {
-        bail!("Conflict. The container name \"/{}\" is already in use", new_name);
+        let holder = container::list_all()?.into_iter().find(|o| o.name == new_name).map(|o| o.id).unwrap_or_default();
+        bail!("Error when allocating new name: Conflict. The container name \"/{}\" is already in use by container \"{}\". You have to remove (or rename) that container to be able to reuse that name.", new_name, holder);
     }
     let old = c.name.clone();
     let mut c = c.clone();
@@ -582,7 +588,7 @@ pub fn kill(c: &Container, signal: &str) -> Result<()> {
     if !c.running() {
         bail!("cannot kill container: {}: container {} is not running", c.name, c.id);
     }
-    let sig = signal_number(signal)?;
+    let sig = signal_number(signal).map_err(|_| anyhow!("cannot kill container: {}: invalid signal: {}", c.name, signal))?;
     if sig == libc::SIGKILL || sig == libc::SIGTERM {
         c.update_state(|s| s.stopping = true)?;
     }
@@ -687,7 +693,7 @@ pub fn remove(c: &Container, force: bool, volumes: bool) -> Result<()> {
     if c.running() || c.state.status == "restarting" {
         if !force {
             bail!(
-                "cannot remove container \"/{}\": container is running: stop the container before removing or force remove",
+                "cannot remove container \"{}\": container is running: stop the container before removing or force remove",
                 c.name
             );
         }
@@ -782,9 +788,53 @@ pub fn unmount_plugin_volumes(c: &Container) {
             let d = volume_driver_of(&m.name);
             if d != "local" {
                 let _ = crate::plugins::volume_unmount(&d, &m.name, &c.id);
+            } else if !container::list_all().unwrap_or_default().iter().any(|o| o.id != c.id && o.running() && o.spec.mounts.iter().any(|x| x.kind == "volume" && x.name == m.name)) {
+                let _ = unmount_local_volume(&m.name);
             }
         }
     }
+}
+
+fn is_mountpoint(dir: &Path) -> bool {
+    let d = dir.to_string_lossy();
+    fs::read_to_string("/proc/self/mountinfo").unwrap_or_default().lines().any(|l| l.split_whitespace().nth(4) == Some(&*d))
+}
+
+pub fn mount_local_volume(name: &str) -> Result<()> {
+    let Ok(meta) = util::read_json::<VolumeMeta>(&volumes_root().join(name).join("meta.json")) else { return Ok(()) };
+    if meta.driver != "local" || !(meta.opts.contains_key("type") || meta.opts.contains_key("device")) {
+        return Ok(());
+    }
+    let dir = crate::runtime::volume_dir(name);
+    if is_mountpoint(&dir) {
+        return Ok(());
+    }
+    let mut flags: libc::c_ulong = 0;
+    let mut data = Vec::new();
+    for o in meta.opts.get("o").map(|o| o.split(',').filter(|x| !x.is_empty()).collect::<Vec<_>>()).unwrap_or_default() {
+        match o {
+            "bind" => flags |= libc::MS_BIND,
+            "rbind" => flags |= libc::MS_BIND | libc::MS_REC,
+            "ro" => flags |= libc::MS_RDONLY,
+            "nosuid" => flags |= libc::MS_NOSUID,
+            "nodev" => flags |= libc::MS_NODEV,
+            "noexec" => flags |= libc::MS_NOEXEC,
+            other => data.push(other),
+        }
+    }
+    let fstype = meta.opts.get("type").map(String::as_str).filter(|t| *t != "none");
+    let device = meta.opts.get("device").map(String::as_str).unwrap_or("none");
+    let data = data.join(",");
+    crate::mounts::mount(Some(device), &dir, fstype, flags, Some(&data).filter(|d| !d.is_empty()).map(String::as_str))
+        .with_context(|| format!("error while mounting volume '{}'", dir.display()))
+}
+
+fn unmount_local_volume(name: &str) -> Result<()> {
+    let dir = crate::runtime::volume_dir(name);
+    if is_mountpoint(&dir) && unsafe { libc::umount2(util::cstr(&dir.to_string_lossy()).as_ptr(), libc::MNT_DETACH) } != 0 {
+        bail!("unmount volume {}: {}", name, util::errno());
+    }
+    Ok(())
 }
 
 pub fn list_volumes() -> Vec<VolumeMeta> {
@@ -827,7 +877,11 @@ pub fn remove_volume(name: &str, force: bool) -> Result<()> {
     let dir = volumes_root().join(name);
     let meta: VolumeMeta = match util::read_json(&dir.join("meta.json")) {
         Ok(m) => m,
-        Err(_) => list_volumes().into_iter().find(|v| v.name == name).ok_or_else(|| anyhow!("get {}: no such volume", name))?,
+        Err(_) => match list_volumes().into_iter().find(|v| v.name == name) {
+            Some(v) => v,
+            None if force => return Ok(()),
+            None => bail!("get {}: no such volume", name),
+        },
     };
     if !force {
         if let Some(id) = volume_in_use(name) {
@@ -836,8 +890,53 @@ pub fn remove_volume(name: &str, force: bool) -> Result<()> {
     }
     if meta.driver != "local" {
         crate::plugins::volume_remove(&meta.driver, name)?;
+    } else {
+        unmount_local_volume(name)?;
     }
     image::remove_tree(&dir)?;
     crate::events::emit("volume", "destroy", name, &[("driver", &meta.driver)]);
     Ok(())
+}
+
+#[derive(Default)]
+pub struct PruneFilter {
+    labels: Vec<String>,
+    not_labels: Vec<String>,
+    until: Option<i128>,
+}
+
+impl PruneFilter {
+    pub fn from_map(filters: &std::collections::HashMap<String, Vec<String>>) -> PruneFilter {
+        PruneFilter {
+            labels: filters.get("label").cloned().unwrap_or_default(),
+            not_labels: filters.get("label!").cloned().unwrap_or_default(),
+            until: filters.get("until").and_then(|v| v.first()).and_then(|u| crate::events::parse_time(u)),
+        }
+    }
+
+    pub fn from_args(args: &[String]) -> Result<PruneFilter> {
+        let mut m: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+        for a in args {
+            let (k, v) = a.split_once('=').ok_or_else(|| anyhow!("bad format of filter (expected name=value)"))?;
+            if !matches!(k, "label" | "label!" | "until") {
+                bail!("invalid filter '{}'", k);
+            }
+            m.entry(k.to_string()).or_default().push(v.to_string());
+        }
+        Ok(PruneFilter::from_map(&m))
+    }
+
+    pub fn labels_match(&self, labels: &BTreeMap<String, String>) -> bool {
+        self.labels.iter().all(|l| match l.split_once('=') {
+            Some((k, val)) => labels.get(k).is_some_and(|x| x == val),
+            None => labels.contains_key(l),
+        }) && self.not_labels.iter().all(|l| match l.split_once('=') {
+            Some((k, val)) => labels.get(k).is_none_or(|x| x != val),
+            None => !labels.contains_key(l),
+        })
+    }
+
+    pub fn matches(&self, labels: &BTreeMap<String, String>, created: i128) -> bool {
+        self.labels_match(labels) && self.until.is_none_or(|u| created < u)
+    }
 }

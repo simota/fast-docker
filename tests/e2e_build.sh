@@ -153,6 +153,19 @@ check "cli check output" "WARNING: FromAsCasing - https://docs.docker.com/go/doc
 check "cli call targets" "App (default) is the final stage" "$($F build --call targets $N/ctx 2>&1)"
 check "cli call outline" "TARGET: App" "$($F build --call outline $N/ctx 2>&1)"
 $F rmi cliname >/dev/null
+P=$(mktemp -d)
+mkdir -p $P/a/b $P/src
+echo deep > $P/a/b/f; echo keep > $P/src/keep.txt; echo drop > $P/src/drop.log
+printf 'FROM alpine\nCOPY --parents a/b/f /p/\nCOPY --exclude=*.log src/ /src/\nRUN grep -c myhost /etc/hosts > /hosts\nCMD cat /p/a/b/f /hosts; ls /src\n' > $P/Dockerfile
+$F build -q --add-host myhost:10.1.2.3 -t bparents $P >/dev/null
+out=$($F run --rm bparents 2>&1)
+check "build copy parents keeps the source path" "deep" "$out"
+check "build add-host reaches RUN" "1" "$(echo "$out" | sed -n 2p)"
+check "build copy exclude drops matching files" "[keep.txt ]" "[$(echo "$out" | sed -n '3,$p' | tr '\n' ' ')]"
+printf 'NOTACMD x\nFROM alpine\n' > $P/Dockerfile
+check "build unknown instruction error" "dockerfile parse error on line 1: unknown instruction: NOTACMD" "$($F build -q $P 2>&1)"
+$F rmi bparents >/dev/null
+rm -rf $P
 rm -rf $N $B
 
 echo "passed=$pass failed=$fail"

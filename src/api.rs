@@ -22,13 +22,14 @@ use std::time::Duration;
 struct Request {
     method: String,
     path: String,
-    query: HashMap<String, String>,
+    query: Vec<(String, String)>,
     headers: HashMap<String, String>,
+    version: Option<(u32, u32)>,
 }
 
 impl Request {
     fn q(&self, k: &str) -> Option<&str> {
-        self.query.get(k).map(|s| s.as_str())
+        self.query.iter().rev().find(|(key, _)| key == k).map(|(_, v)| v.as_str())
     }
     fn qbool(&self, k: &str) -> bool {
         matches!(self.q(k), Some("1") | Some("true") | Some("True"))
@@ -143,18 +144,26 @@ impl Conn {
             }
         }
         let (path, qs) = target.split_once('?').unwrap_or((&target, ""));
-        let mut query = HashMap::new();
-        for kv in qs.split('&').filter(|s| !s.is_empty()) {
-            let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
-            query.insert(url_decode(k), url_decode(v));
-        }
+        let query: Vec<(String, String)> = qs
+            .split('&')
+            .filter(|s| !s.is_empty())
+            .map(|kv| {
+                let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
+                (url_decode(k), url_decode(v))
+            })
+            .collect();
         let mut path = path.to_string();
-        if let Some(rest) = path.strip_prefix("/v1.") {
-            if let Some(i) = rest.find('/') {
-                path = rest[i..].to_string();
+        let mut version = None;
+        if let Some(rest) = path.strip_prefix("/v") {
+            let end = rest.find('/').unwrap_or(rest.len());
+            if let Some((major, minor)) = rest[..end].split_once('.') {
+                if let (Ok(major), Ok(minor)) = (major.parse::<u32>(), minor.parse::<u32>()) {
+                    version = Some((major, minor));
+                    path = rest[end..].to_string();
+                }
             }
         }
-        Ok(Some(Request { method, path, query, headers }))
+        Ok(Some(Request { method, path, query, headers, version }))
     }
 
     fn body_reader<'a>(&'a mut self, req: &Request) -> Box<dyn Read + 'a> {
@@ -189,10 +198,11 @@ impl Conn {
 
     fn send(&mut self, code: u16, ctype: &str, body: &[u8], extra: &[(&str, &str)]) -> Result<()> {
         let mut head = format!(
-            "HTTP/1.1 {} {}\r\nApi-Version: {}\r\nDocker-Experimental: true\r\nOstype: linux\r\nServer: fdock/{}\r\nContent-Length: {}\r\n",
+            "HTTP/1.1 {} {}\r\nApi-Version: {}\r\nDocker-Experimental: {}\r\nOstype: linux\r\nServer: fdock/{}\r\nContent-Length: {}\r\n",
             code,
             reason(code),
             cli::API_VERSION,
+            cli::experimental(),
             cli::VERSION,
             body.len()
         );
@@ -224,7 +234,7 @@ impl Conn {
 
     fn start_stream(&mut self, ctype: &str) -> Result<()> {
         let head = format!(
-            "HTTP/1.1 200 OK\r\nApi-Version: {}\r\nOstype: linux\r\nContent-Type: {}\r\nTransfer-Encoding: chunked\r\n\r\n",
+            "HTTP/1.1 200 OK\r\nApi-Version: {}\r\nOstype: linux\r\nContent-Type: {}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n",
             cli::API_VERSION,
             ctype
         );
@@ -438,7 +448,11 @@ fn handle_conn(conn: &mut Conn, st: &Shared) -> Result<()> {
                 let code = status_of(&e);
                 let msg = runtime::error_message(&e);
                 let _ = conn.body(&req);
-                conn.error(code, &msg)?;
+                if req.method == "HEAD" {
+                    conn.send(code, "", b"", &[])?;
+                } else {
+                    conn.error(code, &msg)?;
+                }
             }
         }
     }
@@ -452,10 +466,30 @@ fn find_container(name: &str) -> Result<Container> {
     container::find(name).map_err(|_| not_found(format!("No such container: {}", name)))
 }
 
+pub const MIN_API_VERSION: (u32, u32) = (1, 40);
+
+fn api_version() -> (u32, u32) {
+    let (a, b) = cli::API_VERSION.split_once('.').expect("API_VERSION is major.minor");
+    (a.parse().expect("API_VERSION major"), b.parse().expect("API_VERSION minor"))
+}
+
 fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
     let s = segs(&req.path);
     let sv: Vec<&str> = s.iter().map(|x| x.as_str()).collect();
     let m = req.method.as_str();
+    inspect::set_request_api_minor(req.version.map(|v| v.1).unwrap_or(api_version().1));
+    if let Some((major, minor)) = req.version {
+        let v = format!("{}.{}", major, minor);
+        if (major, minor) < MIN_API_VERSION {
+            let text = format!("client version {} is too old. Minimum supported API version is {}.{}, please upgrade your client to a newer version\n", v, MIN_API_VERSION.0, MIN_API_VERSION.1);
+            conn.send(400, "text/plain; charset=utf-8", text.as_bytes(), &[])?;
+            return Ok(Next::KeepAlive);
+        }
+        if (major, minor) > api_version() {
+            conn.error(400, &format!("client version {} is too new. Maximum supported API version is {}", v, cli::API_VERSION))?;
+            return Ok(Next::KeepAlive);
+        }
+    }
     match (m, sv.as_slice()) {
         ("GET" | "HEAD", ["_ping"]) => {
             conn.send(200, "text/plain; charset=utf-8", if m == "HEAD" { b"" } else { b"OK" }, &[("Builder-Version", "2"), ("Cache-Control", "no-cache, no-store, must-revalidate"), ("Pragma", "no-cache")])?;
@@ -476,14 +510,25 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
             return Ok(Next::Close);
         }
         ("GET", ["system", "df"]) => {
-            let images: Vec<Value> = image::list()?.iter().filter(|i| i.listed()).map(image_summary).collect();
-            let containers: Vec<Value> = container::list_all()?.iter().map(container_summary).collect();
+            let (images, layers_size) = df_images()?;
+            let containers: Vec<Value> = container::list_all()?
+                .iter()
+                .map(|c| {
+                    let mut v = container_summary(c);
+                    inspect::add_size(c, &mut v);
+                    v
+                })
+                .collect();
             let volumes: Vec<Value> = ops::list_volumes().iter().map(|v| {
                 let mut x = inspect::volume(v);
                 x["UsageData"] = json!({"Size": util::dir_size(&ops::volumes_root().join(&v.name)), "RefCount": if ops::volume_in_use(&v.name).is_some() { 1 } else { 0 }});
                 x
             }).collect();
-            conn.json(200, &json!({"LayersSize": 0, "Images": images, "Containers": containers, "Volumes": volumes, "BuildCache": []}))?;
+            let mut df = json!({"LayersSize": layers_size, "Images": images, "Containers": containers, "Volumes": volumes, "BuildCache": crate::build::cache_records()});
+            if inspect::api_at_least(52) {
+                df_usage(&mut df);
+            }
+            conn.json(200, &df)?;
         }
         ("POST", ["auth"]) => {
             let body = conn.body_json(req)?;
@@ -507,7 +552,13 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
                 .filter(|c| !crate::managed::is_internal(c))
                 .filter(|c| all || c.running() || c.state.status == "restarting")
                 .filter(|c| filters_match_container(c, &filters))
-                .map(container_summary)
+                .map(|c| {
+                    let mut v = container_summary(c);
+                    if req.qbool("size") {
+                        inspect::add_size(c, &mut v);
+                    }
+                    v
+                })
                 .collect();
             let limit: usize = req.q("limit").and_then(|l| l.parse().ok()).filter(|l: &usize| *l > 0).unwrap_or(usize::MAX);
             conn.json(200, &Value::Array(list.into_iter().take(limit).collect()))?;
@@ -515,13 +566,19 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
         ("POST", ["containers", "create"]) => {
             let body = conn.body_json(req)?;
             let c = create_from_api(req.q("name"), &body, req.q("platform"))?;
-            conn.json(201, &json!({"Id": c.id, "Warnings": []}))?;
+            let mut warnings = Vec::new();
+            let hc = &body["HostConfig"];
+            if hc["Links"].as_array().is_some_and(|l| !l.is_empty()) && matches!(hc["NetworkMode"].as_str().unwrap_or(""), "" | "default" | "bridge") {
+                warnings.push("Links on the default bridge network are deprecated and will be removed in a future release. Use a custom network instead.");
+            }
+            conn.json(201, &json!({"Id": c.id, "Warnings": warnings}))?;
         }
         ("POST", ["containers", "prune"]) => {
+            let pf = ops::PruneFilter::from_map(&parse_filters(req.q("filters")));
             let mut deleted = Vec::new();
             let mut freed = 0;
             for c in container::list_all()? {
-                if !c.running() && c.state.status != "restarting" {
+                if !c.running() && c.state.status != "restarting" && pf.matches(&c.spec.labels, c.created) {
                     freed += util::dir_size(&c.upper());
                     ops::remove(&c, false, false)?;
                     deleted.push(c.id);
@@ -664,6 +721,13 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
         }
         ("GET", ["containers", id, "top"]) => {
             let c = find_container(id)?;
+            if !c.running() {
+                bail!("container {} is not running", c.id);
+            }
+            if let Some(args) = req.q("ps_args").filter(|a| !a.trim().is_empty()) {
+                conn.json(200, &top_ps(&crate::cgroup::pids(&c.id), args)?)?;
+                return Ok(Next::KeepAlive);
+            }
             let mut procs = Vec::new();
             for pid in crate::cgroup::pids(&c.id) {
                 let cmd = std::fs::read(format!("/proc/{}/cmdline", pid)).unwrap_or_default();
@@ -678,7 +742,7 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
             let c = find_container(id)?;
             let stream = req.q("stream").map(|v| v != "0" && v != "false").unwrap_or(true);
             stats(conn, &c, stream, req.qbool("one-shot"))?;
-            return Ok(Next::Close);
+            return Ok(if stream { Next::Close } else { Next::KeepAlive });
         }
         ("GET", ["containers", id, "changes"]) => {
             let c = find_container(id)?;
@@ -688,7 +752,6 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
             let c = find_container(id)?;
             let path = req.q("path").unwrap_or("/").to_string();
             archive_get(conn, &c, &path, m == "HEAD")?;
-            return Ok(Next::Close);
         }
         ("PUT", ["containers", id, "archive"]) => {
             let c = find_container(id)?;
@@ -699,13 +762,18 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
                 io::copy(&mut conn.body_reader(req), &mut f)?;
             }
             let tp = tmp.path().to_path_buf();
+            let cname = c.name.clone();
             crate::transfer::with_rootfs(&c, move |root| {
                 let dst = crate::mounts::secure_join(root, &path);
+                if !dst.exists() {
+                    bail!("Could not find the file {} in container {}", path, cname);
+                }
                 if !dst.is_dir() {
                     bail!("extraction point is not a directory");
                 }
                 image::unpack_tar(std::fs::File::open(&tp)?, &dst)
-            })?;
+            })
+            .map_err(|e| if e.to_string().starts_with("Could not find") { not_found(e.to_string()) } else { e })?;
             conn.empty(200)?;
         }
         ("GET", ["containers", id, "export"]) => {
@@ -719,6 +787,9 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
             let c = find_container(id)?;
             if !c.running() {
                 bail!("container {} is not running", c.id);
+            }
+            if c.state.paused {
+                bail!("Container {} is paused, unpause the container before exec", c.name);
             }
             let body = conn.body_json(req)?;
             let strs = |v: &Value| -> Vec<String> { v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default() };
@@ -754,13 +825,32 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
         ("GET", ["exec", id, "json"]) => {
             let execs = st.execs.lock().unwrap();
             let e = execs.get(*id).ok_or_else(|| not_found(format!("No such exec instance: {}", id)))?;
-            let v = json!({
+            let mut v = json!({
                 "ID": id, "Running": e.running, "ExitCode": e.exit_code, "Pid": e.pid,
                 "ContainerID": e.container, "OpenStdin": e.opts.interactive, "OpenStdout": true, "OpenStderr": true, "CanRemove": false, "DetachKeys": "",
-                "ProcessConfig": {"tty": e.opts.tty, "entrypoint": e.opts.cmd.first(), "arguments": e.opts.cmd.iter().skip(1).collect::<Vec<_>>(), "privileged": e.opts.privileged, "user": e.opts.user},
+                "ProcessConfig": {"tty": e.opts.tty, "entrypoint": e.opts.cmd.first(), "arguments": e.opts.cmd.iter().skip(1).collect::<Vec<_>>(), "privileged": e.opts.privileged},
             });
+            if let Some(u) = e.opts.user.as_ref().filter(|u| !u.is_empty()) {
+                v["ProcessConfig"]["user"] = json!(u);
+            }
             drop(execs);
             conn.json(200, &v)?;
+        }
+        ("POST", ["commit"]) => {
+            let _ = conn.body(req);
+            let name = req.q("container").ok_or_else(|| anyhow::Error::new(HttpError(400, "container is required".into())))?.to_string();
+            let repo = req.q("repo").filter(|r| !r.is_empty()).map(|r| match req.q("tag").filter(|t| !t.is_empty()) {
+                Some(t) => format!("{}:{}", r, t),
+                None => r.to_string(),
+            });
+            let changes: Vec<String> = req.query.iter().filter(|(k, _)| k.as_str() == "changes").flat_map(|(_, v)| v.split('\n').map(String::from).collect::<Vec<_>>()).filter(|c| !c.trim().is_empty()).collect();
+            let id = crate::transfer::commit(&name, repo.as_deref(), req.q("author").filter(|a| !a.is_empty()).map(String::from), req.q("comment").filter(|c| !c.is_empty()).map(String::from), &changes)?;
+            conn.json(201, &json!({"Id": id}))?;
+        }
+        ("GET", ["images", "search"]) => {
+            let term = req.q("term").unwrap_or_default().to_string();
+            let limit = req.q("limit").and_then(|l| l.parse().ok()).filter(|l: &usize| *l > 0).unwrap_or(25);
+            conn.json(200, &Value::Array(crate::registry::search_filtered(&term, limit, &parse_filters(req.q("filters")))?))?;
         }
         ("GET", ["images", "json"]) => {
             let filters = parse_filters(req.q("filters"));
@@ -770,8 +860,15 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
                 .iter()
                 .filter(|i| i.listed())
                 .filter(|i| !dangling || i.dangling())
-                .filter(|i| refs.is_empty() || refs.iter().any(|r| i.tags.iter().any(|t| crate::build::glob_match(r, t) || crate::build::glob_match(&format!("{}:*", r), t))))
-                .map(image_summary)
+                .filter(|i| refs.is_empty() || refs.iter().any(|r| i.tags.iter().any(|t| ref_match(r, t))))
+                .map(|i| {
+                    let mut v = image_summary(i);
+                    if !refs.is_empty() {
+                        v["RepoTags"] = json!(i.tags.iter().filter(|t| refs.iter().any(|r| ref_match(r, t))).collect::<Vec<_>>());
+                        v["RepoDigests"] = json!(i.meta.repo_digests.iter().filter(|d| refs.iter().any(|r| ref_match(r, d.split('@').next().unwrap_or_default()))).collect::<Vec<_>>());
+                    }
+                    v
+                })
                 .collect();
             conn.json(200, &Value::Array(list))?;
         }
@@ -801,10 +898,12 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
         ("POST", ["images", "prune"]) => {
             let filters = parse_filters(req.q("filters"));
             let all = filters.get("dangling").map(|v| v.iter().any(|x| x == "false")).unwrap_or(false);
+            let pf = ops::PruneFilter::from_map(&filters);
             let used: Vec<String> = container::list_all()?.into_iter().map(|c| c.spec.image_id).collect();
             let mut deleted = Vec::new();
             for img in image::list()? {
-                if !used.contains(&img.id) && (all || img.dangling()) {
+                let labels = img.config.config.labels.clone().unwrap_or_default();
+                if !used.contains(&img.id) && (all || img.dangling()) && pf.matches(&labels, img.created_nanos()) {
                     image::delete(&img.id)?;
                     deleted.push(json!({"Deleted": img.id}));
                 }
@@ -835,9 +934,10 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
             return Ok(Next::Close);
         }
         ("POST", ["build", "prune"]) => {
+            let deleted: Vec<Value> = crate::build::cache_records().into_iter().map(|r| r["ID"].clone()).collect();
             let _ = image::remove_tree(&crate::build::cache_dir());
             let freed = image::gc_layers()?;
-            conn.json(200, &json!({"CachesDeleted": [], "SpaceReclaimed": freed}))?;
+            conn.json(200, &json!({"CachesDeleted": deleted, "SpaceReclaimed": freed}))?;
         }
         (_, ["images", rest @ ..]) if !rest.is_empty() => {
             image_routes(conn, req, m, rest)?;
@@ -856,7 +956,7 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
             let _ = conn.body(req);
             conn.start_stream("application/json")?;
             let res = {
-                let mut w = JsonLines { conn, key: "status", buf: Vec::new() };
+                let mut w = JsonLines { conn, key: "status", buf: Vec::new(), started: true };
                 crate::managed::install(&remote, alias.as_deref(), &[], &mut w)
             };
             if let Err(e) = res {
@@ -905,7 +1005,7 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
                     let _ = conn.body(req);
                     conn.start_stream("application/json")?;
                     let res = {
-                        let mut w = JsonLines { conn, key: "status", buf: Vec::new() };
+                        let mut w = JsonLines { conn, key: "status", buf: Vec::new(), started: true };
                         crate::managed::push(&name, &mut w)
                     };
                     if let Err(e) = res {
@@ -921,7 +1021,7 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
                 }
                 _ => {
                     let _ = conn.body(req);
-                    conn.error(404, &format!("page not found: {} {}", m, req.path))?;
+                    conn.error(404, "page not found")?;
                 }
             }
         }
@@ -934,7 +1034,7 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
                 .filter(|n| {
                     any("driver", &|v| n.driver == v)
                         && any("id", &|v| n.id.starts_with(v))
-                        && any("name", &|v| n.name.contains(v))
+                        && any("name", &|v| util::filter_regex_match(v, &n.name))
                         && any("scope", &|v| n.scope() == v)
                         && any("type", &|v| (v == "custom") == (n.is_user_defined() && n.name != "host" && n.name != "none"))
                         && any("dangling", &|v| (v == "true" || v == "1") == (n.is_user_defined() && n.name != "host" && n.name != "none" && !used.contains(&n.name)))
@@ -974,10 +1074,11 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
             conn.json(201, &json!({"Id": n.id, "Warning": ""}))?;
         }
         ("POST", ["networks", "prune"]) => {
+            let pf = ops::PruneFilter::from_map(&parse_filters(req.q("filters")));
             let used: Vec<String> = container::list_all()?.into_iter().flat_map(|c| c.network_names()).collect();
             let mut deleted = Vec::new();
             for n in network::list()? {
-                if n.is_user_defined() && n.name != "host" && n.name != "none" && !used.contains(&n.name) {
+                if n.is_user_defined() && n.name != "host" && n.name != "none" && !used.contains(&n.name) && pf.matches(&n.labels, n.created) {
                     network::remove(&n.name)?;
                     deleted.push(n.name);
                 }
@@ -1015,7 +1116,21 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
             conn.empty(200)?;
         }
         ("GET", ["volumes"]) => {
-            let list: Vec<Value> = ops::list_volumes().iter().map(inspect::volume).collect();
+            let filters = parse_filters(req.q("filters"));
+            let ok = |key: &str, pred: &dyn Fn(&str) -> bool| filters.get(key).map(|vs| vs.iter().any(|v| pred(v))).unwrap_or(true);
+            let list: Vec<Value> = ops::list_volumes()
+                .iter()
+                .filter(|v| {
+                    ok("name", &|f| util::filter_regex_match(f, &v.name))
+                        && ok("driver", &|f| v.driver == f)
+                        && ok("dangling", &|f| (f == "true" || f == "1") == ops::volume_in_use(&v.name).is_none())
+                        && ok("label", &|f| match f.split_once('=') {
+                            Some((k, val)) => v.labels.get(k).map(|x| x == val).unwrap_or(false),
+                            None => v.labels.contains_key(f),
+                        })
+                })
+                .map(inspect::volume)
+                .collect();
             conn.json(200, &json!({"Volumes": list, "Warnings": []}))?;
         }
         ("POST", ["volumes", "create"]) => {
@@ -1027,10 +1142,14 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
             conn.json(201, &inspect::volume(&v))?;
         }
         ("POST", ["volumes", "prune"]) => {
+            let filters = parse_filters(req.q("filters"));
+            let all = filters.get("all").map(|v| v.iter().any(|x| x == "true" || x == "1")).unwrap_or(false);
+            let pf = ops::PruneFilter::from_map(&filters);
+            let label_ok = |v: &ops::VolumeMeta| pf.labels_match(&v.labels);
             let mut deleted = Vec::new();
             let mut freed = 0;
             for v in ops::list_volumes() {
-                if v.anonymous && ops::volume_in_use(&v.name).is_none() {
+                if (v.anonymous || all) && label_ok(&v) && ops::volume_in_use(&v.name).is_none() {
                     freed += util::dir_size(&ops::volumes_root().join(&v.name));
                     ops::remove_volume(&v.name, false)?;
                     deleted.push(v.name);
@@ -1048,7 +1167,7 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
         }
         _ => {
             let _ = conn.body(req);
-            conn.error(404, &format!("page not found: {} {}", m, req.path))?;
+            conn.error(404, "page not found")?;
         }
     }
     Ok(Next::KeepAlive)
@@ -1084,7 +1203,7 @@ fn filters_match_container(c: &Container, f: &HashMap<String, Vec<String>>) -> b
             let (k, v) = a.split_once('=').unwrap_or((a, ""));
             match k {
                 "status" => c.state.status == v || (v == "paused" && c.state.paused),
-                "name" => c.name.contains(v.trim_start_matches('/')),
+                "name" => util::filter_regex_match(v, &c.name) || util::filter_regex_match(v, &format!("/{}", c.name)),
                 "id" => c.id.starts_with(v),
                 "label" => match v.split_once('=') {
                     Some((lk, lv)) => c.spec.labels.get(lk).map(|x| x == lv).unwrap_or(false),
@@ -1102,7 +1221,7 @@ fn filters_match_container(c: &Container, f: &HashMap<String, Vec<String>>) -> b
 
 fn container_summary(c: &Container) -> Value {
     let ports: Vec<Value> = if c.running() {
-        c.spec.ports.iter().map(|p| json!({"IP": if p.host_ip.is_empty() { "0.0.0.0" } else { &p.host_ip }, "PrivatePort": p.container_port, "PublicPort": p.host_port, "Type": p.proto})).collect()
+        c.spec.ports.iter().flat_map(|p| p.host_ips().into_iter().map(move |ip| json!({"IP": ip, "PrivatePort": p.container_port, "PublicPort": p.host_port, "Type": p.proto}))).collect()
     } else {
         c.spec.exposed_ports.iter().map(|e| {
             let (p, t) = e.split_once('/').unwrap_or((e, "tcp"));
@@ -1111,7 +1230,7 @@ fn container_summary(c: &Container) -> Value {
     };
     let networks = inspect::networks_json(c);
     let state = if c.running() && c.state.paused { "paused".to_string() } else { c.state.status.clone() };
-    json!({
+    let mut v = json!({
         "Id": c.id,
         "Names": [format!("/{}", c.name)],
         "Image": c.spec.image,
@@ -1125,11 +1244,47 @@ fn container_summary(c: &Container) -> Value {
         "HostConfig": {"NetworkMode": if c.spec.network == network::DEFAULT_NETWORK { "bridge".to_string() } else { c.spec.network.clone() }},
         "NetworkSettings": {"Networks": networks},
         "Mounts": inspect::mounts_json(c),
-    })
+    });
+    if inspect::api_at_least(48) {
+        if let Ok(img) = image::load(&c.spec.image_id) {
+            v["ImageManifestDescriptor"] = img.manifest_descriptor();
+        }
+    }
+    if inspect::api_at_least(52) {
+        v["Health"] = inspect::health_summary(c);
+    }
+    v
+}
+
+pub fn df_images() -> Result<(Vec<Value>, u64)> {
+    let imgs: Vec<image::Image> = image::list()?.into_iter().filter(|i| i.listed()).collect();
+    let containers = container::list_all()?;
+    let mut uses: HashMap<String, usize> = HashMap::new();
+    for i in &imgs {
+        for d in i.config.rootfs.diff_ids.iter().collect::<std::collections::BTreeSet<_>>() {
+            *uses.entry(d.clone()).or_default() += 1;
+        }
+    }
+    let layers_size: u64 = uses.keys().map(|d| image::layer_size(d)).sum();
+    let out = imgs
+        .iter()
+        .map(|i| {
+            let mut v = image_summary(i);
+            let shared: u64 = i.config.rootfs.diff_ids.iter().collect::<std::collections::BTreeSet<_>>().into_iter().filter(|d| uses.get(*d).copied().unwrap_or(0) > 1).map(|d| image::layer_size(d)).sum();
+            v["SharedSize"] = json!(shared);
+            v["Containers"] = json!(containers.iter().filter(|c| c.spec.image_id == i.id || i.variant_of.contains(&c.spec.image_id) || c.spec.image_id == i.display_id()).count());
+            v
+        })
+        .collect();
+    Ok((out, layers_size))
+}
+
+fn ref_match(pattern: &str, tag: &str) -> bool {
+    crate::build::glob_match(pattern, tag) || crate::build::glob_match(&format!("{}:*", pattern), tag)
 }
 
 fn image_summary(i: &image::Image) -> Value {
-    json!({
+    let mut v = json!({
         "Id": i.display_id(),
         "ParentId": i.meta.parent,
         "RepoTags": i.tags,
@@ -1137,10 +1292,13 @@ fn image_summary(i: &image::Image) -> Value {
         "Created": (i.created_nanos() / 1_000_000_000) as i64,
         "Size": i.meta.size,
         "SharedSize": -1,
-        "VirtualSize": i.meta.size,
         "Labels": i.config.config.labels.clone().unwrap_or_default(),
         "Containers": -1,
-    })
+    });
+    if inspect::api_at_least(48) {
+        v["Descriptor"] = inspect::annotated_descriptor(i);
+    }
+    v
 }
 
 fn strs(v: &Value) -> Vec<String> {
@@ -1170,8 +1328,25 @@ fn create_from_api(name: Option<&str>, b: &Value, platform: Option<&str>) -> Res
     }
     o.env = strs(&b["Env"]);
     o.workdir = b["WorkingDir"].as_str().filter(|s| !s.is_empty()).map(String::from);
+    if let Some(w) = o.workdir.as_deref().filter(|w| !w.starts_with('/')) {
+        return Err(anyhow::Error::new(HttpError(400, format!("the working directory '{}' is invalid, it needs to be an absolute path", w))));
+    }
+    if let Some(rt) = hc["Runtime"].as_str().filter(|r| !matches!(*r, "" | "runc" | "io.containerd.runc.v2" | "fdock")) {
+        return Err(anyhow::Error::new(HttpError(400, format!("unknown or invalid runtime name: {}", rt))));
+    }
+    let publishes = hc["PortBindings"].as_object().is_some_and(|p| !p.is_empty()) || hc["PublishAllPorts"].as_bool().unwrap_or(false);
+    if publishes && hc["NetworkMode"].as_str().is_some_and(|n| n.starts_with("container:")) {
+        return Err(anyhow::Error::new(HttpError(400, "conflicting options: port publishing and the container type network mode".into())));
+    }
     o.user = b["User"].as_str().filter(|s| !s.is_empty()).map(String::from);
     o.volumes = strs(&hc["Binds"]);
+    if let Some(vols) = b["Volumes"].as_object() {
+        for dst in vols.keys() {
+            if !o.volumes.iter().any(|v| v.split(':').nth(1).map(|d| d == dst).unwrap_or(false)) {
+                o.volumes.push(dst.clone());
+            }
+        }
+    }
     if let Some(ms) = hc["Mounts"].as_array() {
         for m in ms {
             let mut spec = format!("type={},target={}", m["Type"].as_str().unwrap_or("volume"), m["Target"].as_str().unwrap_or_default());
@@ -1264,6 +1439,9 @@ fn create_from_api(name: Option<&str>, b: &Value, platform: Option<&str>) -> Res
     s.publish_all = hc["PublishAllPorts"].as_bool().unwrap_or(false);
     s.auto_remove = hc["AutoRemove"].as_bool().unwrap_or(false);
     s.restart_policy = hc["RestartPolicy"]["Name"].as_str().filter(|x| !x.is_empty()).unwrap_or("no").to_string();
+    if !["no", "always", "unless-stopped", "on-failure"].contains(&s.restart_policy.as_str()) {
+        return Err(anyhow::Error::new(HttpError(400, format!("invalid restart policy: unknown policy '{}'; use one of 'no', 'always', 'on-failure', or 'unless-stopped'", s.restart_policy))));
+    }
     s.restart_max = hc["RestartPolicy"]["MaximumRetryCount"].as_i64().unwrap_or(0);
     s.memory = hc["Memory"].as_i64().unwrap_or(0);
     s.memory_swap = hc["MemorySwap"].as_i64().unwrap_or(0);
@@ -1446,7 +1624,21 @@ fn exec_start(conn: &mut Conn, req: &Request, st: &Shared, id: &str, detach: boo
     };
     let c = find_container(&cid)?;
     opts.detach = detach;
-    let p = exec::spawn(&c, &opts, if detach { ExecIo::Inherit } else { ExecIo::Pipes })?;
+    let p = match exec::spawn(&c, &opts, if detach { ExecIo::Inherit } else { ExecIo::Pipes }) {
+        Ok(p) => p,
+        Err(e) if !detach && runtime::exit_code_of(&e) != 125 => {
+            if let Some(x) = st.execs.lock().unwrap().get_mut(id) {
+                x.running = false;
+                x.exit_code = Some(runtime::exit_code_of(&e));
+            }
+            conn.upgrade(req, if opts.tty { "application/vnd.docker.raw-stream" } else { "application/vnd.docker.multiplexed-stream" })?;
+            let line = format!("{}\r\n", runtime::error_message(&e));
+            let data = if opts.tty { line.into_bytes() } else { crate::shim::frame(1, line.as_bytes()) };
+            conn.stream.write_all(&data)?;
+            return Ok(());
+        }
+        Err(e) => return Err(e),
+    };
     {
         let mut execs = st.execs.lock().unwrap();
         if let Some(e) = execs.get_mut(id) {
@@ -1630,6 +1822,9 @@ fn changes(c: &Container) -> Result<Vec<Value>> {
             for e in rd.flatten() {
                 use std::os::unix::fs::{FileTypeExt, MetadataExt};
                 let relp = rel.join(e.file_name());
+                if crate::transfer::init_only(&c.upper(), &relp) {
+                    continue;
+                }
                 let md = match std::fs::symlink_metadata(e.path()) {
                     Ok(m) => m,
                     Err(_) => continue,
@@ -1656,10 +1851,15 @@ fn archive_get(conn: &mut Conn, c: &Container, path: &str, head_only: bool) -> R
     let stat_tmp = crate::transfer::tempfile_path::TempPath::new()?;
     let (tp, sp) = (tmp.path().to_path_buf(), stat_tmp.path().to_path_buf());
     let p = path.to_string();
+    let cname = c.name.clone();
     crate::transfer::with_rootfs(c, move |root| {
         use std::os::unix::fs::MetadataExt;
-        let full = crate::mounts::secure_join(root, &p);
-        let md = std::fs::symlink_metadata(&full).map_err(|_| not_found(format!("Could not find the file {} in container", p)))?;
+        let rel = std::path::Path::new(&p);
+        let full = match (rel.parent(), rel.file_name()) {
+            (Some(parent), Some(base)) => crate::mounts::secure_join(root, &parent.to_string_lossy()).join(base),
+            _ => crate::mounts::secure_join(root, &p),
+        };
+        let md = std::fs::symlink_metadata(&full).map_err(|_| not_found(format!("Could not find the file {} in container {}", p, cname)))?;
         let name = full.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "/".into());
         let link = if md.file_type().is_symlink() { std::fs::read_link(&full).map(|l| l.to_string_lossy().to_string()).unwrap_or_default() } else { String::new() };
         let mode_bits = (md.mode() & 0o777) | if md.is_dir() { 0x8000_0000 } else { 0 } | if md.file_type().is_symlink() { 0x0800_0000 } else { 0 };
@@ -1690,6 +1890,7 @@ struct JsonLines<'a> {
     conn: &'a mut Conn,
     key: &'static str,
     buf: Vec<u8>,
+    started: bool,
 }
 
 impl Write for JsonLines<'_> {
@@ -1707,6 +1908,10 @@ impl Write for JsonLines<'_> {
             } else {
                 json!({ "stream": text })
             };
+            if !self.started {
+                self.conn.start_stream("application/json").map_err(io::Error::other)?;
+                self.started = true;
+            }
             self.conn.chunk(format!("{}\r\n", msg).as_bytes())?;
         }
         Ok(data.len())
@@ -1746,16 +1951,23 @@ fn image_create(conn: &mut Conn, req: &Request) -> Result<()> {
         _ => from.to_string(),
     };
     let _ = conn.body(req);
-    conn.start_stream("application/json")?;
     let platform = req.q("platform").filter(|p| !p.is_empty()).map(String::from);
-    let result = {
-        let mut w = JsonLines { conn, key: "status", buf: Vec::new() };
+    let (result, started) = {
+        let mut w = JsonLines { conn, key: "status", buf: Vec::new(), started: false };
         let mut po = image::PullOutput { out: &mut w, quiet: false };
-        image::pull(&name, platform.as_deref(), &mut po)
+        let r = image::pull(&name, platform.as_deref(), &mut po);
+        (r, w.started)
     };
-    if let Err(e) = result {
-        let msg = runtime::error_message(&e);
-        let _ = conn.chunk(format!("{}\r\n", json!({"errorDetail": {"message": msg}, "error": msg})).as_bytes());
+    match result {
+        Err(e) if !started => {
+            let status = if e.downcast_ref::<image::PullDenied>().is_some() { 404 } else { 500 };
+            return Err(anyhow::Error::new(HttpError(status, runtime::error_message(&e))));
+        }
+        Err(e) => {
+            let msg = runtime::error_message(&e);
+            let _ = conn.chunk(format!("{}\r\n", json!({"errorDetail": {"message": msg}, "error": msg})).as_bytes());
+        }
+        Ok(_) => {}
     }
     conn.end_stream()?;
     Ok(())
@@ -1785,7 +1997,7 @@ fn image_save(conn: &mut Conn, names: &[String]) -> Result<()> {
     crate::transfer::save(names, Some(&tmp.path().to_string_lossy()))?;
     let f = std::fs::File::open(tmp.path())?;
     let len = f.metadata()?.len();
-    let head = format!("HTTP/1.1 200 OK\r\nApi-Version: {}\r\nContent-Type: application/x-tar\r\nContent-Length: {}\r\n\r\n", cli::API_VERSION, len);
+    let head = format!("HTTP/1.1 200 OK\r\nApi-Version: {}\r\nContent-Type: application/x-tar\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", cli::API_VERSION, len);
     conn.stream.write_all(head.as_bytes())?;
     io::copy(&mut io::BufReader::new(f), &mut conn.stream)?;
     Ok(())
@@ -1884,7 +2096,7 @@ fn image_routes(conn: &mut Conn, req: &Request, m: &str, rest: &[&str]) -> Resul
         }
         _ => {
             let _ = conn.body(req);
-            conn.error(404, &format!("page not found: {} {}", m, req.path))?;
+            conn.error(404, "page not found")?;
         }
     }
     Ok(())
@@ -1998,7 +2210,7 @@ fn swarm_route(conn: &mut Conn, req: &Request, m: &str, sv: &[&str]) -> Result<N
             swarm::secret_remove(kind_of(k), id)?;
             conn.send(204, "text/plain", b"", &[])?;
         }
-        _ => return Err(not_found(format!("page not found: {} {}", m, req.path))),
+        _ => return Err(not_found("page not found".to_string())),
     }
     Ok(Next::KeepAlive)
 }
@@ -2043,10 +2255,11 @@ fn build(conn: &mut Conn, req: &Request) -> Result<()> {
         ssh: vec![],
         session: None,
         named_contexts: vec![],
+        extra_hosts: req.q("extrahosts").map(|h| h.split(',').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default(),
     };
     conn.start_stream("application/json")?;
     let res = {
-        let w = JsonLines { conn, key: "stream", buf: Vec::new() };
+        let w = JsonLines { conn, key: "stream", buf: Vec::new(), started: true };
         crate::build::build_with_output(&opts, Box::new(w))
     };
     match res {
@@ -2060,4 +2273,53 @@ fn build(conn: &mut Conn, req: &Request) -> Result<()> {
     }
     conn.end_stream()?;
     Ok(())
+}
+
+
+fn top_ps(pids: &[i32], args: &str) -> Result<Value> {
+    let list: Vec<String> = pids.iter().map(|p| p.to_string()).collect();
+    let out = std::process::Command::new("ps").args(args.split_whitespace()).arg("-q").arg(list.join(",")).output()?;
+    if !out.status.success() {
+        bail!("Error running ps: {}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    let mut lines = text.lines();
+    let titles: Vec<String> = lines.next().unwrap_or_default().split_whitespace().map(String::from).collect();
+    let pid_col = titles.iter().position(|t| t == "PID").ok_or_else(|| anyhow!("Couldn't find PID field in ps output"))?;
+    let mut procs = Vec::new();
+    for line in lines.filter(|l| !l.trim().is_empty()) {
+        let mut fields: Vec<String> = Vec::new();
+        let mut rest = line.trim_start();
+        while fields.len() + 1 < titles.len() {
+            let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+            fields.push(rest[..end].to_string());
+            rest = rest[end..].trim_start();
+        }
+        fields.push(rest.to_string());
+        if fields.get(pid_col).and_then(|p| p.parse::<i32>().ok()).is_some_and(|p| pids.contains(&p)) {
+            procs.push(fields);
+        }
+    }
+    Ok(json!({"Titles": titles, "Processes": procs}))
+}
+
+fn df_usage(df: &mut Value) {
+    let items = |k: &str| -> Vec<Value> { df[k].as_array().cloned().unwrap_or_default() };
+    let (images, containers, volumes, cache) = (items("Images"), items("Containers"), items("Volumes"), items("BuildCache"));
+    let image_total: u64 = images.iter().map(|i| i["Size"].as_u64().unwrap_or(0)).sum();
+    let image_reclaim: u64 = images.iter().filter(|i| i["Containers"].as_u64() == Some(0)).map(|i| i["Size"].as_u64().unwrap_or(0).saturating_sub(i["SharedSize"].as_u64().unwrap_or(0))).sum();
+    let image_active = images.iter().filter(|i| i["Containers"].as_u64().unwrap_or(0) > 0).count();
+    let container_total: u64 = containers.iter().map(|c| c["SizeRw"].as_u64().unwrap_or(0)).sum();
+    let container_reclaim: u64 = containers.iter().filter(|c| c["State"] != "running").map(|c| c["SizeRw"].as_u64().unwrap_or(0)).sum();
+    let volume_size = |v: &Value| v["UsageData"]["Size"].as_u64().unwrap_or(0);
+    let volume_total: u64 = volumes.iter().map(volume_size).sum();
+    let volume_reclaim: u64 = volumes.iter().filter(|v| v["UsageData"]["RefCount"].as_u64() == Some(0)).map(volume_size).sum();
+    df["ImageUsage"] = if images.is_empty() { json!({}) } else { json!({"Items": images, "Reclaimable": image_reclaim, "TotalCount": images.len(), "TotalSize": image_total}) };
+    if image_active > 0 {
+        df["ImageUsage"]["ActiveCount"] = json!(image_active);
+    }
+    df["ContainerUsage"] = if containers.is_empty() { json!({}) } else { json!({"Items": containers, "Reclaimable": container_reclaim, "TotalCount": containers.len(), "TotalSize": container_total}) };
+    df["VolumeUsage"] = if volumes.is_empty() { json!({}) } else { json!({"Items": volumes, "Reclaimable": volume_reclaim, "TotalCount": volumes.len(), "TotalSize": volume_total}) };
+    let cache_total: u64 = cache.iter().map(|c| c["Size"].as_u64().unwrap_or(0)).sum();
+    df["BuildCacheUsage"] = if cache.is_empty() { json!({}) } else { json!({"Items": cache, "Reclaimable": cache_total, "TotalCount": cache.len(), "TotalSize": cache_total}) };
 }

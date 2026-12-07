@@ -42,10 +42,6 @@ mod transfer;
 mod util;
 
 fn main() {
-    let argv0 = std::env::args().next().unwrap_or_default();
-    if argv0.ends_with("docker-init") {
-        std::process::exit(init::main());
-    }
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(|a| a == "__shim").unwrap_or(false) {
         std::process::exit(shim::shim_main(&args[2..]));

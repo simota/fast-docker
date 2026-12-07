@@ -77,7 +77,7 @@ check "exec exit code" "5" "$?"
 check "exec user" "uid=405" "$($F exec -u guest web id)"
 check "exec workdir" "/etc" "$($F exec -w /etc web pwd)"
 check "inspect pid" "running" "$($F inspect -f '{{.State.Status}}' web)"
-check "inspect ip" "10.88." "$($F inspect -f '{{.NetworkSettings.IPAddress}}' web)"
+check "inspect ip" "10.88." "$($F inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' web)"
 check "top" "sleep 1000" "$($F top web)"
 check "stats" "web" "$($F stats --no-stream web)"
 $F pause web
@@ -179,8 +179,31 @@ check "rmi tag" "Untagged: myalpine:v1" "$($F rmi myalpine:v1)"
 check "inspect image" "sha256:" "$($F inspect -f '{{.Id}}' alpine)"
 check "image cmd" "[/bin/sh]" "$($F image inspect -f '{{.Config.Cmd}}' alpine)"
 check "version" "API version" "$($F version)"
-check "info" "Storage Driver: overlay2" "$($F info)"
+check "info" "Storage Driver: overlayfs" "$($F info)"
 check "container ls" "CONTAINER ID" "$($F container ls -a)"
+$F run -d --name pidsrc alpine sleep 60 >/dev/null
+check "pid namespace shared with container" "sleep 60" "$($F run --rm --pid container:pidsrc alpine ps)"
+check "name filter is a regular expression" "pidsrc" "$($F ps --filter 'name=^pids.c$' --format '{{.Names}}')"
+check "name filter anchors exclude partial names" "0" "$($F ps --filter 'name=^pids$' --format '{{.Names}}' | wc -l)"
+$F rm -f pidsrc >/dev/null
+$F run --name pfk --label keep=no alpine true
+$F tag alpine pfimg:x
+$F system prune -a -f --filter label=nosuch=1 >/dev/null
+check "prune label filter keeps non-matching container" "pfk" "$($F ps -a --filter name=pfk --format '{{.Names}}')"
+check "prune label filter keeps non-matching image" "x" "$($F images pfimg --format '{{.Tag}}')"
+$F container prune -f --filter label=keep=no >/dev/null
+check "prune label filter removes matching container" "0" "$($F ps -a --filter name=pfk --format '{{.Names}}' | wc -l)"
+$F rmi pfimg:x >/dev/null
+VH=$(mktemp -d); echo keep > $VH/keep.txt
+$F volume create -o type=none -o o=bind -o device=$VH vbind >/dev/null
+check "local volume bind option mounts device" "keep" "$($F run --rm -v vbind:/v alpine sh -c 'cat /v/keep.txt; echo new > /v/new.txt')"
+$F volume rm vbind >/dev/null
+check "removing bind option volume keeps host files" "keep.txt new.txt" "$(ls $VH | tr '\n' ' ')"
+rm -rf $VH
+$F volume create -o type=tmpfs -o device=tmpfs -o o=size=1m vtmpfs >/dev/null
+check "local volume tmpfs option" "tmpfs 1024" "$($F run --rm -v vtmpfs:/v alpine sh -c 'df -k /v | tail -1 | awk "{print \$1, \$2}"')"
+check "tmpfs option volume unmounted after last container" "0" "$(grep -c volumes/vtmpfs/_data /proc/self/mountinfo)"
+$F volume rm vtmpfs >/dev/null
 
 cleanup
 echo "passed=$pass failed=$fail"

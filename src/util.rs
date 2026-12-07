@@ -308,6 +308,14 @@ pub fn process_start_time(pid: i32) -> Option<u64> {
     rest.split_whitespace().nth(19)?.parse().ok()
 }
 
+pub fn filter_regex_match(pattern: &str, value: &str) -> bool {
+    regex::Regex::new(pattern).is_ok_and(|r| r.is_match(value))
+}
+
+pub fn process_live(pid: i32) -> bool {
+    fs::read_to_string(format!("/proc/{}/stat", pid)).ok().and_then(|st| st.rfind(')').map(|i| !st[i + 1..].trim_start().starts_with('Z'))).unwrap_or(false)
+}
+
 pub fn kernel_at_least(major: u32, minor: u32) -> bool {
     let rel = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
     let mut it = rel.trim().split(|c: char| !c.is_ascii_digit()).filter_map(|x| x.parse::<u32>().ok());

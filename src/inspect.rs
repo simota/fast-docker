@@ -3,6 +3,23 @@ use crate::image::Image;
 use crate::network::{self, Network};
 use crate::util;
 use serde_json::{json, Map, Value};
+use std::cell::Cell;
+
+pub const LATEST_API_MINOR: u32 = 57;
+
+thread_local! {
+    static REQUEST_API_MINOR: Cell<u32> = const { Cell::new(LATEST_API_MINOR) };
+}
+
+pub fn set_request_api_minor(minor: u32) {
+    REQUEST_API_MINOR.with(|v| v.set(minor));
+}
+
+pub fn api_at_least(minor: u32) -> bool {
+    REQUEST_API_MINOR.with(|v| v.get() >= minor)
+}
+
+const TOP_LEVEL_ENDPOINT_FIELDS: [&str; 8] = ["EndpointID", "Gateway", "GlobalIPv6Address", "GlobalIPv6PrefixLen", "IPAddress", "IPPrefixLen", "IPv6Gateway", "MacAddress"];
 
 fn port_map(c: &Container) -> Value {
     let mut m = Map::new();
@@ -12,11 +29,13 @@ fn port_map(c: &Container) -> Value {
     if c.running() {
         for p in &c.spec.ports {
             let key = format!("{}/{}", p.container_port, p.proto);
-            let entry = json!({"HostIp": if p.host_ip.is_empty() { "0.0.0.0" } else { &p.host_ip }, "HostPort": p.host_port.to_string()});
-            match m.get_mut(&key) {
-                Some(Value::Array(a)) => a.push(entry),
-                _ => {
-                    m.insert(key, json!([entry]));
+            for ip in p.host_ips() {
+                let entry = json!({"HostIp": ip, "HostPort": p.host_port.to_string()});
+                match m.get_mut(&key) {
+                    Some(Value::Array(a)) => a.push(entry),
+                    _ => {
+                        m.insert(key.clone(), json!([entry]));
+                    }
                 }
             }
         }
@@ -88,15 +107,13 @@ pub fn networks_json(c: &Container) -> Map<String, Value> {
 
 pub fn endpoint_json(c: &Container, n: &Network, ep: Option<&EndpointState>, att: Option<&NetAttach>) -> Value {
     let e = ep.cloned().unwrap_or_default();
-    let mut aliases: Vec<String> = att.map(|a| a.aliases.clone()).unwrap_or_default();
-    if n.is_user_defined() {
-        aliases.push(c.id[..12].to_string());
-    }
+    let aliases: Vec<String> = att.map(|a| a.aliases.clone()).unwrap_or_default();
+    let dns_names: Vec<String> = std::iter::once(c.name.clone()).chain(aliases.iter().cloned()).chain(std::iter::once(c.id[..12].to_string())).collect();
     let ipam = att.filter(|a| !a.ipv4.is_empty() || !a.ipv6.is_empty()).map(|a| json!({"IPv4Address": a.ipv4, "IPv6Address": a.ipv6})).unwrap_or(Value::Null);
     json!({
         "IPAMConfig": ipam,
         "Links": null,
-        "Aliases": if n.is_user_defined() { json!(aliases) } else { Value::Null },
+        "Aliases": if n.is_user_defined() && !aliases.is_empty() { json!(aliases) } else { Value::Null },
         "MacAddress": e.mac,
         "DriverOpts": null,
         "GwPriority": 0,
@@ -108,7 +125,7 @@ pub fn endpoint_json(c: &Container, n: &Network, ep: Option<&EndpointState>, att
         "IPv6Gateway": e.gateway6,
         "GlobalIPv6Address": e.ipv6,
         "GlobalIPv6PrefixLen": e.prefix6,
-        "DNSNames": if n.is_user_defined() { json!([c.name.clone(), c.id[..12].to_string()]) } else { Value::Null },
+        "DNSNames": if n.is_user_defined() { json!(dns_names) } else { Value::Null },
     })
 }
 
@@ -146,7 +163,7 @@ pub fn container(c: &Container) -> Value {
         "LogPath": c.log_path(),
         "Name": format!("/{}", c.name),
         "RestartCount": st.restart_count,
-        "Driver": "overlay2",
+        "Driver": "overlayfs",
         "Platform": "linux",
         "MountLabel": "",
         "ProcessLabel": "",
@@ -177,6 +194,7 @@ pub fn container(c: &Container) -> Value {
             "Cgroup": "",
             "Links": if c.spec.links.is_empty() { Value::Null } else { json!(c.spec.links.iter().map(|l| { let (n, a) = l.split_once(':').unwrap_or((l, l)); format!("/{}:/{}/{}", n, c.name, a) }).collect::<Vec<_>>()) },
             "OomScoreAdj": 0,
+            "OomKillDisable": null,
             "PidMode": c.spec.pid_mode,
             "Privileged": c.spec.privileged,
             "PublishAllPorts": c.spec.publish_all,
@@ -192,6 +210,21 @@ pub fn container(c: &Container) -> Value {
             "NanoCpus": c.spec.nano_cpus,
             "CgroupParent": "",
             "BlkioWeight": 0,
+            "BlkioWeightDevice": [],
+            "BlkioDeviceReadBps": [],
+            "BlkioDeviceWriteBps": [],
+            "BlkioDeviceReadIOps": [],
+            "BlkioDeviceWriteIOps": [],
+            "ConsoleSize": [0, 0],
+            "CpuCount": 0,
+            "CpuPercent": 0,
+            "CpuRealtimePeriod": 0,
+            "CpuRealtimeRuntime": 0,
+            "DeviceCgroupRules": null,
+            "DeviceRequests": null,
+            "IOMaximumBandwidth": 0,
+            "IOMaximumIOps": 0,
+            "MemorySwappiness": null,
             "CpuPeriod": c.spec.cpu_period,
             "CpuQuota": c.spec.cpu_quota,
             "CpusetCpus": c.spec.cpuset_cpus,
@@ -210,21 +243,12 @@ pub fn container(c: &Container) -> Value {
                 let (s, h) = v.split_once(':').unwrap_or((v, v));
                 json!({"Name": n, "Soft": s.parse::<i64>().unwrap_or(0), "Hard": h.parse::<i64>().unwrap_or(0)})
             }).collect::<Vec<_>>(),
-            "Init": c.spec.init,
             "Sysctls": c.spec.sysctls,
             "Tmpfs": c.spec.mounts.iter().filter(|m| m.kind == "tmpfs").map(|m| (m.destination.clone(), Value::String(m.options.join(",")))).collect::<Map<_, _>>(),
             "MaskedPaths": if c.spec.privileged { json!(null) } else { json!(["/proc/asound","/proc/acpi","/proc/kcore","/proc/keys","/proc/latency_stats","/proc/timer_list","/proc/timer_stats","/proc/sched_debug","/proc/scsi","/sys/firmware","/sys/devices/virtual/powercap"]) },
             "ReadonlyPaths": if c.spec.privileged { json!(null) } else { json!(["/proc/bus","/proc/fs","/proc/irq","/proc/sys","/proc/sysrq-trigger"]) },
         },
-        "GraphDriver": {
-            "Data": {
-                "LowerDir": crate::image::load(&c.spec.image_id).map(|i| i.layer_dirs().iter().rev().map(|p| p.to_string_lossy().to_string()).collect::<Vec<_>>().join(":")).unwrap_or_default(),
-                "MergedDir": c.merged(),
-                "UpperDir": c.upper(),
-                "WorkDir": c.work(),
-            },
-            "Name": "overlay2"
-        },
+        "GraphDriver": {"Data": null, "Name": "overlayfs"},
         "Mounts": mounts_json(c),
         "Config": {
             "Hostname": c.spec.hostname,
@@ -233,7 +257,6 @@ pub fn container(c: &Container) -> Value {
             "AttachStdin": c.spec.open_stdin && c.spec.stdin_once,
             "AttachStdout": true,
             "AttachStderr": true,
-            "ExposedPorts": if c.spec.exposed_ports.is_empty() { Value::Null } else { exposed(c) },
             "Tty": c.spec.tty,
             "OpenStdin": c.spec.open_stdin,
             "StdinOnce": c.spec.stdin_once,
@@ -245,20 +268,12 @@ pub fn container(c: &Container) -> Value {
             } else { Value::Null },
             "WorkingDir": c.spec.working_dir,
             "Entrypoint": if c.spec.entrypoint.is_empty() { Value::Null } else { json!(c.spec.entrypoint) },
-            "OnBuild": null,
             "Labels": c.spec.labels,
-            "StopSignal": if c.spec.stop_signal.is_empty() { Value::Null } else { json!(c.spec.stop_signal) },
-            "StopTimeout": c.spec.stop_timeout,
         },
         "NetworkSettings": {
             "SandboxID": if running { util::random_id_stable(&c.id, "sandbox") } else { String::new() },
             "SandboxKey": if running { format!("/proc/{}/ns/net", st.pid) } else { String::new() },
             "Ports": port_map(c),
-            "HairpinMode": false,
-            "LinkLocalIPv6Address": "",
-            "LinkLocalIPv6PrefixLen": 0,
-            "SecondaryIPAddresses": null,
-            "SecondaryIPv6Addresses": null,
             "EndpointID": if running && default_net { util::random_id_stable(&c.id, network::DEFAULT_NETWORK) } else { String::new() },
             "Gateway": primary.gateway,
             "GlobalIPv6Address": primary.ipv6,
@@ -276,20 +291,132 @@ pub fn container(c: &Container) -> Value {
     if let Some(h) = &c.spec.healthcheck {
         v["Config"]["Healthcheck"] = h.to_json();
     }
+    if !c.spec.exposed_ports.is_empty() {
+        v["Config"]["ExposedPorts"] = exposed(c);
+    }
+    if !c.spec.stop_signal.is_empty() {
+        v["Config"]["StopSignal"] = json!(c.spec.stop_signal);
+    }
+    if let Some(t) = c.spec.stop_timeout {
+        v["Config"]["StopTimeout"] = json!(t);
+    }
+    if c.spec.init {
+        v["HostConfig"]["Init"] = json!(true);
+    }
+    if let Some(hc) = v["HostConfig"].as_object_mut() {
+        for k in ["Sysctls", "Tmpfs"] {
+            if hc.get(k).and_then(|x| x.as_object()).is_some_and(|m| m.is_empty()) {
+                hc.remove(k);
+            }
+        }
+    }
+    let image = crate::image::load(&c.spec.image_id).ok();
+    if api_at_least(48) {
+        if let Some(img) = &image {
+            v["ImageManifestDescriptor"] = img.manifest_descriptor();
+        }
+    }
+    if api_at_least(52) {
+        if let Some(o) = v.as_object_mut() {
+            o.remove("GraphDriver");
+            o.insert("Storage".into(), json!({"RootFS": {"Snapshot": {"Name": "overlayfs"}}}));
+        }
+        if let Some(ns) = v["NetworkSettings"].as_object_mut() {
+            for k in TOP_LEVEL_ENDPOINT_FIELDS {
+                ns.remove(k);
+            }
+        }
+    }
     v
 }
 
+pub fn health_summary(c: &Container) -> Value {
+    if c.state.health.is_empty() {
+        json!({"Status": "none", "FailingStreak": 0})
+    } else {
+        json!({"Status": c.state.health, "FailingStreak": c.state.health_failing})
+    }
+}
+
+const OCI_IMAGE_CONFIG_FIELDS: [&str; 13] = ["User", "ExposedPorts", "Env", "Entrypoint", "Cmd", "Volumes", "WorkingDir", "Labels", "StopSignal", "ArgsEscaped", "Healthcheck", "OnBuild", "Shell"];
+
+pub fn typed_view(v: &Value) -> Value {
+    let mut out = v.clone();
+    if out.get("RootFS").is_some() {
+        if let Some(cfg) = out.get_mut("Config").and_then(|c| c.as_object_mut()) {
+            for k in OCI_IMAGE_CONFIG_FIELDS {
+                cfg.entry(k).or_insert(Value::Null);
+            }
+        }
+    }
+    out
+}
+
+fn image_config_oci(cfg: &Value) -> Value {
+    let mut out = Map::new();
+    for k in OCI_IMAGE_CONFIG_FIELDS {
+        match cfg.get(k) {
+            None | Some(Value::Null) => {}
+            Some(Value::String(x)) if x.is_empty() => {}
+            Some(Value::Array(x)) if x.is_empty() => {}
+            Some(Value::Object(x)) if x.is_empty() => {}
+            Some(Value::Bool(false)) => {}
+            Some(x) => {
+                out.insert(k.to_string(), x.clone());
+            }
+        }
+    }
+    Value::Object(out)
+}
+
+pub fn annotated_descriptor(img: &Image) -> Value {
+    let mut d = img.descriptor();
+    let ann = image_annotations(img);
+    if ann.as_object().is_some_and(|a| !a.is_empty()) {
+        d["annotations"] = ann;
+    }
+    d
+}
+
+fn image_annotations(img: &Image) -> Value {
+    let mut a = Map::new();
+    if let Some(t) = img.tags.first() {
+        if let Ok(r) = crate::reference::Reference::parse(t) {
+            if !img.meta.repo_digests.is_empty() {
+                a.insert(format!("containerd.io/distribution.source.{}", r.registry), json!(r.repository));
+            }
+            a.insert("io.containerd.image.name".into(), json!(r.full_string()));
+            a.insert("org.opencontainers.image.ref.name".into(), json!(r.tag.clone().unwrap_or_else(|| "latest".into())));
+        }
+    }
+    Value::Object(a)
+}
+
 pub fn add_size(c: &Container, v: &mut Value) {
-    let rw = util::dir_size(&c.upper());
+    let rw = crate::transfer::rw_disk_usage(&c.upper());
     let img = crate::image::load(&c.spec.image_id).map(|i| i.meta.size).unwrap_or(0);
     v["SizeRw"] = json!(rw);
     v["SizeRootFs"] = json!(rw + img);
 }
 
+fn image_config<T: serde::Serialize>(c: &T) -> Value {
+    let mut out = json!({
+        "Hostname": "", "Domainname": "", "User": "", "AttachStdin": false, "AttachStdout": false, "AttachStderr": false,
+        "Tty": false, "OpenStdin": false, "StdinOnce": false, "Env": null, "Cmd": null, "Image": "", "Volumes": null,
+        "WorkingDir": "", "Entrypoint": null, "OnBuild": null, "Labels": null,
+    });
+    if let Some(m) = serde_json::to_value(c).ok().as_ref().and_then(|v| v.as_object()) {
+        for (k, v) in m {
+            out[k] = v.clone();
+        }
+    }
+    out
+}
+
 pub fn image(img: &Image) -> Value {
     let cfg = &img.config;
     let size = img.meta.size;
-    json!({
+    let mut v = json!({
         "Id": img.display_id(),
         "RepoTags": img.tags,
         "RepoDigests": img.meta.repo_digests,
@@ -298,21 +425,41 @@ pub fn image(img: &Image) -> Value {
         "Created": cfg.created.clone().unwrap_or_else(|| util::rfc3339(0)),
         "DockerVersion": "",
         "Author": cfg.author.clone().unwrap_or_default(),
-        "Config": serde_json::to_value(&cfg.config).unwrap_or(Value::Null),
+        "Config": image_config(&cfg.config),
         "Architecture": cfg.architecture,
         "Variant": cfg.variant,
         "Os": cfg.os,
         "Size": size,
-        "VirtualSize": size,
-        "GraphDriver": {
-            "Data": {
-                "LowerDir": img.layer_dirs().iter().rev().map(|p| p.to_string_lossy().to_string()).collect::<Vec<_>>().join(":"),
-            },
-            "Name": "overlay2"
-        },
+        "GraphDriver": {"Data": null, "Name": "overlayfs"},
         "RootFS": {"Type": "layers", "Layers": cfg.rootfs.diff_ids},
         "Metadata": {"LastTagTime": "0001-01-01T00:00:00Z"}
-    })
+    });
+    if api_at_least(48) {
+        v["Descriptor"] = annotated_descriptor(img);
+    }
+    if api_at_least(50) {
+        v["Config"] = image_config_oci(&v["Config"]);
+    }
+    if api_at_least(52) {
+        if let Some(o) = v.as_object_mut() {
+            o.remove("GraphDriver");
+            o.remove("DockerVersion");
+            o.remove("Author");
+            o.remove("Parent");
+        }
+    }
+    if api_at_least(53) && !img.meta.repo_digests.is_empty() {
+        let repos: Vec<Value> = img
+            .meta
+            .repo_digests
+            .iter()
+            .filter_map(|d| d.split_once('@'))
+            .filter_map(|(name, _)| crate::reference::Reference::parse(name).ok())
+            .map(|r| json!({"Repository": r.full_name()}))
+            .collect();
+        v["Identity"] = json!({"Pull": repos});
+    }
+    v
 }
 
 pub fn network(n: &Network) -> Value {
@@ -333,10 +480,10 @@ pub fn network(n: &Network) -> Value {
         ipam_config.push(json!({"Subnet": n.subnet6, "Gateway": n.gateway6}));
     }
     let mut options = json!(n.options);
-    if n.driver == "bridge" {
+    if n.name == network::DEFAULT_NETWORK {
         options["com.docker.network.bridge.name"] = json!(n.bridge);
     }
-    json!({
+    let mut v = json!({
         "Name": n.name,
         "Id": n.id,
         "Created": util::rfc3339(n.created),
@@ -344,7 +491,7 @@ pub fn network(n: &Network) -> Value {
         "Driver": n.driver,
         "EnableIPv4": true,
         "EnableIPv6": n.ipv6,
-        "IPAM": {"Driver": if n.ipam_driver.is_empty() { "default".to_string() } else { n.ipam_driver.clone() }, "Options": null, "Config": ipam_config},
+        "IPAM": {"Driver": if n.ipam_driver.is_empty() { "default".to_string() } else { n.ipam_driver.clone() }, "Options": {}, "Config": ipam_config},
         "Internal": n.internal,
         "Attachable": n.attachable,
         "Ingress": n.ingress,
@@ -353,14 +500,21 @@ pub fn network(n: &Network) -> Value {
         "Containers": containers,
         "Options": options,
         "Labels": n.labels,
-    })
+    });
+    if api_at_least(52) && !n.subnet.is_empty() {
+        let (_, len) = n.prefix();
+        let in_use = 3 + network::leases_of(n).len() as u64;
+        let total = 1u64 << (32 - u32::from(len.min(32)));
+        v["Status"] = json!({"IPAM": {"Subnets": {n.subnet.clone(): {"IPsInUse": in_use, "DynamicIPsAvailable": total.saturating_sub(in_use)}}}});
+    }
+    v
 }
 
 pub fn volume(v: &crate::ops::VolumeMeta) -> Value {
     json!({
         "CreatedAt": util::rfc3339(v.created),
         "Driver": v.driver,
-        "Labels": v.labels,
+        "Labels": if v.labels.is_empty() { Value::Null } else { json!(v.labels) },
         "Mountpoint": crate::ops::volume_mountpoint(v),
         "Options": if v.opts.is_empty() { Value::Null } else { json!(v.opts) },
         "Name": v.name,

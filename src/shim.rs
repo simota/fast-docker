@@ -167,7 +167,7 @@ pub fn supervise(id: &str, attach: Option<AttachIo>, result_fd: RawFd, wait_clie
     let listeners = match network::bind_ports(&mut ports) {
         Ok(l) => l,
         Err(e) => {
-            let msg = format!("driver failed programming external connectivity on endpoint {}: {:#}", c.name, e);
+            let msg = format!("failed to set up container networking: driver failed programming external connectivity on endpoint {} ({}): {}", c.name, util::random_id_stable(&c.id, &c.spec.network), e);
             report(result_fd, &format!("err 125 {}", msg));
             c.update_state(|s| {
                 s.status = "created".into();

@@ -55,7 +55,57 @@ fn header_for(md: &fs::Metadata, kind: tar::EntryType) -> tar::Header {
     h
 }
 
+const INIT_PATHS: [&str; 4] = ["etc/resolv.conf", "etc/hostname", "etc/hosts", "sbin/docker-init"];
+
+pub fn rw_disk_usage(upper: &Path) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(md) = fs::symlink_metadata(upper) else { return 0 };
+    let mut seen = std::collections::HashSet::new();
+    let mut total = md.blocks() * 512;
+    let mut stack = vec![PathBuf::new()];
+    while let Some(rel) = stack.pop() {
+        let Ok(rd) = fs::read_dir(upper.join(&rel)) else { continue };
+        for e in rd.flatten() {
+            let r = rel.join(e.file_name());
+            if init_only(upper, &r) {
+                continue;
+            }
+            let Ok(md) = e.metadata() else { continue };
+            if seen.insert((md.dev(), md.ino())) {
+                total += md.blocks() * 512;
+            }
+            if md.is_dir() {
+                stack.push(r);
+            }
+        }
+    }
+    total
+}
+
+pub fn init_only(root: &Path, rel: &Path) -> bool {
+    let r = rel.to_string_lossy();
+    if INIT_PATHS.contains(&r.as_ref()) {
+        return true;
+    }
+    let prefix = format!("{}/", r);
+    if r.is_empty() || !INIT_PATHS.iter().any(|p| p.starts_with(&prefix)) {
+        return false;
+    }
+    match fs::read_dir(root.join(rel)) {
+        Ok(rd) => rd.flatten().all(|e| init_only(root, &rel.join(e.file_name()))),
+        Err(_) => false,
+    }
+}
+
+pub fn write_upper_tar<W: Write>(root: &Path, out: W) -> Result<W> {
+    write_tar(root, out, true, true)
+}
+
 pub fn write_tree_tar<W: Write>(root: &Path, out: W, overlay_whiteouts: bool) -> Result<W> {
+    write_tar(root, out, overlay_whiteouts, false)
+}
+
+fn write_tar<W: Write>(root: &Path, out: W, overlay_whiteouts: bool, skip_init: bool) -> Result<W> {
     let mut b = tar::Builder::new(out);
     b.mode(tar::HeaderMode::Complete);
     let mut links: HashMap<(u64, u64), PathBuf> = HashMap::new();
@@ -75,6 +125,9 @@ pub fn write_tree_tar<W: Write>(root: &Path, out: W, overlay_whiteouts: bool) ->
             let name = e.file_name();
             let path = e.path();
             let relp = rel.join(&name);
+            if skip_init && init_only(root, &relp) {
+                continue;
+            }
             let md = fs::symlink_metadata(&path)?;
             let ft = md.file_type();
             if ft.is_char_device() && overlay_whiteouts && md.rdev() == 0 {
@@ -205,7 +258,7 @@ pub fn with_rootfs<F: FnOnce(&Path) -> Result<()>>(c: &Container, f: F) -> Resul
         return f(Path::new(&format!("/proc/{}/root", c.state.pid)));
     }
     let img = image::load(&c.spec.image_id)?;
-    let lower: Vec<String> = img.config.rootfs.diff_ids.iter().rev().map(|d| d.trim_start_matches("sha256:").to_string()).collect();
+    let lower = img.overlay_lowers();
     let (r, w) = util::pipe_cloexec()?;
     let pid = unsafe { libc::fork() };
     if pid < 0 {
@@ -328,6 +381,9 @@ pub fn diff(name: &str) -> Result<()> {
         };
         for e in rd.flatten() {
             let relp = rel.join(e.file_name());
+            if init_only(&upper, &relp) {
+                continue;
+            }
             let md = match fs::symlink_metadata(e.path()) {
                 Ok(m) => m,
                 Err(_) => continue,
@@ -383,7 +439,7 @@ pub fn commit(name: &str, repo: Option<&str>, author: Option<String>, message: O
     let base = image::load(&c.spec.image_id)?;
     let tmp = tempfile_path::TempPath::new()?;
     let f = fs::File::create(tmp.path())?;
-    write_tree_tar(&c.upper(), f, true)?;
+    write_upper_tar(&c.upper(), f)?;
     let (diff_id, _) = store_layer_from_tar_file(tmp.path())?;
     let mut cfg = base.config.clone();
     cfg.config.cmd = if c.spec.cmd.is_empty() { None } else { Some(c.spec.cmd.clone()) };
@@ -616,7 +672,14 @@ pub fn save_to<W: Write>(w: W, items: &[SaveItem], compressed: bool) -> Result<W
     let mut manifest = Vec::new();
     let mut index = Vec::new();
     let mut written: Vec<String> = Vec::new();
-    for SaveItem { id, tags, variants } in items {
+    let mut merged: Vec<SaveItem> = Vec::new();
+    for it in items {
+        match merged.iter_mut().find(|m| m.id == it.id) {
+            Some(m) => m.tags.extend(it.tags.iter().filter(|t| !m.tags.contains(t)).cloned().collect::<Vec<_>>()),
+            None => merged.push(SaveItem { id: it.id.clone(), tags: it.tags.clone(), variants: it.variants.clone() }),
+        }
+    }
+    for SaveItem { id, tags, variants } in &merged {
         let ib = append_image_blobs(&mut b, &mut written, id, compressed)?;
         let desc = if variants.len() > 1 {
             let mut descs = Vec::new();

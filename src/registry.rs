@@ -321,6 +321,39 @@ pub fn encode_basic(user: &str, pass: &str) -> String {
     base64::engine::general_purpose::STANDARD.encode(format!("{}:{}", user, pass))
 }
 
+pub fn search(term: &str, limit: usize) -> Result<Vec<serde_json::Value>> {
+    let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(30)).timeout_read(Duration::from_secs(60)).user_agent("fdock/0.1").build();
+    let resp: serde_json::Value = agent
+        .get("https://index.docker.io/v1/search")
+        .query("q", term)
+        .query("n", &limit.to_string())
+        .call()
+        .map_err(|e| match e {
+            ureq::Error::Status(c, _) => anyhow!("Unexpected status code {}", c),
+            other => anyhow!("{}", other),
+        })?
+        .into_json()?;
+    Ok(resp["results"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .take(limit)
+        .map(|r| serde_json::json!({"name": r["name"], "description": r["description"].as_str().unwrap_or_default(), "star_count": r["star_count"].as_u64().unwrap_or(0), "is_official": r["is_official"].as_bool().unwrap_or(false), "is_automated": r["is_automated"].as_bool().unwrap_or(false)}))
+        .collect())
+}
+
+pub fn search_filtered(term: &str, limit: usize, filters: &std::collections::HashMap<String, Vec<String>>) -> Result<Vec<serde_json::Value>> {
+    let want = |k: &str| filters.get(k).and_then(|v| v.first()).cloned();
+    let stars: u64 = want("stars").and_then(|s| s.parse().ok()).unwrap_or(0);
+    let official = want("is-official").map(|v| v == "true");
+    let automated = want("is-automated").map(|v| v == "true");
+    Ok(search(term, limit.max(1))?
+        .into_iter()
+        .filter(|r| r["star_count"].as_u64().unwrap_or(0) >= stars && official.map(|o| r["is_official"] == o).unwrap_or(true) && automated.map(|a| r["is_automated"] == a).unwrap_or(true))
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
