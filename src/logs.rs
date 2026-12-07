@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 const MAX_LINE: usize = 16 * 1024;
 
 pub struct LogWriter {
+    sink: Option<Box<dyn crate::logdrivers::Sink>>,
     file: Option<fs::File>,
     partial: [Vec<u8>; 2],
     path: PathBuf,
@@ -27,7 +28,12 @@ impl LogWriter {
             None
         };
         let written = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-        LogWriter { file, partial: [Vec::new(), Vec::new()], path: path.to_path_buf(), max_size, max_file: max_file.max(1), written }
+        LogWriter { sink: None, file, partial: [Vec::new(), Vec::new()], path: path.to_path_buf(), max_size, max_file: max_file.max(1), written }
+    }
+
+    pub fn with_sink(mut self, sink: Option<Box<dyn crate::logdrivers::Sink>>) -> LogWriter {
+        self.sink = sink;
+        self
     }
 
     fn rotate(&mut self) {
@@ -43,6 +49,9 @@ impl LogWriter {
     }
 
     fn emit(&mut self, stream: usize, line: &[u8]) {
+        if let Some(sink) = &mut self.sink {
+            sink.send(stream, line, util::now_nanos());
+        }
         if let Some(f) = &mut self.file {
             let name = if stream == 0 { "stdout" } else { "stderr" };
             let rec = format!(

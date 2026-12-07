@@ -1673,13 +1673,14 @@ pub fn build_with_output<'a>(opts: &'a BuildOpts, out: Box<dyn Write + 'a>) -> R
         }
         cfg.config.labels = Some(labels);
     }
-    cfg.created = Some(util::rfc3339(util::now_nanos()));
+    cfg.created = cfg.history.iter().rev().find(|h| !h.empty_layer).and_then(|h| h.created.clone()).or_else(|| Some(util::rfc3339(util::now_nanos())));
     let bytes = serde_json::to_vec(&cfg)?;
     let id = image::register(&bytes, None, None)?;
+    let shown = crate::transfer::seal_built_image(&id)?;
     for t in &opts.tags {
         image::tag(&id, t)?;
     }
-    b.say(&format!("Successfully built {}", short(&id)));
+    b.say(&format!("Successfully built {}", short(&shown)));
     for t in &opts.tags {
         let r = Reference::parse(t)?;
         b.say(&format!("Successfully tagged {}", r.familiar_string()));

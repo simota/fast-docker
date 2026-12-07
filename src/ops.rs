@@ -162,11 +162,17 @@ pub fn parse_mount(spec: &str) -> Result<Mount> {
             _ => bail!("unexpected key '{}' in '{}'", k, spec),
         }
     }
+    if !matches!(m.kind.as_str(), "bind" | "volume" | "tmpfs") {
+        bail!("invalid mount config for type \"{}\": mount type unknown", m.kind);
+    }
     if m.destination.is_empty() {
-        bail!("target is required");
+        bail!("invalid mount config for type \"{}\": field Target must not be empty", m.kind);
     }
     match m.kind.as_str() {
         "bind" => {
+            if m.source.is_empty() {
+                bail!("invalid mount config for type \"bind\": field Source must not be empty");
+            }
             if !std::path::Path::new(&m.source).exists() {
                 bail!("invalid mount config for type \"bind\": bind source path does not exist: {}", m.source);
             }
@@ -180,8 +186,7 @@ pub fn parse_mount(spec: &str) -> Result<Mount> {
             }
             m.source = crate::runtime::volume_dir(&m.name).to_string_lossy().to_string();
         }
-        "tmpfs" => {}
-        other => bail!("invalid mount type {}", other),
+        _ => {}
     }
     Ok(m)
 }
@@ -198,6 +203,8 @@ pub fn parse_tmpfs(spec: &str) -> Mount {
 }
 
 pub fn create(opts: CreateOpts, err: &mut dyn Write) -> Result<Container> {
+    let driver = if opts.spec.log_driver.is_empty() { "json-file" } else { opts.spec.log_driver.as_str() };
+    crate::logdrivers::validate(driver, &opts.spec.log_opts)?;
     let image_id = ensure_image(&opts.spec.image, &opts.pull, opts.platform.as_deref(), err)?;
     let img = image::load(&image_id)?;
     let ic = &img.config.config;
@@ -222,6 +229,7 @@ pub fn create(opts: CreateOpts, err: &mut dyn Write) -> Result<Container> {
     spec.image_id = image_id.clone();
     let entrypoint_overridden = opts.entrypoint.is_some();
     spec.entrypoint = match opts.entrypoint {
+        Some(e) if e.len() == 1 && e[0].is_empty() => vec![],
         Some(e) => e,
         None => ic.entrypoint.clone().unwrap_or_default(),
     };
@@ -230,6 +238,9 @@ pub fn create(opts: CreateOpts, err: &mut dyn Write) -> Result<Container> {
         _ if entrypoint_overridden => vec![],
         _ => ic.cmd.clone().unwrap_or_default(),
     };
+    if spec.entrypoint.is_empty() && spec.cmd.is_empty() {
+        bail!("no command specified");
+    }
     spec.env = merge_env(&ic.env.clone().unwrap_or_default(), &opts.env);
     spec.working_dir = opts.workdir.unwrap_or_else(|| ic.working_dir.clone());
     spec.user = opts.user.unwrap_or_else(|| ic.user.clone());
@@ -367,7 +378,11 @@ pub fn start_detached(c: &Container) -> Result<i32> {
 }
 
 pub fn start_with_clients(c: &Container, wait_clients: usize) -> Result<i32> {
-    start_full(c, wait_clients, None)
+    let r = start_full(c, wait_clients, None);
+    if r.is_err() && c.spec.auto_remove {
+        let _ = remove(&Container::load(&c.id).unwrap_or_else(|_| c.clone()), true, true);
+    }
+    r
 }
 
 pub fn start_from_checkpoint(c: &Container, name: &str, dir: Option<&str>) -> Result<i32> {

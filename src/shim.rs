@@ -160,9 +160,22 @@ pub fn supervise(id: &str, attach: Option<AttachIo>, result_fd: RawFd, wait_clie
     let mut restore = restore;
     let sfd = signalfd()?;
     let mut c = Container::load(id)?;
-    let max_size = c.spec.log_opts.get("max-size").and_then(|v| util::parse_bytes(v).ok()).unwrap_or(0).max(0) as u64;
-    let max_file = c.spec.log_opts.get("max-file").and_then(|v| v.parse().ok()).unwrap_or(1);
-    let mut log = LogWriter::open_rotating(&c.log_path(), c.spec.log_driver != "none", max_size, max_file);
+    let local = c.spec.log_driver == "local";
+    let max_size = c.spec.log_opts.get("max-size").and_then(|v| util::parse_bytes(v).ok()).unwrap_or(if local { 20 << 20 } else { 0 }).max(0) as u64;
+    let max_file = c.spec.log_opts.get("max-file").and_then(|v| v.parse().ok()).unwrap_or(if local { 5 } else { 1 });
+    let sink = match crate::logdrivers::open(&c) {
+        Ok(s) => s,
+        Err(e) => {
+            let msg = format!("failed to create task for container: failed to initialize logging driver: {:#}", e);
+            report(result_fd, &format!("err 125 {}", msg));
+            c.update_state(|s| {
+                s.status = "created".into();
+                s.error = msg.clone();
+            })?;
+            return Ok(());
+        }
+    };
+    let mut log = LogWriter::open_rotating(&c.log_path(), c.spec.log_driver != "none", max_size, max_file).with_sink(sink);
     let mut ports = c.spec.ports.clone();
     let listeners = match network::bind_ports(&mut ports) {
         Ok(l) => l,

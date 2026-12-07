@@ -98,6 +98,8 @@ struct Repositories {
     variants: BTreeMap<String, BTreeMap<String, String>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     indexes: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    descriptors: BTreeMap<String, (serde_json::Value, serde_json::Value)>,
 }
 
 pub struct Image {
@@ -107,6 +109,7 @@ pub struct Image {
     pub tags: Vec<String>,
     pub variant_of: Vec<String>,
     pub index_id: Option<String>,
+    pub ref_key: Option<String>,
 }
 
 impl Image {
@@ -216,8 +219,12 @@ pub fn load(id: &str) -> Result<Image> {
         .map(|(k, _)| k.clone())
         .collect();
     let variant_of = repos.variants.iter().filter(|(_, m)| m.values().any(|v| v == id)).map(|(k, _)| k.clone()).collect();
-    let index_id = tags.iter().find_map(|t| repos.indexes.get(t).cloned());
-    Ok(Image { id: id.to_string(), config, meta, tags, variant_of, index_id })
+    let index_id = tags
+        .iter()
+        .find_map(|t| repos.descriptors.get(t).and_then(|(d, _)| d["digest"].as_str().map(String::from)))
+        .or_else(|| tags.iter().find_map(|t| repos.indexes.get(t).cloned()))
+        .or_else(|| meta.descriptor.as_ref().and_then(|d| d["digest"].as_str().map(String::from)));
+    Ok(Image { id: id.to_string(), config, meta, tags, variant_of, index_id, ref_key: None })
 }
 
 pub fn list() -> Result<Vec<Image>> {
@@ -253,7 +260,13 @@ pub fn resolve(name: &str) -> Result<Option<String>> {
     }
     let hexpart = name.trim_start_matches("sha256:");
     if hexpart.len() >= 4 && hexpart.chars().all(|c| c.is_ascii_hexdigit()) {
-        let hits: Vec<&String> = repos.indexes.iter().filter(|(_, d)| d.trim_start_matches("sha256:").starts_with(hexpart)).map(|(k, _)| k).collect();
+        let hits: Vec<&String> = repos
+            .indexes
+            .iter()
+            .filter(|(_, d)| d.trim_start_matches("sha256:").starts_with(hexpart))
+            .map(|(k, _)| k)
+            .chain(repos.descriptors.iter().filter(|(_, (d, _))| d["digest"].as_str().unwrap_or_default().trim_start_matches("sha256:").starts_with(hexpart)).map(|(k, _)| k))
+            .collect();
         if let Some(key) = hits.first() {
             if let Some(id) = repos.tags.get(*key) {
                 return Ok(Some(id.clone()));
@@ -285,7 +298,9 @@ pub fn tag(id: &str, target: &str) -> Result<()> {
         .ok_or_else(|| anyhow!("refusing to create a tag with a digest reference"))?;
     let _l = lock()?;
     let mut repos = load_repos();
-    repos.tags.insert(key.clone(), id.to_string());
+    if repos.tags.insert(key.clone(), id.to_string()).as_deref() != Some(id) {
+        repos.descriptors.remove(&key);
+    }
     if repos.variants.get(&key).map(|m| !m.values().any(|v| v == id)).unwrap_or(false) {
         repos.variants.remove(&key);
         repos.indexes.remove(&key);
@@ -363,6 +378,7 @@ pub fn untag(key: &str) -> Result<bool> {
     let removed = repos.tags.remove(key);
     let children: Vec<String> = repos.variants.remove(key).map(|m| m.into_values().collect()).unwrap_or_default();
     repos.indexes.remove(key);
+    repos.descriptors.remove(key);
     save_repos(&repos)?;
     drop_unreferenced(&repos, children, removed.as_deref());
     if let Some(id) = &removed {
@@ -395,6 +411,8 @@ pub fn delete(id: &str) -> Result<()> {
     repos.variants.retain(|k, m| !m.is_empty() && repos.tags.contains_key(k));
     let keep: Vec<String> = repos.variants.keys().cloned().collect();
     repos.indexes.retain(|k, _| keep.contains(k));
+    let tags = &repos.tags;
+    repos.descriptors.retain(|k, _| tags.contains_key(k));
     save_repos(&repos)?;
     drop_unreferenced(&repos, children, None);
     let _ = fs::remove_file(meta_path(id));
@@ -488,12 +506,28 @@ pub fn register(config_bytes: &[u8], repo_digest: Option<String>, tag_name: Opti
     Ok(id)
 }
 
-fn set_descriptors(id: &str, descriptor: serde_json::Value, manifest_descriptor: serde_json::Value) -> Result<()> {
+pub enum SameDigest {
+    Keep,
+    Replace,
+}
+
+pub fn set_descriptors(id: &str, key: Option<String>, descriptor: serde_json::Value, manifest_descriptor: serde_json::Value, same_digest: SameDigest) -> Result<()> {
     let _l = lock()?;
     let mut meta: ImageMeta = util::read_json(&meta_path(id))?;
-    meta.descriptor = Some(descriptor);
-    meta.manifest_descriptor = Some(manifest_descriptor);
-    util::write_json(&meta_path(id), &meta)
+    if meta.descriptor.is_none() || key.is_none() {
+        meta.descriptor = Some(descriptor.clone());
+        meta.manifest_descriptor = Some(manifest_descriptor.clone());
+        util::write_json(&meta_path(id), &meta)?;
+    }
+    if let Some(k) = key {
+        let mut repos = load_repos();
+        if matches!(same_digest, SameDigest::Keep) && repos.descriptors.get(&k).is_some_and(|(d, _)| d["digest"] == descriptor["digest"]) {
+            return Ok(());
+        }
+        repos.descriptors.insert(k, (descriptor, manifest_descriptor));
+        save_repos(&repos)?;
+    }
+    Ok(())
 }
 
 fn platform_descriptor(cfg: &ImageConfig) -> serde_json::Value {
@@ -527,12 +561,59 @@ impl Image {
         serde_json::json!({"mediaType": registry::MT_OCI_MANIFEST, "digest": format!("sha256:{}", hex::encode(Sha256::digest(&bytes))), "size": bytes.len()})
     }
 
+    pub fn with_ref(mut self, name: &str) -> Image {
+        self.ref_key = Reference::parse(name).ok().and_then(|r| r.tagged_key()).filter(|k| self.tags.contains(k));
+        if let Some(k) = &self.ref_key {
+            let repos = load_repos();
+            if let Some(d) = repos.descriptors.get(k).and_then(|(d, _)| d["digest"].as_str()).or(repos.indexes.get(k).map(String::as_str)) {
+                self.index_id = Some(d.to_string());
+            }
+        }
+        self
+    }
+
+    fn named_descriptors(&self) -> Option<(serde_json::Value, serde_json::Value)> {
+        self.ref_key.as_ref().or(self.tags.first()).and_then(|k| load_repos().descriptors.get(k).cloned())
+    }
+
+    pub fn original_manifest(&self) -> Option<(String, Vec<u8>)> {
+        let d = self.manifest_descriptor();
+        let bytes = read_blob(d["digest"].as_str()?).ok()?;
+        let m: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+        if m["config"]["digest"] != self.id.as_str() {
+            return None;
+        }
+        let layers = m["layers"].as_array()?;
+        if layers.len() != self.config.rootfs.diff_ids.len() {
+            return None;
+        }
+        for (l, diff_id) in layers.iter().zip(&self.config.rootfs.diff_ids) {
+            let _ = recover_layer_blob(diff_id);
+            if layer_blob_info(diff_id).map(|b| b.digest) != l["digest"].as_str().map(String::from) {
+                return None;
+            }
+        }
+        Some((d["mediaType"].as_str()?.to_string(), bytes))
+    }
+
+    pub fn original_index(&self) -> Option<(serde_json::Value, Vec<u8>)> {
+        let d = self.descriptor();
+        if ![registry::MT_OCI_INDEX, registry::MT_DOCKER_LIST].contains(&d["mediaType"].as_str()?) {
+            return None;
+        }
+        let bytes = read_blob(d["digest"].as_str()?).ok()?;
+        Some((d, bytes))
+    }
+
     pub fn descriptor(&self) -> serde_json::Value {
-        self.meta.descriptor.clone().unwrap_or_else(|| self.local_manifest())
+        self.named_descriptors()
+            .map(|(d, _)| d)
+            .or_else(|| self.meta.descriptor.clone())
+            .unwrap_or_else(|| self.local_manifest())
     }
 
     pub fn manifest_descriptor(&self) -> serde_json::Value {
-        self.meta.manifest_descriptor.clone().unwrap_or_else(|| {
+        self.named_descriptors().map(|(_, m)| m).or_else(|| self.meta.manifest_descriptor.clone()).unwrap_or_else(|| {
             let mut d = self.local_manifest();
             d["platform"] = platform_descriptor(&self.config);
             d
@@ -682,7 +763,64 @@ impl<W: Write> Write for CountingHash<W> {
     }
 }
 
-type SharedGz = std::sync::Arc<std::sync::Mutex<Option<flate2::write::GzEncoder<CountingHash<fs::File>>>>>;
+pub const GZ_CHUNK: usize = 4 << 20;
+
+pub struct ParGz<W: Write> {
+    inner: W,
+    buf: Vec<u8>,
+    pending: std::collections::VecDeque<std::thread::JoinHandle<io::Result<Vec<u8>>>>,
+    width: usize,
+}
+
+impl<W: Write> ParGz<W> {
+    pub fn new(inner: W) -> ParGz<W> {
+        let width = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
+        ParGz { inner, buf: Vec::with_capacity(GZ_CHUNK), pending: Default::default(), width }
+    }
+
+    fn drain(&mut self, keep: usize) -> io::Result<()> {
+        while self.pending.len() > keep {
+            let h = self.pending.pop_front().expect("pending job");
+            let member = h.join().map_err(|_| io::Error::other("gzip worker panicked"))??;
+            self.inner.write_all(&member)?;
+        }
+        Ok(())
+    }
+
+    fn dispatch(&mut self) -> io::Result<()> {
+        let chunk = std::mem::replace(&mut self.buf, Vec::with_capacity(GZ_CHUNK));
+        self.pending.push_back(std::thread::spawn(move || {
+            let mut enc = flate2::write::GzEncoder::new(Vec::with_capacity(chunk.len() / 2), flate2::Compression::fast());
+            enc.write_all(&chunk)?;
+            enc.finish()
+        }));
+        self.drain(self.width)
+    }
+
+    pub fn finish(mut self) -> io::Result<W> {
+        if !self.buf.is_empty() || self.pending.is_empty() {
+            self.dispatch()?;
+        }
+        self.drain(0)?;
+        Ok(self.inner)
+    }
+}
+
+impl<W: Write> Write for ParGz<W> {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        let n = data.len().min(GZ_CHUNK - self.buf.len());
+        self.buf.extend_from_slice(&data[..n]);
+        if self.buf.len() == GZ_CHUNK {
+            self.dispatch()?;
+        }
+        Ok(n)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+type SharedGz = std::sync::Arc<std::sync::Mutex<Option<ParGz<CountingHash<fs::File>>>>>;
 
 struct GzSink(SharedGz);
 
@@ -704,10 +842,17 @@ pub fn unpack_layer(
     digest: Option<&str>,
     diff_id: &str,
 ) -> Result<()> {
-    let final_dir = layer_dir(diff_id);
-    if final_dir.exists() {
+    if layer_dir(diff_id).exists() {
         return Ok(());
     }
+    unpack_layer_as(reader, media_type, digest, Some(diff_id)).map(|_| ())
+}
+
+pub fn unpack_new_layer(reader: Box<dyn Read + Send>) -> Result<(String, u64)> {
+    unpack_layer_as(reader, "application/vnd.oci.image.layer.v1.tar", None, None)
+}
+
+fn unpack_layer_as(reader: Box<dyn Read + Send>, media_type: &str, digest: Option<&str>, expected: Option<&str>) -> Result<(String, u64)> {
     init_dirs()?;
     let tmp = image_root().join("tmp").join(util::random_id());
     fs::create_dir_all(&tmp)?;
@@ -715,13 +860,11 @@ pub fn unpack_layer(
     let is_plain = !media_type.contains("zstd") && !media_type.contains("gzip");
     let gz: SharedGz = std::sync::Arc::new(std::sync::Mutex::new(None));
     let mut stored: Option<BlobInfo> = None;
+    let mut diff = (String::new(), 0u64);
     let result = (|| -> Result<()> {
         let blob_file = fs::File::create(&blob_tmp)?;
         let sink: Box<dyn Write> = if is_plain {
-            *gz.lock().unwrap() = Some(flate2::write::GzEncoder::new(
-                CountingHash { inner: blob_file, hasher: Sha256::new(), size: 0 },
-                flate2::Compression::fast(),
-            ));
+            *gz.lock().unwrap() = Some(ParGz::new(CountingHash { inner: blob_file, hasher: Sha256::new(), size: 0 }));
             Box::new(GzSink(gz.clone()))
         } else {
             Box::new(io::BufWriter::new(blob_file))
@@ -741,9 +884,10 @@ pub fn unpack_layer(
             unpack_tar(&mut plain, &tmp)?;
             io::copy(&mut plain, &mut io::sink())?;
             let got = format!("sha256:{}", hex::encode(plain.hasher.finalize_reset()));
-            if got != diff_id {
-                bail!("layer diff_id mismatch: expected {} got {}", diff_id, got);
+            if let Some(want) = expected.filter(|w| **w != got) {
+                bail!("layer diff_id mismatch: expected {} got {}", want, got);
             }
+            diff = (got, plain.count);
         }
         io::copy(&mut compressed, &mut io::sink())?;
         let count = compressed.count;
@@ -773,6 +917,13 @@ pub fn unpack_layer(
         let _ = fs::remove_file(&blob_tmp);
         return Err(e);
     }
+    let diff_id = diff.0.as_str();
+    let final_dir = layer_dir(diff_id);
+    if final_dir.exists() {
+        remove_tree(&tmp)?;
+        let _ = fs::remove_file(&blob_tmp);
+        return Ok(diff);
+    }
     if let Some(info) = &stored {
         let _ = fs::rename(&blob_tmp, layer_blob(diff_id));
         let _ = util::write_json(&layer_dir(diff_id).with_extension("blobinfo"), info);
@@ -786,7 +937,7 @@ pub fn unpack_layer(
         final_dir.with_extension("size"),
         util::dir_size(&final_dir).to_string(),
     );
-    Ok(())
+    Ok(diff)
 }
 
 pub fn recover_layer_blob(diff_id: &str) -> Result<bool> {
@@ -942,6 +1093,7 @@ pub fn pull(name: &str, platform: Option<&str>, out: &mut PullOutput) -> Result<
     let top_descriptor = serde_json::json!({"mediaType": mt, "digest": digest, "size": body.len()});
     let mut manifest_descriptor = top_descriptor.clone();
     if mt == registry::MT_OCI_INDEX || mt == registry::MT_DOCKER_LIST {
+        store_blob(&body)?;
         let index: serde_json::Value = serde_json::from_slice(&body)?;
         let d = select_platform(&index, &arch, variant.as_deref())?;
         if let Some(entry) = index["manifests"].as_array().and_then(|ms| ms.iter().find(|m| m["digest"] == d.as_str())) {
@@ -954,6 +1106,7 @@ pub fn pull(name: &str, platform: Option<&str>, out: &mut PullOutput) -> Result<
     if mt != registry::MT_OCI_MANIFEST && mt != registry::MT_DOCKER_MANIFEST {
         bail!("unsupported manifest media type {}", mt);
     }
+    store_blob(&body)?;
     let manifest: serde_json::Value = serde_json::from_slice(&body)?;
     let config_digest = manifest["config"]["digest"]
         .as_str()
@@ -1016,7 +1169,7 @@ pub fn pull(name: &str, platform: Option<&str>, out: &mut PullOutput) -> Result<
     if manifest_descriptor.get("platform").is_none() {
         manifest_descriptor["platform"] = platform_descriptor(&config);
     }
-    set_descriptors(&id, top_descriptor, manifest_descriptor)?;
+    set_descriptors(&id, r.tagged_key(), top_descriptor, manifest_descriptor, SameDigest::Keep)?;
     let status = if existing.as_deref() == Some(id.as_str()) && !downloaded {
         format!("Status: Image is up to date for {}", r.familiar_string())
     } else {

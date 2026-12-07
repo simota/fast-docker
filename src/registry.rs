@@ -135,6 +135,13 @@ impl Registry {
                 }
                 req.call().map(|_| ()).map_err(|e| anyhow!("unauthorized: incorrect username or password ({})", e))
             }
+            Err(ureq::Error::Transport(t))
+                if std::error::Error::source(&t)
+                    .and_then(|e| e.downcast_ref::<std::io::Error>())
+                    .is_some_and(|e| e.kind() == std::io::ErrorKind::ConnectionRefused) =>
+            {
+                Err(anyhow!("Get \"{}\": dial tcp {}: connect: connection refused", url, host))
+            }
             Err(e) => Err(anyhow!("{}", e)),
         }
     }

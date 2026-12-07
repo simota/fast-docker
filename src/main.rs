@@ -18,6 +18,7 @@ mod hpack_tables;
 mod image;
 mod init;
 mod inspect;
+mod logdrivers;
 mod logs;
 mod managed;
 mod mounts;

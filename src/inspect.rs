@@ -156,7 +156,7 @@ pub fn container(c: &Container) -> Value {
             "StartedAt": util::rfc3339(st.started_at),
             "FinishedAt": util::rfc3339(st.finished_at),
         },
-        "Image": c.spec.image_id,
+        "Image": crate::image::load(&c.spec.image_id).map(|i| i.display_id().to_string()).unwrap_or_else(|_| c.spec.image_id.clone()),
         "ResolvConfPath": c.dir().join("resolv.conf"),
         "HostnamePath": c.dir().join("hostname"),
         "HostsPath": c.dir().join("hosts"),
@@ -237,7 +237,7 @@ pub fn container(c: &Container) -> Value {
             }).collect::<Vec<_>>(),
             "MemoryReservation": c.spec.memory_reservation,
             "MemorySwap": c.spec.memory_swap,
-            "PidsLimit": if c.spec.pids_limit > 0 { json!(c.spec.pids_limit) } else { Value::Null },
+            "PidsLimit": match c.spec.pids_limit { 0 => Value::Null, n if n < 0 => json!(0), n => json!(n) },
             "Ulimits": c.spec.ulimits.iter().map(|u| {
                 let (n, v) = u.split_once('=').unwrap_or((u, "0"));
                 let (s, h) = v.split_once(':').unwrap_or((v, v));
@@ -310,7 +310,7 @@ pub fn container(c: &Container) -> Value {
             }
         }
     }
-    let image = crate::image::load(&c.spec.image_id).ok();
+    let image = crate::image::load(&c.spec.image_id).ok().map(|i| i.with_ref(&c.spec.image));
     if api_at_least(48) {
         if let Some(img) = &image {
             v["ImageManifestDescriptor"] = img.manifest_descriptor();
@@ -369,29 +369,6 @@ fn image_config_oci(cfg: &Value) -> Value {
     Value::Object(out)
 }
 
-pub fn annotated_descriptor(img: &Image) -> Value {
-    let mut d = img.descriptor();
-    let ann = image_annotations(img);
-    if ann.as_object().is_some_and(|a| !a.is_empty()) {
-        d["annotations"] = ann;
-    }
-    d
-}
-
-fn image_annotations(img: &Image) -> Value {
-    let mut a = Map::new();
-    if let Some(t) = img.tags.first() {
-        if let Ok(r) = crate::reference::Reference::parse(t) {
-            if !img.meta.repo_digests.is_empty() {
-                a.insert(format!("containerd.io/distribution.source.{}", r.registry), json!(r.repository));
-            }
-            a.insert("io.containerd.image.name".into(), json!(r.full_string()));
-            a.insert("org.opencontainers.image.ref.name".into(), json!(r.tag.clone().unwrap_or_else(|| "latest".into())));
-        }
-    }
-    Value::Object(a)
-}
-
 pub fn add_size(c: &Container, v: &mut Value) {
     let rw = crate::transfer::rw_disk_usage(&c.upper());
     let img = crate::image::load(&c.spec.image_id).map(|i| i.meta.size).unwrap_or(0);
@@ -435,7 +412,7 @@ pub fn image(img: &Image) -> Value {
         "Metadata": {"LastTagTime": "0001-01-01T00:00:00Z"}
     });
     if api_at_least(48) {
-        v["Descriptor"] = annotated_descriptor(img);
+        v["Descriptor"] = img.descriptor();
     }
     if api_at_least(50) {
         v["Config"] = image_config_oci(&v["Config"]);
@@ -478,10 +455,15 @@ pub fn network(n: &Network) -> Value {
             }));
         }
     }
-    let mut ipam_config = if n.subnet.is_empty() { vec![] } else { vec![json!({"Subnet": n.subnet, "Gateway": n.gateway})] };
-    if n.ipv6 {
-        ipam_config.push(json!({"Subnet": n.subnet6, "Gateway": n.gateway6}));
+    let mut ipam_config: Vec<(bool, Value)> = Vec::new();
+    if !n.subnet.is_empty() {
+        ipam_config.push((n.subnet_auto, json!({"Subnet": n.subnet, "Gateway": n.gateway})));
     }
+    if n.ipv6 {
+        ipam_config.push((n.subnet6_auto, json!({"Subnet": n.subnet6, "Gateway": n.gateway6})));
+    }
+    ipam_config.sort_by_key(|(auto, _)| *auto);
+    let ipam_config: Vec<Value> = ipam_config.into_iter().map(|(_, v)| v).collect();
     let mut options = json!(n.options);
     if n.name == network::DEFAULT_NETWORK {
         options["com.docker.network.bridge.name"] = json!(n.bridge);

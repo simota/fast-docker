@@ -181,6 +181,34 @@ check "image cmd" "[/bin/sh]" "$($F image inspect -f '{{.Config.Cmd}}' alpine)"
 check "version" "API version" "$($F version)"
 check "info" "Storage Driver: overlayfs" "$($F info)"
 check "container ls" "CONTAINER ID" "$($F container ls -a)"
+LR=$(mktemp -d)
+python3 tests/log_receiver.py udp 15514 $LR/syslog & RS=$!
+python3 tests/log_receiver.py udp 15515 $LR/gelf & RG=$!
+python3 tests/log_receiver.py tcp 15516 $LR/fluentd & RF=$!
+sleep 0.5
+$F run --rm --log-driver syslog --log-opt syslog-address=udp://127.0.0.1:15514 --log-opt tag=sltag alpine echo hello-syslog >/dev/null
+$F run --rm --log-driver gelf --log-opt gelf-address=udp://127.0.0.1:15515 --name gelfc alpine echo hello-gelf >/dev/null
+$F run --rm --log-driver fluentd --log-opt fluentd-address=127.0.0.1:15516 --log-opt tag=fltag alpine echo hello-fluent >/dev/null
+sleep 0.5
+kill $RS $RG $RF 2>/dev/null; wait $RS $RG $RF 2>/dev/null
+check "syslog driver sends daemon.info with tag" "<30>" "$(cat $LR/syslog)"
+check "syslog driver message" "sltag[" "$(cat $LR/syslog)"
+check "syslog driver payload" "hello-syslog" "$(cat $LR/syslog)"
+check "gelf driver message" '"short_message":"hello-gelf"' "$(cat $LR/gelf)"
+check "gelf driver container name" '"_container_name":"gelfc"' "$(cat $LR/gelf)"
+check "fluentd driver record" "hello-fluent" "$(cat $LR/fluentd)"
+check "fluentd driver tag" "fltag" "$(cat $LR/fluentd)"
+check "journald driver without journald" "journald is not enabled on this host" "$($F run --rm --log-driver journald alpine true 2>&1)"
+check "local driver keeps docker logs" "l1" "$($F run --name ldrv --log-driver local alpine echo l1 >/dev/null; $F logs ldrv; $F rm ldrv >/dev/null)"
+rm -rf $LR
+AT=$(mktemp -d)
+$F save alpine -o $AT/src.tar
+AD=$(python3 tests/oci_attest_archive.py $AT/src.tar $AT/att.tar attload:1)
+check "load archive with attestation and absent platform" "Loaded image: attload:1" "$($F load -i $AT/att.tar 2>&1)"
+check "image loaded from archive runs" "att-ok" "$($F run --rm attload:1 echo att-ok 2>&1)"
+check "loaded image id is archive index digest" "$AD" "$($F image inspect attload:1 --format '{{.Id}}')"
+$F rmi attload:1 >/dev/null
+rm -rf $AT
 $F run -d --name pidsrc alpine sleep 60 >/dev/null
 check "pid namespace shared with container" "sleep 60" "$($F run --rm --pid container:pidsrc alpine ps)"
 check "name filter is a regular expression" "pidsrc" "$($F ps --filter 'name=^pids.c$' --format '{{.Names}}')"

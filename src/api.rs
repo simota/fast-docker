@@ -614,7 +614,7 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
                 cpu_quota: pos("CpuQuota"),
                 cpu_period: pos("CpuPeriod"),
                 cpuset_cpus: b["CpusetCpus"].as_str().filter(|s| !s.is_empty()).map(String::from),
-                pids_limit: pos("PidsLimit"),
+                pids_limit: b["PidsLimit"].as_i64().map(|v| if v <= 0 { -1 } else { v }),
                 restart,
             };
             ops::update(&c, &u)?;
@@ -881,6 +881,8 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
                 .filter(|i| i.listed())
                 .filter(|i| !dangling || i.dangling())
                 .filter(|i| refs.is_empty() || refs.iter().any(|r| i.tags.iter().any(|t| ref_match(r, t))))
+                .filter(|i| ops::PruneFilter::from_map(&filters).labels_match(&i.config.config.labels.clone().unwrap_or_default()))
+                .filter(|i| image_time_filter(&filters, "before", i, |a, b| a < b) && image_time_filter(&filters, "since", i, |a, b| a > b))
                 .map(|i| {
                     let mut v = image_summary(i);
                     if !refs.is_empty() {
@@ -1233,6 +1235,8 @@ fn filters_match_container(c: &Container, f: &HashMap<String, Vec<String>>) -> b
                 "network" => c.on_network(v),
                 "exited" => c.state.exit_code.to_string() == v,
                 "volume" => c.spec.mounts.iter().any(|m| m.name == v || m.destination == v),
+                "before" => container::find(v).is_ok_and(|r| c.created < r.created),
+                "since" => container::find(v).is_ok_and(|r| c.created > r.created),
                 _ => true,
             }
         })
@@ -1254,7 +1258,7 @@ fn container_summary(c: &Container) -> Value {
         "Id": c.id,
         "Names": [format!("/{}", c.name)],
         "Image": c.spec.image,
-        "ImageID": c.spec.image_id,
+        "ImageID": image::load(&c.spec.image_id).map(|i| i.display_id().to_string()).unwrap_or_else(|_| c.spec.image_id.clone()),
         "Command": c.command_line(),
         "Created": (c.created / 1_000_000_000) as i64,
         "Ports": ports,
@@ -1266,7 +1270,7 @@ fn container_summary(c: &Container) -> Value {
         "Mounts": inspect::mounts_json(c),
     });
     if inspect::api_at_least(48) {
-        if let Ok(img) = image::load(&c.spec.image_id) {
+        if let Ok(img) = image::load(&c.spec.image_id).map(|i| i.with_ref(&c.spec.image)) {
             v["ImageManifestDescriptor"] = img.manifest_descriptor();
         }
     }
@@ -1299,6 +1303,12 @@ pub fn df_images() -> Result<(Vec<Value>, u64)> {
     Ok((out, layers_size))
 }
 
+fn image_time_filter(filters: &HashMap<String, Vec<String>>, key: &str, i: &image::Image, keep: fn(i128, i128) -> bool) -> bool {
+    filters.get(key).map(|refs| {
+        refs.iter().all(|r| image::resolve(r).ok().flatten().and_then(|id| image::load(&id).ok()).is_some_and(|base| keep(i.created_nanos(), base.created_nanos())))
+    }).unwrap_or(true)
+}
+
 fn ref_match(pattern: &str, tag: &str) -> bool {
     crate::build::glob_match(pattern, tag) || crate::build::glob_match(&format!("{}:*", pattern), tag)
 }
@@ -1316,7 +1326,7 @@ fn image_summary(i: &image::Image) -> Value {
         "Containers": -1,
     });
     if inspect::api_at_least(48) {
-        v["Descriptor"] = inspect::annotated_descriptor(i);
+        v["Descriptor"] = i.descriptor();
     }
     v
 }
@@ -1330,6 +1340,11 @@ fn strs(v: &Value) -> Vec<String> {
 }
 
 fn create_from_api(name: Option<&str>, b: &Value, platform: Option<&str>) -> Result<Container> {
+    {
+        let lc = &b["HostConfig"]["LogConfig"];
+        let opts: BTreeMap<String, String> = lc["Config"].as_object().map(|o| o.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string())).collect()).unwrap_or_default();
+        crate::logdrivers::validate(lc["Type"].as_str().filter(|t| !t.is_empty()).unwrap_or("json-file"), &opts).map_err(|e| anyhow::Error::new(HttpError(400, e.to_string())))?;
+    }
     let image = b["Image"].as_str().ok_or_else(|| anyhow::Error::new(HttpError(400, "Config cannot be empty in order to create a container".into())))?;
     if image::resolve(image)?.is_none() {
         let r = Reference::parse(image)?;
@@ -2047,7 +2062,7 @@ fn image_routes(conn: &mut Conn, req: &Request, m: &str, rest: &[&str]) -> Resul
     match (m, action) {
         ("GET", "json") => {
             let id = resolve(&name)?;
-            conn.json(200, &inspect::image(&image::load(&id)?))?;
+            conn.json(200, &inspect::image(&image::load(&id)?.with_ref(&name)))?;
         }
         ("POST", "tag") => {
             let id = resolve(&name)?;
@@ -2082,12 +2097,16 @@ fn image_routes(conn: &mut Conn, req: &Request, m: &str, rest: &[&str]) -> Resul
                 _ => name.clone(),
             };
             let _ = conn.body(req);
+            let fallback = crate::transfer::push_index_fallback(&target)?;
             conn.start_stream("application/json")?;
             let res = capture_stdout(|| crate::transfer::push(&target, false));
             match res {
                 Ok(out) => {
-                    for l in out.lines() {
+                    for (i, l) in out.lines().enumerate() {
                         let _ = conn.chunk(format!("{}\r\n", json!({"status": l})).as_bytes());
+                        if let (0, Some(aux)) = (i, &fallback) {
+                            let _ = conn.chunk(format!("{}\r\n", json!({"progressDetail": {}, "aux": aux})).as_bytes());
+                        }
                     }
                 }
                 Err(e) => {
@@ -2299,7 +2318,9 @@ fn build(conn: &mut Conn, req: &Request) -> Result<()> {
     };
     match res {
         Ok(id) => {
-            let _ = conn.chunk(format!("{}\r\n", json!({"aux": {"ID": id}})).as_bytes());
+            let shown = image::load(&id).map(|i| i.display_id().to_string()).unwrap_or(id);
+            let msg = if opts.quiet { json!({"stream": format!("{}\n", shown)}) } else { json!({"aux": {"ID": shown}}) };
+            let _ = conn.chunk(format!("{}\r\n", msg).as_bytes());
         }
         Err(e) => {
             let msg = runtime::error_message(&e);

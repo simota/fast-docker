@@ -110,6 +110,8 @@ pub fn apply(dir: &std::path::Path, spec: &Spec) -> Result<()> {
     }
     if spec.pids_limit > 0 {
         write(dir, "pids.max", &spec.pids_limit.to_string())?;
+    } else if spec.pids_limit < 0 {
+        write(dir, "pids.max", "max")?;
     }
     if !spec.cpuset_cpus.is_empty() {
         write(dir, "cpuset.cpus", &spec.cpuset_cpus)?;

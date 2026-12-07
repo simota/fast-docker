@@ -46,6 +46,10 @@ pub struct Network {
     #[serde(default)]
     pub ipam_pool: String,
     #[serde(default)]
+    pub subnet_auto: bool,
+    #[serde(default)]
+    pub subnet6_auto: bool,
+    #[serde(default)]
     pub attachable: bool,
     #[serde(default)]
     pub ingress: bool,
@@ -204,6 +208,22 @@ pub fn create(name: &str, opts: CreateNet) -> Result<Network> {
     Ok(n)
 }
 
+fn ipv4_range(cidr: &str) -> Option<(u32, u32)> {
+    let (ip, len) = cidr.split_once('/')?;
+    let ip: Ipv4Addr = ip.parse().ok()?;
+    let len: u32 = len.parse().ok().filter(|l| *l <= 32)?;
+    let mask = if len == 0 { 0 } else { u32::MAX << (32 - len) };
+    let start = u32::from(ip) & mask;
+    Some((start, start | !mask))
+}
+
+fn subnets_overlap(a: &str, b: &str) -> bool {
+    match (ipv4_range(a), ipv4_range(b)) {
+        (Some((a0, a1)), Some((b0, b1))) => a0 <= b1 && b0 <= a1,
+        _ => false,
+    }
+}
+
 fn create_local(name: &str, opts: CreateNet) -> Result<Network> {
     let _l = net_lock()?;
     let all = list()?;
@@ -221,7 +241,8 @@ fn create_local(name: &str, opts: CreateNet) -> Result<Network> {
         bail!("This node is not a swarm manager. Use \"docker swarm init\" or \"docker swarm join\" to connect this node to swarm and try again.");
     }
     if driver != "bridge" && driver != "overlay" {
-        let caps = crate::plugins::get(&driver, "NetworkDriver")?.call("NetworkDriver.GetCapabilities", &json!({}))?;
+        let plugin = crate::plugins::get(&driver, "NetworkDriver").map_err(|e| if e.to_string().contains("not found") { anyhow!("plugin \"{}\" not found", driver) } else { e })?;
+        let caps = plugin.call("NetworkDriver.GetCapabilities", &json!({}))?;
         if caps["Scope"].as_str().unwrap_or("local") == "global" {
             bail!("network driver {} has global scope, which requires swarm mode", driver);
         }
@@ -242,14 +263,21 @@ fn create_local(name: &str, opts: CreateNet) -> Result<Network> {
     } else {
         None
     };
+    let used: Vec<String> = all.iter().filter(|n| !n.subnet.is_empty()).map(|n| n.subnet.clone()).collect();
+    let subnet_auto = ipam_pick.is_none() && pick(false).is_none();
     let (subnet, gw4) = match ipam_pick.or_else(|| pick(false)) {
-        Some(x) => x,
+        Some(x) => {
+            if driver == "bridge" && used.iter().any(|u| subnets_overlap(u, &x.0)) {
+                bail!("invalid pool request: Pool overlaps with other one on this address space");
+            }
+            x
+        }
         None => {
-            let used: Vec<String> = all.iter().map(|n| n.subnet.clone()).collect();
+            let free = |s: &String| !used.iter().any(|u| subnets_overlap(u, s));
             let s = if driver == "overlay" {
-                (0..=255).map(|i| format!("10.0.{}.0/24", i)).find(|s| !used.contains(s))
+                (0..=255).map(|i| format!("10.0.{}.0/24", i)).find(free)
             } else {
-                (89..=254).map(|i| format!("10.{}.0.0/16", i)).find(|s| !used.contains(s))
+                (89..=254).map(|i| format!("10.{}.0.0/16", i)).find(free)
             }
             .ok_or_else(|| anyhow!("no free subnet"))?;
             (s, None)
@@ -266,6 +294,7 @@ fn create_local(name: &str, opts: CreateNet) -> Result<Network> {
         options.insert(VXLAN_OPTION.into(), vni.to_string());
     }
     let explicit6 = pick(true);
+    let subnet6_auto = explicit6.is_none();
     let ipv6 = opts.ipv6 || explicit6.is_some();
     let (subnet6, gateway6) = if ipv6 {
         let (s6, g6) = explicit6.unwrap_or_else(|| {
@@ -301,6 +330,8 @@ fn create_local(name: &str, opts: CreateNet) -> Result<Network> {
         options,
         ipam_driver: opts.ipam_driver.clone(),
         ipam_pool,
+        subnet_auto,
+        subnet6_auto,
         subnet,
         gateway,
         created: util::now_nanos(),
@@ -1130,6 +1161,15 @@ pub fn hosts_file(c: &Container, own: &[EndpointState], links: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn subnet_overlap() {
+        assert!(subnets_overlap("10.234.0.0/24", "10.234.0.0/24"));
+        assert!(subnets_overlap("10.0.0.0/8", "10.234.5.0/24"));
+        assert!(subnets_overlap("10.234.5.128/25", "10.234.5.0/24"));
+        assert!(!subnets_overlap("10.234.0.0/24", "10.234.1.0/24"));
+        assert!(!subnets_overlap("fd00::/64", "10.0.0.0/8"));
+    }
 
     #[test]
     fn publish_specs() {

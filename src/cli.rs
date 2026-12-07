@@ -1201,6 +1201,8 @@ fn container_matches(c: &Container, filters: &[String]) -> bool {
             "exited" => c.state.status == "exited" && c.state.exit_code.to_string() == v,
             "network" => c.on_network(v),
             "volume" => c.spec.mounts.iter().any(|m| m.name == v || m.destination == v),
+            "before" => container::find(v).is_ok_and(|r| c.created < r.created),
+            "since" => container::find(v).is_ok_and(|r| c.created > r.created),
             _ => true,
         }
     })
@@ -1344,7 +1346,7 @@ fn cmd_inspect(names: Vec<String>, fmt: Option<String>, kind: Option<String>, si
             }
             if k.is_empty() || k == "image" {
                 if let Ok(Some(id)) = image::resolve(n) {
-                    if let Ok(img) = image::load(&id) {
+                    if let Ok(img) = image::load(&id).map(|i| i.with_ref(n)) {
                         return Some(inspect::image(&img));
                     }
                 }
@@ -1649,7 +1651,7 @@ pub fn info_json() -> Value {
         "Images": images,
         "Driver": "overlayfs",
         "DriverStatus": [["driver-type", "io.containerd.snapshotter.v1"]],
-        "Plugins": {"Volume": ["local"], "Network": ["bridge", "host", "null"], "Log": ["json-file", "none"]},
+        "Plugins": {"Volume": ["local"], "Network": ["bridge", "host", "null"], "Log": crate::logdrivers::DRIVERS},
         "MemoryLimit": true,
         "SwapLimit": true,
         "CpuCfsPeriod": true,
@@ -2491,7 +2493,7 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
             let opts = crate::build::BuildOpts { tags: tag, dockerfile: file, build_args: build_arg, no_cache, quiet, target, labels: label, platform, pull, context, secrets: secret, ssh, session: None, named_contexts, extra_hosts: add_host };
             let id = crate::build::build(&opts)?;
             if quiet {
-                println!("{}", id);
+                println!("{}", crate::image::load(&id)?.display_id());
             }
             Ok(0)
         }

@@ -867,15 +867,16 @@ fn export(b: &Arc<Build>, exporters: &[(String, BTreeMap<String, String>)], imag
     let ids: Vec<String> = images.iter().map(|(_, id)| id.clone()).collect();
     let multi = images.len() > 1;
     let mut resp = BTreeMap::new();
-    resp.insert("containerimage.config.digest".to_string(), default_id.clone());
-    resp.insert("containerimage.digest".to_string(), default_id.clone());
+    let shown = image::load(&default_id)?.display_id().to_string();
+    resp.insert("containerimage.config.digest".to_string(), shown.clone());
+    resp.insert("containerimage.digest".to_string(), shown);
     for (index, (kind, attrs)) in exporters.iter().enumerate() {
         let names: Vec<String> = attrs.get("name").map(|n| n.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()).unwrap_or_default();
         match kind.as_str() {
             "moby" | "image" => {
                 b.start("exporting to image");
                 for id in &ids {
-                    b.status(&format!("writing image {}", id), 0);
+                    b.status(&format!("writing image {}", image::load(id)?.display_id()), 0);
                 }
                 for n in &names {
                     if multi {

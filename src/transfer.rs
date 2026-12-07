@@ -226,7 +226,7 @@ pub fn layer_to_file(diff_id: &str, compressed: bool) -> Result<LayerFile> {
     let dir = image::layer_dir(diff_id);
     if compressed {
         let outer = HashWriter { inner: f, hasher: Sha256::new(), size: 0 };
-        let enc = flate2::write::GzEncoder::new(outer, flate2::Compression::fast());
+        let enc = image::ParGz::new(outer);
         let inner = HashWriter { inner: enc, hasher: Sha256::new(), size: 0 };
         let inner = write_tree_tar(&dir, inner, true)?;
         let outer = inner.inner.finish()?;
@@ -419,22 +419,7 @@ pub fn diff(name: &str) -> Result<()> {
 }
 
 pub fn store_layer_from_tar_file(path: &Path) -> Result<(String, u64)> {
-    let mut f = fs::File::open(path)?;
-    let mut h = Sha256::new();
-    let mut buf = vec![0u8; 1 << 16];
-    let mut size = 0u64;
-    loop {
-        let n = f.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        h.update(&buf[..n]);
-        size += n as u64;
-    }
-    let diff_id = format!("sha256:{}", hex::encode(h.finalize()));
-    let f = fs::File::open(path)?;
-    image::unpack_layer(Box::new(f), "application/vnd.oci.image.layer.v1.tar", None, &diff_id)?;
-    Ok((diff_id, size))
+    image::unpack_new_layer(Box::new(fs::File::open(path)?))
 }
 
 pub fn apply_changes(cfg: &mut ImageConfig, changes: &[String]) -> Result<()> {
@@ -618,6 +603,7 @@ pub fn save_items(names: &[String]) -> Result<Vec<SaveItem>> {
 
 struct ImageBlobs {
     manifest: Vec<u8>,
+    media_type: &'static str,
     cfg_hex: String,
     layer_paths: Vec<String>,
 }
@@ -663,18 +649,32 @@ fn append_image_blobs<W: Write>(b: &mut tar::Builder<W>, written: &mut Vec<Strin
         layer_paths.push(format!("blobs/sha256/{}", hexd));
         layer_descs.push(json!({"mediaType": mt, "digest": lf.digest, "size": size}));
     }
-    let manifest = serde_json::to_vec(&json!({
-        "schemaVersion": 2,
-        "mediaType": registry::MT_OCI_MANIFEST,
-        "config": {"mediaType": "application/vnd.oci.image.config.v1+json", "digest": id, "size": cfg_bytes.len()},
-        "layers": layer_descs,
-    }))?;
+    let (media_type, manifest) = match img.original_manifest().filter(|_| compressed).and_then(|(mt, m)| Some((manifest_media_type(&mt)?, m))) {
+        Some(original) => original,
+        None => (
+            registry::MT_OCI_MANIFEST,
+            serde_json::to_vec(&json!({
+                "schemaVersion": 2,
+                "mediaType": registry::MT_OCI_MANIFEST,
+                "config": {"mediaType": "application/vnd.oci.image.config.v1+json", "digest": id, "size": cfg_bytes.len()},
+                "layers": layer_descs,
+            }))?,
+        ),
+    };
     let mdigest = hex::encode(Sha256::digest(&manifest));
     if !written.contains(&mdigest) {
         append_file(b, &format!("blobs/sha256/{}", mdigest), &manifest)?;
         written.push(mdigest);
     }
-    Ok(ImageBlobs { manifest, cfg_hex, layer_paths })
+    Ok(ImageBlobs { manifest, media_type, cfg_hex, layer_paths })
+}
+
+fn manifest_media_type(mt: &str) -> Option<&'static str> {
+    [registry::MT_OCI_MANIFEST, registry::MT_DOCKER_MANIFEST].into_iter().find(|m| *m == mt)
+}
+
+fn manifest_desc(ib: &ImageBlobs) -> Value {
+    json!({"mediaType": ib.media_type, "digest": format!("sha256:{}", hex::encode(Sha256::digest(&ib.manifest))), "size": ib.manifest.len()})
 }
 
 fn name_annotations(t: &str) -> Value {
@@ -696,26 +696,61 @@ pub fn save_to<W: Write>(w: W, items: &[SaveItem], compressed: bool) -> Result<W
     }
     for SaveItem { id, tags, variants } in &merged {
         let ib = append_image_blobs(&mut b, &mut written, id, compressed)?;
-        let desc = if variants.len() > 1 {
-            let mut descs = Vec::new();
+        let mut saved = vec![manifest_desc(&ib)];
+        let generated = if variants.len() > 1 {
+            saved.clear();
             for vid in variants {
                 let vb = append_image_blobs(&mut b, &mut written, vid, compressed)?;
-                descs.push(json!({"mediaType": registry::MT_OCI_MANIFEST, "digest": format!("sha256:{}", hex::encode(Sha256::digest(&vb.manifest))), "size": vb.manifest.len(), "platform": platform_json(&image::load(vid)?.config)}));
+                let mut d = manifest_desc(&vb);
+                d["platform"] = platform_json(&image::load(vid)?.config);
+                saved.push(d);
             }
-            let idx = serde_json::to_vec(&json!({"schemaVersion": 2, "mediaType": registry::MT_OCI_INDEX, "manifests": descs}))?;
-            let h = hex::encode(Sha256::digest(&idx));
-            if !written.contains(&h) {
-                append_file(&mut b, &format!("blobs/sha256/{}", h), &idx)?;
-                written.push(h.clone());
-            }
-            json!({"mediaType": registry::MT_OCI_INDEX, "digest": format!("sha256:{}", h), "size": idx.len()})
+            Some(serde_json::to_vec(&json!({"schemaVersion": 2, "mediaType": registry::MT_OCI_INDEX, "manifests": saved}))?)
         } else {
-            json!({"mediaType": registry::MT_OCI_MANIFEST, "digest": format!("sha256:{}", hex::encode(Sha256::digest(&ib.manifest))), "size": ib.manifest.len()})
+            None
         };
+        let desc = match &generated {
+            Some(idx) => json!({"mediaType": registry::MT_OCI_INDEX, "digest": format!("sha256:{}", hex::encode(Sha256::digest(idx))), "size": idx.len()}),
+            None => saved[0].clone(),
+        };
+        let mut add_blob = |b: &mut tar::Builder<W>, bytes: &[u8]| -> Result<()> {
+            let h = hex::encode(Sha256::digest(bytes));
+            if !written.contains(&h) {
+                append_file(b, &format!("blobs/sha256/{}", h), bytes)?;
+                written.push(h);
+            }
+            Ok(())
+        };
+        let covers = |bytes: &[u8]| {
+            let listed: Vec<Value> = serde_json::from_slice::<Value>(bytes).ok().and_then(|v| v["manifests"].as_array().cloned()).unwrap_or_default();
+            saved.iter().all(|s| listed.iter().any(|m| m["digest"] == s["digest"]))
+        };
+        let mut used_generated = tags.is_empty();
         for t in tags {
-            let mut d = desc.clone();
+            let img = image::load(id)?.with_ref(t);
+            let mut d = match img.original_index().filter(|(_, bytes)| covers(bytes)) {
+                Some((top, bytes)) => {
+                    add_blob(&mut b, &bytes)?;
+                    json!({"mediaType": top["mediaType"], "digest": top["digest"], "size": top["size"]})
+                }
+                None => {
+                    used_generated = true;
+                    desc.clone()
+                }
+            };
             d["annotations"] = name_annotations(t);
+            if let Some(src) = img.meta.repo_digests.first().and_then(|rd| Reference::parse(rd).ok()) {
+                d["annotations"][format!("containerd.io/distribution.source.{}", src.registry)] = json!(src.repository);
+            }
+            for (k, v) in img.descriptor()["annotations"].as_object().into_iter().flatten() {
+                if k.starts_with("containerd.io/distribution.source.") {
+                    d["annotations"][k] = v.clone();
+                }
+            }
             index.push(d);
+        }
+        if let (true, Some(idx)) = (used_generated, &generated) {
+            add_blob(&mut b, idx)?;
         }
         if tags.is_empty() {
             index.push(desc);
@@ -742,7 +777,7 @@ pub fn oci_archive<W: Write>(w: W, names: &[String], ids: &[String]) -> Result<(
     let mut descs = Vec::new();
     for id in ids {
         let ib = append_image_blobs(&mut b, &mut written, id, true)?;
-        let mut d = json!({"mediaType": registry::MT_OCI_MANIFEST, "digest": format!("sha256:{}", hex::encode(Sha256::digest(&ib.manifest))), "size": ib.manifest.len()});
+        let mut d = manifest_desc(&ib);
         if ids.len() > 1 {
             d["platform"] = platform_json(&image::load(id)?.config);
         }
@@ -818,7 +853,33 @@ pub fn load(input: Option<&str>, quiet: bool) -> Result<()> {
             println!("Loaded image ID: {}", id);
         }
     }
-    load_index_variants(dir)
+    load_index_variants(dir)?;
+    load_index_descriptors(dir)
+}
+
+fn load_index_descriptors(dir: &Path) -> Result<()> {
+    let Ok(index) = util::read_json::<Value>(&dir.join("index.json")) else { return Ok(()) };
+    let blob = |d: &str| dir.join("blobs/sha256").join(d.trim_start_matches("sha256:"));
+    for e in index["manifests"].as_array().cloned().unwrap_or_default() {
+        let Some(name) = e["annotations"]["io.containerd.image.name"].as_str() else { continue };
+        let Some(id) = image::resolve(name)? else { continue };
+        let mut manifest_descriptor = e.clone();
+        if e["mediaType"] == registry::MT_OCI_INDEX || e["mediaType"] == registry::MT_DOCKER_LIST {
+            let nested: Value = serde_json::from_slice(&fs::read(blob(e["digest"].as_str().unwrap_or_default()))?)?;
+            let selected = nested["manifests"].as_array().into_iter().flatten().find(|m| {
+                fs::read(blob(m["digest"].as_str().unwrap_or_default()))
+                    .ok()
+                    .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+                    .is_some_and(|mf| mf["config"]["digest"] == id.as_str())
+            });
+            if let Some(m) = selected {
+                manifest_descriptor = m.clone();
+            }
+        }
+        let key = Reference::parse(name)?.tagged_key();
+        image::set_descriptors(&id, key, e, manifest_descriptor, image::SameDigest::Replace)?;
+    }
+    Ok(())
 }
 
 fn load_manifest_blob(dir: &Path, digest: &str) -> Result<String> {
@@ -850,8 +911,18 @@ fn load_index_variants(dir: &Path) -> Result<()> {
         let nested: Value = serde_json::from_slice(&fs::read(dir.join("blobs/sha256").join(digest.trim_start_matches("sha256:")))?)?;
         let mut variants = BTreeMap::new();
         for m in nested["manifests"].as_array().cloned().unwrap_or_default() {
-            let id = load_manifest_blob(dir, m["digest"].as_str().unwrap_or_default())?;
+            let md = m["digest"].as_str().unwrap_or_default();
+            if m["annotations"]["vnd.docker.reference.type"] == "attestation-manifest" || m["platform"]["os"] == "unknown" {
+                continue;
+            }
+            if !dir.join("blobs/sha256").join(md.trim_start_matches("sha256:")).exists() {
+                continue;
+            }
+            let id = load_manifest_blob(dir, md)?;
             variants.insert(image::platform_string(&image::load(&id)?.config), id);
+        }
+        if variants.len() < 2 {
+            continue;
         }
         let default = match image::resolve(name)? {
             Some(id) if variants.values().any(|v| *v == id) => id,
@@ -893,6 +964,18 @@ pub fn push_to(name: &str, quiet: bool, out: &mut dyn Write) -> Result<()> {
         return Ok(());
     }
     let (mmt, manifest) = push_manifest(&mut reg, &id, quiet, out)?;
+    if let Some((top, index)) = complete_index(&image::load(&id)?.with_ref(name)) {
+        let mdigest = format!("sha256:{}", hex::encode(Sha256::digest(&manifest)));
+        reg.put_manifest(&mdigest, mmt, &manifest)?;
+        reg.put_manifest(&tag, top["mediaType"].as_str().unwrap_or(registry::MT_OCI_INDEX), &index)?;
+        image::register(&image::read_blob(&id)?, Some(format!("{}@{}", r.familiar_name(), top["digest"].as_str().unwrap_or_default())), None)?;
+        if quiet {
+            writeln!(out, "{}", r.full_string())?;
+        } else {
+            writeln!(out, "{}: digest: {} size: {}", tag, top["digest"].as_str().unwrap_or_default(), index.len())?;
+        }
+        return Ok(());
+    }
     reg.put_manifest(&tag, mmt, &manifest)?;
     let mdigest = format!("sha256:{}", hex::encode(Sha256::digest(&manifest)));
     let _ = image::register(&image::read_blob(&id)?, Some(format!("{}@{}", r.familiar_name(), mdigest)), None);
@@ -902,6 +985,53 @@ pub fn push_to(name: &str, quiet: bool, out: &mut dyn Write) -> Result<()> {
         writeln!(out, "{}: digest: {} size: {}", tag, mdigest, manifest.len())?;
     }
     Ok(())
+}
+
+pub fn seal_built_image(id: &str) -> Result<String> {
+    let img = image::load(id)?;
+    for d in &img.config.rootfs.diff_ids {
+        let _ = image::recover_layer_blob(d);
+        if image::layer_blob_info(d).is_none() {
+            let lf = layer_to_file(d, true)?;
+            fs::rename(&lf.path, image::layer_blob(d))?;
+            util::write_json(&image::layer_dir(d).with_extension("blobinfo"), &image::BlobInfo { media_type: "application/vnd.oci.image.layer.v1.tar+gzip".into(), digest: lf.digest.clone(), size: lf.size })?;
+        }
+    }
+    let layers: Vec<Value> = layer_descs(id)?
+        .iter()
+        .map(|l| json!({"mediaType": if l.zstd { "application/vnd.oci.image.layer.v1.tar+zstd" } else { "application/vnd.oci.image.layer.v1.tar+gzip" }, "digest": l.digest, "size": l.size}))
+        .collect();
+    let manifest = serde_json::to_vec(&json!({
+        "schemaVersion": 2,
+        "mediaType": registry::MT_OCI_MANIFEST,
+        "config": {"mediaType": "application/vnd.oci.image.config.v1+json", "digest": id, "size": image::read_blob(id)?.len()},
+        "layers": layers,
+    }))?;
+    let mdesc = json!({"mediaType": registry::MT_OCI_MANIFEST, "digest": image::store_blob(&manifest)?, "size": manifest.len(), "platform": platform_json(&img.config)});
+    let index = serde_json::to_vec(&json!({"schemaVersion": 2, "mediaType": registry::MT_OCI_INDEX, "manifests": [mdesc.clone()]}))?;
+    let idigest = image::store_blob(&index)?;
+    image::set_descriptors(id, None, json!({"mediaType": registry::MT_OCI_INDEX, "digest": idigest, "size": index.len()}), mdesc, image::SameDigest::Replace)?;
+    Ok(idigest)
+}
+
+fn complete_index(img: &image::Image) -> Option<(Value, Vec<u8>)> {
+    let (top, bytes) = img.original_index()?;
+    let listed: Vec<Value> = serde_json::from_slice::<Value>(&bytes).ok()?["manifests"].as_array()?.clone();
+    let own = img.manifest_descriptor()["digest"].clone();
+    (listed.len() == 1 && listed[0]["digest"] == own && img.original_manifest().is_some()).then_some((top, bytes))
+}
+
+pub fn push_index_fallback(name: &str) -> Result<Option<Value>> {
+    let Some(id) = image::resolve(name)? else { return Ok(None) };
+    if image::variants(name).len() > 1 {
+        return Ok(None);
+    }
+    let img = image::load(&id)?.with_ref(name);
+    let top = img.descriptor();
+    if ![registry::MT_OCI_INDEX, registry::MT_DOCKER_LIST].contains(&top["mediaType"].as_str().unwrap_or_default()) || complete_index(&img).is_some() {
+        return Ok(None);
+    }
+    Ok(Some(json!({"manifestPushedInsteadOfIndex": true, "originalIndex": top, "selectedManifest": img.manifest_descriptor()})))
 }
 
 struct LayerDesc {
@@ -929,6 +1059,9 @@ fn layer_descs(id: &str) -> Result<Vec<LayerDesc>> {
 }
 
 pub fn manifest_for(id: &str) -> Result<(&'static str, Vec<u8>)> {
+    if let Some((mt, m)) = image::load(id)?.original_manifest().and_then(|(mt, m)| Some((manifest_media_type(&mt)?, m))) {
+        return Ok((mt, m));
+    }
     let layers = layer_descs(id)?;
     let oci = layers.iter().any(|l| l.zstd);
     let descs: Vec<Value> = layers
@@ -1066,4 +1199,27 @@ pub fn logout(server: Option<String>) -> Result<()> {
     util::write_json(&path, &cfg)?;
     println!("Removing login credentials for {}", key);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parallel_gzip_round_trips_and_matches_single_member_for_small_input() {
+        let big: Vec<u8> = (0..image::GZ_CHUNK * 3 + 12345).map(|i| (i * 31 % 251) as u8).collect();
+        let mut w = image::ParGz::new(Vec::new());
+        w.write_all(&big).unwrap();
+        let gz = w.finish().unwrap();
+        let mut back = Vec::new();
+        flate2::read::MultiGzDecoder::new(&gz[..]).read_to_end(&mut back).unwrap();
+        assert_eq!(back, big);
+
+        let small = b"layer bytes".to_vec();
+        let mut w = image::ParGz::new(Vec::new());
+        w.write_all(&small).unwrap();
+        let mut single = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        single.write_all(&small).unwrap();
+        assert_eq!(w.finish().unwrap(), single.finish().unwrap());
+    }
 }
