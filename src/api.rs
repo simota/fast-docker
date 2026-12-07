@@ -1603,6 +1603,7 @@ fn attach(conn: &mut Conn, req: &Request, c: &Container, st: &Shared) -> Result<
     if !c.running() {
         *st.pending_attach.lock().unwrap().entry(c.id.clone()).or_insert(0) += 1;
     }
+    crate::events::container("attach", c, &[]);
     conn.upgrade(req, ctype)?;
     if req.qbool("logs") {
         let opts = logs::ReadOpts { follow: false, tail: None, since: None, until: None, timestamps: false };

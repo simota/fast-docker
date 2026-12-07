@@ -1098,9 +1098,9 @@ pub fn uses_embedded_dns(c: &Container) -> bool {
     c.attachments().iter().any(|a| a.name != DEFAULT_NETWORK)
 }
 
-pub fn hosts_file(c: &Container, own: &[EndpointState]) -> String {
+pub fn hosts_file(c: &Container, own: &[EndpointState], links: &str) -> String {
     let mut s = String::from(
-        "127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\nfe00::0\tip6-localnet\nff00::0\tip6-mcastprefix\nff02::1\tip6-allnodes\nff02::2\tip6-allrouters\n",
+        "127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\nfe00::\tip6-localnet\nff00::\tip6-mcastprefix\nff02::1\tip6-allnodes\nff02::2\tip6-allrouters\n",
     );
     let gw = own.first().map(|e| e.gateway.clone()).unwrap_or_default();
     for h in &c.spec.extra_hosts {
@@ -1109,6 +1109,7 @@ pub fn hosts_file(c: &Container, own: &[EndpointState]) -> String {
             s.push_str(&format!("{}\t{}\n", addr, name));
         }
     }
+    s.push_str(links);
     for e in own {
         s.push_str(&format!("{}\t{}\n", e.ip, c.spec.hostname));
         if !e.ipv6.is_empty() {

@@ -626,16 +626,16 @@ fn write_etc_files(c: &Container, own: &[crate::container::EndpointState]) -> Re
     } else if let Some(other) = c.spec.network.strip_prefix("container:") {
         crate::container::find(other).ok().and_then(|o| fs::read_to_string(o.dir().join("hosts")).ok()).unwrap_or_default()
     } else {
-        let mut h = network::hosts_file(c, own);
+        let mut links = String::new();
         for l in &c.spec.links {
             let (name, alias) = l.split_once(':').unwrap_or((l, l));
             if let Ok(o) = crate::container::find(name) {
                 if let Some(ip) = o.endpoints().first().map(|e| e.ip.clone()).filter(|i| !i.is_empty()) {
-                    h.push_str(&format!("{}\t{} {} {}\n", ip, alias, o.name, &o.id[..12]));
+                    links.push_str(&format!("{}\t{} {} {}\n", ip, alias, &o.id[..12], o.name));
                 }
             }
         }
-        h
+        network::hosts_file(c, own, &links)
     };
     fs::write(c.dir().join("hosts"), hosts)?;
     let upstream = if c.spec.network == "host" && c.spec.dns.is_empty() {
