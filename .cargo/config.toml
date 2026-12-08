@@ -1,0 +1,5 @@
+[env]
+# Unoptimized clap builds the whole command tree in deep stack frames, which
+# overflows the test harness's default 2 MiB threads (`cli::tests`). Match the
+# main thread's 8 MiB so plain `cargo test` works in the dev profile.
+RUST_MIN_STACK = "8388608"
