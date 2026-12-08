@@ -6,7 +6,9 @@ use std::io::Write;
 use std::net::{TcpStream, UdpSocket};
 use std::os::unix::net::UnixDatagram;
 
-pub const DRIVERS: [&str; 7] = ["fluentd", "gelf", "journald", "json-file", "local", "none", "syslog"];
+mod cloud;
+
+pub const DRIVERS: [&str; 10] = ["awslogs", "fluentd", "gcplogs", "gelf", "journald", "json-file", "local", "none", "splunk", "syslog"];
 
 const COMMON_OPTS: [&str; 2] = ["mode", "max-buffer-size"];
 const META_OPTS: [&str; 5] = ["tag", "labels", "labels-regex", "env", "env-regex"];
@@ -30,11 +32,41 @@ fn allowed_opts(driver: &str) -> Option<Vec<&'static str>> {
             "fluentd-request-ack",
             "fluentd-write-timeout",
         ],
+        "awslogs" => &[
+            "awslogs-region",
+            "awslogs-endpoint",
+            "awslogs-group",
+            "awslogs-create-group",
+            "awslogs-create-stream",
+            "awslogs-stream",
+            "awslogs-datetime-format",
+            "awslogs-multiline-pattern",
+            "awslogs-credentials-endpoint",
+            "awslogs-force-flush-interval-seconds",
+            "awslogs-max-buffered-events",
+            "awslogs-format",
+            "tag",
+        ],
+        "splunk" => &[
+            "splunk-url",
+            "splunk-token",
+            "splunk-source",
+            "splunk-sourcetype",
+            "splunk-index",
+            "splunk-capath",
+            "splunk-caname",
+            "splunk-insecureskipverify",
+            "splunk-format",
+            "splunk-verify-connection",
+            "splunk-gzip",
+            "splunk-gzip-level",
+        ],
+        "gcplogs" => &["gcp-project", "gcp-log-cmd", "gcp-meta-zone", "gcp-meta-name", "gcp-meta-id", "labels", "labels-regex", "env", "env-regex"],
         _ => return None,
     };
     let mut all: Vec<&str> = specific.to_vec();
     all.extend(COMMON_OPTS);
-    if !matches!(driver, "json-file" | "local" | "none") {
+    if !matches!(driver, "json-file" | "local" | "none" | "awslogs" | "gcplogs") {
         all.extend(META_OPTS);
     }
     Some(all)
@@ -43,10 +75,56 @@ fn allowed_opts(driver: &str) -> Option<Vec<&'static str>> {
 pub fn validate(driver: &str, opts: &BTreeMap<String, String>) -> Result<()> {
     let allowed = allowed_opts(driver).ok_or_else(|| anyhow!("error looking up logging plugin {}: plugin \"{}\" not found", driver, driver))?;
     if let Some(k) = opts.keys().find(|k| !allowed.contains(&k.as_str())) {
+        if driver == "gcplogs" {
+            bail!("{:?} is not a valid option for the gcplogs driver", k);
+        }
         bail!("unknown log opt '{}' for {} log driver", k, driver);
     }
     if driver == "gelf" && !opts.contains_key("gelf-address") {
         bail!("gelf-address is a required parameter");
+    }
+    if driver == "awslogs" {
+        validate_awslogs(opts)?;
+    }
+    Ok(())
+}
+
+fn go_parse_bool(v: &str) -> Result<bool> {
+    match v {
+        "1" | "t" | "T" | "TRUE" | "true" | "True" => Ok(true),
+        "0" | "f" | "F" | "FALSE" | "false" | "False" => Ok(false),
+        _ => bail!("strconv.ParseBool: parsing {:?}: invalid syntax", v),
+    }
+}
+
+fn validate_awslogs(opts: &BTreeMap<String, String>) -> Result<()> {
+    if opts.get("awslogs-group").is_none_or(|g| g.is_empty()) {
+        bail!("must specify a value for log opt 'awslogs-group'");
+    }
+    for k in ["awslogs-create-group", "awslogs-create-stream"] {
+        if let Some(v) = opts.get(k) {
+            go_parse_bool(v).map_err(|e| anyhow!("must specify valid value for log opt '{}': {}", k, e))?;
+        }
+    }
+    let datetime = opts.contains_key("awslogs-datetime-format");
+    let multiline = opts.contains_key("awslogs-multiline-pattern");
+    if datetime && multiline {
+        bail!("you cannot configure log opt 'awslogs-datetime-format' and 'awslogs-multiline-pattern' at the same time");
+    }
+    for k in ["awslogs-force-flush-interval-seconds", "awslogs-max-buffered-events"] {
+        if let Some(v) = opts.get(k) {
+            if v.parse::<i64>().map_or(true, |n| n <= 0) {
+                bail!("must specify a positive integer for log opt '{}': {}", k, v);
+            }
+        }
+    }
+    match opts.get("awslogs-format").map(String::as_str) {
+        None | Some("") => {}
+        Some("json/emf") if datetime || multiline => {
+            bail!("you cannot configure log opt 'awslogs-datetime-format' or 'awslogs-multiline-pattern' when log opt 'awslogs-format' is set to 'json/emf'")
+        }
+        Some("json/emf") => {}
+        Some(f) => bail!("unsupported log format '{}'", f),
     }
     Ok(())
 }
@@ -63,6 +141,9 @@ pub fn open(c: &Container) -> Result<Option<Box<dyn Sink>>> {
         "journald" => Box::new(Journald::open(c, tag)?),
         "gelf" => Box::new(Gelf::open(c, opts)?),
         "fluentd" => Box::new(Fluentd::open(c, opts, tag)?),
+        "awslogs" => Box::new(cloud::AwsLogs::open(c, opts)?),
+        "splunk" => Box::new(cloud::Splunk::open(c, opts, tag)?),
+        "gcplogs" => Box::new(cloud::GcpLogs::open(c, opts)?),
         _ => return Ok(None),
     };
     Ok(Some(sink))

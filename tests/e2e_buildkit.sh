@@ -139,7 +139,7 @@ check "multi-platform default variant" "$(uname -m)" "$($F run --rm bkmp cat /ar
 check "multi-platform other variant" "$OTHER_M" "$($F run --rm --platform $OTHER bkmp cat /arch 2>&1)"
 check "multi-platform single listing" "1" "$($F images -q bkmp | wc -l)"
 MPID=$($F image inspect -f '{{.Id}}' bkmp)
-check "multi-platform id is index digest" "application/vnd.docker.distribution.manifest.list.v2+json" "$(jq -r .mediaType /var/lib/fdock/image/blobs/sha256/${MPID#sha256:} 2>&1)"
+check "multi-platform id is index digest" "application/vnd.oci.image.index.v1+json" "$(jq -r .mediaType /var/lib/fdock/image/blobs/sha256/${MPID#sha256:} 2>&1)"
 check "docker cli sees index id" "$MPID" "$($D image inspect -f '{{.Id}}' bkmp 2>&1)"
 check "run by index id" "$(uname -m)" "$($F run --rm ${MPID:7:12} cat /arch 2>&1)"
 $F tag bkmp bkmp:copy
@@ -164,7 +164,7 @@ $F run -d --name bkreg -p 15000:5000 registry:2 >/dev/null 2>&1
 for i in $(seq 1 50); do curl -s http://127.0.0.1:15000/v2/ >/dev/null && break; sleep 0.2; done
 $D build --platform linux/amd64,linux/arm64 -t localhost:15000/bk/mp:v1 --push $B/mp >/dev/null 2>&1
 check "pushed digest matches local id" "$($F image inspect -f '{{.Id}}' localhost:15000/bk/mp:v1)" "$(curl -sI -H 'Accept: application/vnd.docker.distribution.manifest.list.v2+json' -H 'Accept: application/vnd.oci.image.index.v1+json' http://127.0.0.1:15000/v2/bk/mp/manifests/v1 | tr -d '\r' | grep -i docker-content-digest)"
-check "multi-platform push index" "manifest.list.v2+json" "$(curl -s -H 'Accept: application/vnd.docker.distribution.manifest.list.v2+json' -H 'Accept: application/vnd.oci.image.index.v1+json' -o /dev/null -w '%{content_type}' http://127.0.0.1:15000/v2/bk/mp/manifests/v1)"
+check "multi-platform push index" "application/vnd.oci.image.index.v1+json" "$(curl -s -H 'Accept: application/vnd.docker.distribution.manifest.list.v2+json' -H 'Accept: application/vnd.oci.image.index.v1+json' -o /dev/null -w '%{content_type}' http://127.0.0.1:15000/v2/bk/mp/manifests/v1)"
 $F rmi localhost:15000/bk/mp:v1 >/dev/null 2>&1
 check "pull other platform from pushed index" "$OTHER_M" "$($F run --rm --platform $OTHER localhost:15000/bk/mp:v1 cat /arch 2>&1)"
 $F rm -f bkreg >/dev/null 2>&1

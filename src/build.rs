@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 
 pub struct BuildOpts {
     pub tags: Vec<String>,
+    pub attest_names: Vec<String>,
     pub dockerfile: Option<String>,
     pub build_args: Vec<String>,
     pub no_cache: bool,
@@ -53,6 +54,7 @@ pub trait BuildSession: Send + Sync {
     fn secret(&self, id: &str) -> Result<Option<Vec<u8>>>;
     fn ssh_agent(&self, id: &str) -> Result<Option<PathBuf>>;
     fn step(&self, name: &str);
+    fn completed_status(&self, id: &str);
     fn cached(&self);
 }
 
@@ -643,6 +645,7 @@ struct Builder<'a> {
     cache_dir: PathBuf,
     named: HashMap<String, ImageConfig>,
     vertex: StageSteps,
+    deps: Vec<(String, String)>,
 }
 
 #[derive(Default)]
@@ -953,7 +956,14 @@ impl Builder<'_> {
         let pull = if self.opts.pull { "always" } else { "missing" };
         let mut sink: Box<dyn Write> = if self.opts.quiet { Box::new(std::io::sink()) } else { Box::new(std::io::stdout()) };
         let id = ops::ensure_image(name, pull, platform, &mut sink)?;
-        Ok(image::load(&id)?.config)
+        let img = image::load(&id)?.with_ref(name);
+        let r = Reference::parse(name)?;
+        let uri = format!("pkg:docker/{}@{}?platform={}", r.familiar_name(), r.tag.clone().or(r.digest.clone()).unwrap_or_else(|| "latest".into()), image::platform_string(&img.config).replace('/', "%2F"));
+        let digest = img.display_id().trim_start_matches("sha256:").to_string();
+        if !self.deps.iter().any(|(u, _)| *u == uri) {
+            self.deps.push((uri, digest));
+        }
+        Ok(img.config)
     }
 
     fn step_mounts(&self, cfg: &ImageConfig, ins: &Instruction, vars: &HashMap<String, String>) -> Result<StepMounts> {
@@ -1442,11 +1452,20 @@ impl Builder<'_> {
                             .flatten()
                             .and_then(|id| image::load(&id).ok())
                             .and_then(|img| img.meta.repo_digests.iter().find_map(|d| d.strip_prefix(&format!("{}@", r.familiar_name())).map(str::to_string)));
-                        let text = match pinned {
+                        let text = match &pinned {
                             Some(d) => format!("FROM {}@{}", r.full_string(), d),
                             None => format!("FROM {}", r.full_string()),
                         };
                         self.stage_vertex(&text);
+                        if let Some(sess) = &self.opts.session {
+                            if let Some(d) = &pinned {
+                                sess.completed_status(&format!("resolve {}@{}", r.full_string(), d));
+                            }
+                            let first_fs_step = instrs[n + 1..].iter().take_while(|i| i.cmd != "FROM").find(|i| is_fs_step(&i.cmd));
+                            if first_fs_step.is_none_or(|i| i.cmd != "WORKDIR") {
+                                sess.cached();
+                            }
+                        }
                     }
                     if let Ok(id) = config_id(&cfg) {
                         self.say(&format!(" ---> {}", short(&id)));
@@ -1599,6 +1618,7 @@ pub fn build(opts: &BuildOpts) -> Result<String> {
 }
 
 pub fn build_with_output<'a>(opts: &'a BuildOpts, out: Box<dyn Write + 'a>) -> Result<String> {
+    let started = util::now_nanos();
     image::init_dirs()?;
     let (ctx, dockerfile_text, df_name) = if opts.context == "-" {
         let mut s = String::new();
@@ -1646,6 +1666,7 @@ pub fn build_with_output<'a>(opts: &'a BuildOpts, out: Box<dyn Write + 'a>) -> R
         cache_dir: cache_dir(),
         named: HashMap::new(),
         vertex: StageSteps::default(),
+        deps: Vec::new(),
     };
     for (name, nc) in &opts.named_contexts {
         let cfg = match nc {
@@ -1676,7 +1697,13 @@ pub fn build_with_output<'a>(opts: &'a BuildOpts, out: Box<dyn Write + 'a>) -> R
     cfg.created = cfg.history.iter().rev().find(|h| !h.empty_layer).and_then(|h| h.created.clone()).or_else(|| Some(util::rfc3339(util::now_nanos())));
     let bytes = serde_json::to_vec(&cfg)?;
     let id = image::register(&bytes, None, None)?;
-    let shown = crate::transfer::seal_built_image(&id)?;
+    let provenance = crate::transfer::Provenance {
+        names: opts.tags.iter().chain(&opts.attest_names).cloned().collect(),
+        deps: std::mem::take(&mut b.deps),
+        dockerfile: Path::new(&df_name).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_else(|| "Dockerfile".into()),
+        started,
+    };
+    let shown = crate::transfer::seal_built_image(&id, &provenance)?;
     for t in &opts.tags {
         image::tag(&id, t)?;
     }

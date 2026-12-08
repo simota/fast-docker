@@ -108,11 +108,12 @@ struct Build {
     cv: Condvar,
     cur: Mutex<Option<Vertex>>,
     seq: AtomicUsize,
+    export_names: Vec<String>,
 }
 
 impl Build {
     fn new(id: &str, session: &str) -> Build {
-        Build { id: id.into(), session: session.into(), st: Mutex::new(BuildState::default()), cv: Condvar::new(), cur: Mutex::new(None), seq: AtomicUsize::new(0) }
+        Build { id: id.into(), session: session.into(), st: Mutex::new(BuildState::default()), cv: Condvar::new(), cur: Mutex::new(None), seq: AtomicUsize::new(0), export_names: Vec::new() }
     }
 
     fn emit(&self, ev: Vec<u8>) {
@@ -375,7 +376,14 @@ fn has_definition(b: &[u8]) -> Result<bool> {
 
 fn solve(b: &[u8]) -> Result<Vec<u8>> {
     let req = parse_solve(b)?;
-    let build = Arc::new(Build::new(&req.id, &req.session));
+    let mut build = Build::new(&req.id, &req.session);
+    build.export_names = req
+        .exporters
+        .iter()
+        .filter(|(kind, _)| matches!(kind.as_str(), "moby" | "image"))
+        .flat_map(|(_, a)| a.get("name").map(|n| n.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect::<Vec<_>>()).unwrap_or_default())
+        .collect();
+    let build = Arc::new(build);
     register_build(build.clone());
     let result = (|| -> Result<BTreeMap<String, String>> {
         let images = if req.frontend.is_empty() && !req.has_def {
@@ -642,6 +650,10 @@ impl BuildSession for SessionBridge {
         }
     }
 
+    fn completed_status(&self, id: &str) {
+        self.build.status(id, 0);
+    }
+
     fn cached(&self) {
         self.build.cached();
     }
@@ -832,6 +844,7 @@ fn build_platform(b: &Arc<Build>, conn: &Arc<Conn>, attrs: &BTreeMap<String, Str
     let session: Arc<SessionBridge> = Arc::new(SessionBridge { conn: conn.clone(), build: b.clone(), agents: Mutex::new(HashMap::new()), prefix: prefix.to_string() });
     let opts = BuildOpts {
         tags: vec![],
+        attest_names: b.export_names.clone(),
         dockerfile: Some(df_path.to_string_lossy().to_string()),
         build_args: attrs.iter().filter_map(|(k, v)| k.strip_prefix("build-arg:").map(|k| format!("{}={}", k, v))).collect(),
         no_cache: attrs.contains_key("no-cache"),

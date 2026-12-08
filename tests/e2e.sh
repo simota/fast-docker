@@ -201,6 +201,40 @@ check "fluentd driver tag" "fltag" "$(cat $LR/fluentd)"
 check "journald driver without journald" "journald is not enabled on this host" "$($F run --rm --log-driver journald alpine true 2>&1)"
 check "local driver keeps docker logs" "l1" "$($F run --name ldrv --log-driver local alpine echo l1 >/dev/null; $F logs ldrv; $F rm ldrv >/dev/null)"
 rm -rf $LR
+LH=$(mktemp -d)
+bodies() { python3 -c 'import json,sys;[print(json.loads(l)["body"]) for l in open(sys.argv[1]) if json.loads(l)["path"]==sys.argv[2]]' "$@"; }
+python3 tests/log_receiver.py http 15517 $LH/splunk & RH1=$!
+python3 tests/log_receiver.py http 15518 $LH/aws & RH2=$!
+python3 tests/log_receiver.py http 15519 $LH/gcp & RH3=$!
+sleep 0.5
+$F run --rm --log-driver splunk --log-opt splunk-url=http://127.0.0.1:15517 --log-opt splunk-token=tk --log-opt tag=sptag alpine echo hello-splunk >/dev/null
+$F run --rm --log-driver splunk --log-opt splunk-url=http://127.0.0.1:15517 --log-opt splunk-token=tk --log-opt splunk-verify-connection=false --log-opt splunk-gzip=true --log-opt splunk-format=raw --log-opt tag=gz alpine echo hello-gzip >/dev/null
+AWS_ACCESS_KEY_ID=AKIDTEST AWS_SECRET_ACCESS_KEY=secret $F run --rm --log-driver awslogs --log-opt awslogs-endpoint=http://127.0.0.1:15518 --log-opt awslogs-region=us-east-1 --log-opt awslogs-group=g1 --log-opt awslogs-create-group=true --log-opt awslogs-datetime-format=%Y-%m-%d alpine sh -c 'echo "2024-01-01 first"; echo "  continued"; echo "2024-01-02 second"' >/dev/null
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out $LH/k.pem 2>/dev/null
+openssl pkey -in $LH/k.pem -pubout -out $LH/pub.pem
+python3 -c 'import json,sys;json.dump({"type":"service_account","client_email":"sa@p.iam.gserviceaccount.com","private_key":open(sys.argv[1]).read(),"token_uri":"http://127.0.0.1:15519/token"},open(sys.argv[2],"w"))' $LH/k.pem $LH/sa.json
+gcp_out=$(GOOGLE_APPLICATION_CREDENTIALS=$LH/sa.json $F run --rm --log-driver gcplogs --log-opt gcp-project=p --log-opt gcp-meta-zone=z --log-opt gcp-meta-name=n --log-opt gcp-meta-id=1 alpine true 2>&1)
+check "splunk verifies the collector endpoint" '"method": "OPTIONS", "path": "/services/collector/event/1.0"' "$(cat $LH/splunk)"
+check "splunk sends the token" '"authorization": "Splunk tk"' "$(cat $LH/splunk)"
+check "splunk inline event" '"event":{"line":"hello-splunk","source":"stdout","tag":"sptag"}' "$(bodies $LH/splunk /services/collector/event/1.0)"
+check "splunk gzip raw event" '"event":"gz hello-gzip"' "$(bodies $LH/splunk /services/collector/event/1.0)"
+check "splunk gzip header" '"content-encoding": "gzip"' "$(cat $LH/splunk)"
+check "splunk unreachable collector" 'Options "http://127.0.0.1:1/services/collector/event/1.0": dial tcp 127.0.0.1:1: connect: connection refused' "$($F run --rm --log-driver splunk --log-opt splunk-url=http://127.0.0.1:1 --log-opt splunk-token=tk alpine true 2>&1)"
+check "awslogs signs with sigv4 scope" 'Credential=AKIDTEST/' "$(cat $LH/aws)"
+check "awslogs sigv4 region and service" '/us-east-1/logs/aws4_request' "$(cat $LH/aws)"
+check "awslogs creates group then stream" 'Logs_20140328.CreateLogGroup Logs_20140328.CreateLogStream Logs_20140328.PutLogEvents' "$(python3 -c 'import json,sys;print(" ".join(json.loads(l)["headers"]["x-amz-target"] for l in open(sys.argv[1])))' $LH/aws)"
+check "awslogs groups lines by datetime format" '2024-01-01 first<NL>  continued|2024-01-02 second' "$(python3 -c 'import json,sys;print("|".join(e["message"].replace("\n","<NL>") for l in open(sys.argv[1]) if json.loads(l)["headers"]["x-amz-target"].endswith("PutLogEvents") for e in json.loads(json.loads(l)["body"])["logEvents"]))' $LH/aws)"
+check "gcplogs reports token failure" 'unable to connect or authenticate with Google Cloud Logging: oauth2: cannot fetch token' "$gcp_out"
+python3 -c 'import json,sys,urllib.parse,base64
+b=[json.loads(l)["body"] for l in open(sys.argv[1]) if json.loads(l)["path"]=="/token"][0]
+f=urllib.parse.parse_qs(b); a=f["assertion"][0].split(".")
+open(sys.argv[2],"wb").write((a[0]+"."+a[1]).encode())
+open(sys.argv[3],"wb").write(base64.urlsafe_b64decode(a[2]+"="*(-len(a[2])%4)))
+print(f["grant_type"][0], json.loads(base64.urlsafe_b64decode(a[1]+"="*(-len(a[1])%4)))["scope"])' $LH/gcp $LH/jwt.in $LH/jwt.sig > $LH/jwt.txt
+check "gcplogs requests a jwt-bearer token for logging.write" 'urn:ietf:params:oauth:grant-type:jwt-bearer https://www.googleapis.com/auth/logging.write' "$(cat $LH/jwt.txt)"
+check "gcplogs jwt is RS256-signed by the service account key" 'Verified OK' "$(openssl dgst -sha256 -verify $LH/pub.pem -signature $LH/jwt.sig $LH/jwt.in 2>&1)"
+kill $RH1 $RH2 $RH3 2>/dev/null; wait $RH1 $RH2 $RH3 2>/dev/null
+rm -rf $LH
 AT=$(mktemp -d)
 $F save alpine -o $AT/src.tar
 AD=$(python3 tests/oci_attest_archive.py $AT/src.tar $AT/att.tar attload:1)

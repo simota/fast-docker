@@ -136,6 +136,10 @@ fn client_config(t: Option<&Tls>) -> Result<Arc<ClientConfig>> {
     Ok(Arc::new(cfg))
 }
 
+pub fn https_insecure_config() -> Result<Arc<ClientConfig>> {
+    client_config(None)
+}
+
 pub fn https_config(roots: Vec<Vec<u8>>) -> Result<Arc<ClientConfig>> {
     client_config(Some(&Tls { roots, chain: vec![], key: None, server_name: String::new() }))
 }

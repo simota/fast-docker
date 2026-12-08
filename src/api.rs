@@ -2296,6 +2296,7 @@ fn build(conn: &mut Conn, req: &Request) -> Result<()> {
     let df = req.q("dockerfile").map(|d| ctx.path().join(d).to_string_lossy().to_string());
     let opts = crate::build::BuildOpts {
         tags,
+        attest_names: vec![],
         dockerfile: df,
         build_args,
         no_cache: req.qbool("nocache"),

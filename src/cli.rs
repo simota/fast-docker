@@ -2490,7 +2490,7 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
                 return crate::frontend::cli_call(&call, &context, file.as_deref(), target.as_deref(), &build_arg);
             }
             let named_contexts = build_context.iter().map(|c| crate::build::parse_named_context(c)).collect::<Result<Vec<_>>>()?;
-            let opts = crate::build::BuildOpts { tags: tag, dockerfile: file, build_args: build_arg, no_cache, quiet, target, labels: label, platform, pull, context, secrets: secret, ssh, session: None, named_contexts, extra_hosts: add_host };
+            let opts = crate::build::BuildOpts { tags: tag, attest_names: vec![], dockerfile: file, build_args: build_arg, no_cache, quiet, target, labels: label, platform, pull, context, secrets: secret, ssh, session: None, named_contexts, extra_hosts: add_host };
             let id = crate::build::build(&opts)?;
             if quiet {
                 println!("{}", crate::image::load(&id)?.display_id());

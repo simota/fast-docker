@@ -696,16 +696,21 @@ pub fn save_to<W: Write>(w: W, items: &[SaveItem], compressed: bool) -> Result<W
     }
     for SaveItem { id, tags, variants } in &merged {
         let ib = append_image_blobs(&mut b, &mut written, id, compressed)?;
+        append_attestations(&mut b, &mut written, id)?;
         let mut saved = vec![manifest_desc(&ib)];
         let generated = if variants.len() > 1 {
             saved.clear();
+            let mut attested = Vec::new();
             for vid in variants {
                 let vb = append_image_blobs(&mut b, &mut written, vid, compressed)?;
+                append_attestations(&mut b, &mut written, vid)?;
+                attested.extend(attestations_for(vid).into_iter().map(|(d, _)| d));
                 let mut d = manifest_desc(&vb);
                 d["platform"] = platform_json(&image::load(vid)?.config);
                 saved.push(d);
             }
-            Some(serde_json::to_vec(&json!({"schemaVersion": 2, "mediaType": registry::MT_OCI_INDEX, "manifests": saved}))?)
+            let listed: Vec<Value> = saved.iter().cloned().chain(attested).collect();
+            Some(serde_json::to_vec(&json!({"schemaVersion": 2, "mediaType": registry::MT_OCI_INDEX, "manifests": listed}))?)
         } else {
             None
         };
@@ -865,7 +870,9 @@ fn load_index_descriptors(dir: &Path) -> Result<()> {
         let Some(id) = image::resolve(name)? else { continue };
         let mut manifest_descriptor = e.clone();
         if e["mediaType"] == registry::MT_OCI_INDEX || e["mediaType"] == registry::MT_DOCKER_LIST {
-            let nested: Value = serde_json::from_slice(&fs::read(blob(e["digest"].as_str().unwrap_or_default()))?)?;
+            let nested_bytes = fs::read(blob(e["digest"].as_str().unwrap_or_default()))?;
+            image::store_blob(&nested_bytes)?;
+            let nested: Value = serde_json::from_slice(&nested_bytes)?;
             let selected = nested["manifests"].as_array().into_iter().flatten().find(|m| {
                 fs::read(blob(m["digest"].as_str().unwrap_or_default()))
                     .ok()
@@ -874,6 +881,18 @@ fn load_index_descriptors(dir: &Path) -> Result<()> {
             });
             if let Some(m) = selected {
                 manifest_descriptor = m.clone();
+                image::store_blob(&fs::read(blob(m["digest"].as_str().unwrap_or_default()))?)?;
+                let attestations = nested["manifests"].as_array().into_iter().flatten().filter(|a| a["annotations"]["vnd.docker.reference.type"] == ATTESTATION_REF_TYPE && a["annotations"]["vnd.docker.reference.digest"] == m["digest"]);
+                for a in attestations {
+                    let Ok(bytes) = fs::read(blob(a["digest"].as_str().unwrap_or_default())) else { continue };
+                    let doc: Value = serde_json::from_slice(&bytes)?;
+                    for d in std::iter::once(&doc["config"]).chain(doc["layers"].as_array().into_iter().flatten()) {
+                        if let Ok(b) = fs::read(blob(d["digest"].as_str().unwrap_or_default())) {
+                            image::store_blob(&b)?;
+                        }
+                    }
+                    image::store_blob(&bytes)?;
+                }
             }
         }
         let key = Reference::parse(name)?.tagged_key();
@@ -952,6 +971,7 @@ pub fn push_to(name: &str, quiet: bool, out: &mut dyn Write) -> Result<()> {
             let (mmt, manifest) = push_manifest(&mut reg, vid, quiet, out)?;
             let mdigest = format!("sha256:{}", hex::encode(Sha256::digest(&manifest)));
             reg.put_manifest(&mdigest, mmt, &manifest)?;
+            push_attestations(&mut reg, vid)?;
         }
         let (imt, index) = index_for(&ids)?;
         reg.put_manifest(&tag, imt, &index)?;
@@ -967,6 +987,7 @@ pub fn push_to(name: &str, quiet: bool, out: &mut dyn Write) -> Result<()> {
     if let Some((top, index)) = complete_index(&image::load(&id)?.with_ref(name)) {
         let mdigest = format!("sha256:{}", hex::encode(Sha256::digest(&manifest)));
         reg.put_manifest(&mdigest, mmt, &manifest)?;
+        push_attestations(&mut reg, &id)?;
         reg.put_manifest(&tag, top["mediaType"].as_str().unwrap_or(registry::MT_OCI_INDEX), &index)?;
         image::register(&image::read_blob(&id)?, Some(format!("{}@{}", r.familiar_name(), top["digest"].as_str().unwrap_or_default())), None)?;
         if quiet {
@@ -987,7 +1008,109 @@ pub fn push_to(name: &str, quiet: bool, out: &mut dyn Write) -> Result<()> {
     Ok(())
 }
 
-pub fn seal_built_image(id: &str) -> Result<String> {
+pub struct Provenance {
+    pub names: Vec<String>,
+    pub deps: Vec<(String, String)>,
+    pub dockerfile: String,
+    pub started: i128,
+}
+
+pub const ATTESTATION_REF_TYPE: &str = "attestation-manifest";
+
+fn provenance_attestation(p: &Provenance, cfg: &image::ImageConfig, subject: &Value) -> Result<Value> {
+    let platform = image::platform_string(cfg);
+    let encoded = platform.replace('/', "%2F");
+    let digest = json!({"sha256": subject["digest"].as_str().unwrap_or_default().trim_start_matches("sha256:")});
+    let subjects: Vec<Value> = if p.names.is_empty() {
+        vec![json!({"digest": digest})]
+    } else {
+        p.names
+            .iter()
+            .filter_map(|n| Reference::parse(n).ok())
+            .map(|r| json!({"name": format!("pkg:docker/{}@{}?platform={}", r.familiar_name(), r.tag.clone().unwrap_or_else(|| "latest".into()), encoded), "digest": digest}))
+            .collect()
+    };
+    let (arch, variant) = image::host_platform();
+    let host = match variant.filter(|v| !(arch == "arm64" && v == "v8")) {
+        Some(v) => format!("linux/{}/{}", arch, v),
+        None => format!("linux/{}", arch),
+    };
+    let statement = serde_json::to_vec(&json!({
+        "_type": "https://in-toto.io/Statement/v1",
+        "predicateType": "https://slsa.dev/provenance/v1",
+        "subject": subjects,
+        "predicate": {
+            "buildDefinition": {
+                "buildType": "https://github.com/moby/buildkit/blob/master/docs/attestations/slsa-definitions.md",
+                "resolvedDependencies": p.deps.iter().map(|(uri, d)| json!({"uri": uri, "digest": {"sha256": d}})).collect::<Vec<_>>(),
+                "externalParameters": {
+                    "configSource": {"path": p.dockerfile},
+                    "request": {"frontend": "dockerfile.v0", "locals": [{"name": "context"}, {"name": "dockerfile"}]},
+                },
+                "internalParameters": {"builderPlatform": host, "targetPlatform": platform},
+            },
+            "runDetails": {
+                "builder": {"id": ""},
+                "metadata": {
+                    "invocationId": util::random_id()[..25].to_string(),
+                    "startedOn": util::rfc3339(p.started),
+                    "finishedOn": util::rfc3339(util::now_nanos()),
+                    "buildkit_metadata": {},
+                    "buildkit_completeness": {"request": true, "resolvedDependencies": false},
+                },
+            },
+        },
+    }))?;
+    let empty = b"{}";
+    let manifest = serde_json::to_vec(&json!({
+        "schemaVersion": 2,
+        "mediaType": registry::MT_OCI_MANIFEST,
+        "artifactType": "application/vnd.docker.attestation.manifest.v1+json",
+        "config": {"mediaType": "application/vnd.oci.empty.v1+json", "digest": image::store_blob(empty)?, "size": empty.len(), "data": "e30="},
+        "layers": [{"mediaType": "application/vnd.in-toto+json", "digest": image::store_blob(&statement)?, "size": statement.len(), "annotations": {"in-toto.io/predicate-type": "https://slsa.dev/provenance/v1"}}],
+        "subject": {"mediaType": subject["mediaType"], "digest": subject["digest"], "size": subject["size"]},
+    }))?;
+    Ok(json!({
+        "mediaType": registry::MT_OCI_MANIFEST,
+        "digest": image::store_blob(&manifest)?,
+        "size": manifest.len(),
+        "annotations": {"vnd.docker.reference.digest": subject["digest"], "vnd.docker.reference.type": ATTESTATION_REF_TYPE},
+        "platform": {"architecture": "unknown", "os": "unknown"},
+    }))
+}
+
+pub fn attestations_for(id: &str) -> Vec<(Value, Vec<u8>)> {
+    let Ok(img) = image::load(id) else { return Vec::new() };
+    let Some((_, index)) = img.original_index() else { return Vec::new() };
+    let Ok(index) = serde_json::from_slice::<Value>(&index) else { return Vec::new() };
+    let own = img.manifest_descriptor()["digest"].clone();
+    index["manifests"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|m| m["annotations"]["vnd.docker.reference.type"] == ATTESTATION_REF_TYPE && m["annotations"]["vnd.docker.reference.digest"] == own)
+        .filter_map(|m| {
+            let bytes = image::read_blob(m["digest"].as_str()?).ok()?;
+            let doc: Value = serde_json::from_slice(&bytes).ok()?;
+            let complete = std::iter::once(&doc["config"]).chain(doc["layers"].as_array().into_iter().flatten()).all(|d| d["digest"].as_str().is_some_and(|x| image::read_blob(x).is_ok()));
+            complete.then(|| (m.clone(), bytes))
+        })
+        .collect()
+}
+
+fn attestation_blobs(manifest: &[u8]) -> Vec<(String, Vec<u8>)> {
+    let Ok(doc) = serde_json::from_slice::<Value>(manifest) else { return Vec::new() };
+    std::iter::once(&doc["config"])
+        .chain(doc["layers"].as_array().into_iter().flatten())
+        .filter_map(|d| {
+            let digest = d["digest"].as_str()?.to_string();
+            let bytes = image::read_blob(&digest).ok()?;
+            Some((digest, bytes))
+        })
+        .collect()
+}
+
+pub fn seal_built_image(id: &str, provenance: &Provenance) -> Result<String> {
     let img = image::load(id)?;
     for d in &img.config.rootfs.diff_ids {
         let _ = image::recover_layer_blob(d);
@@ -1008,7 +1131,8 @@ pub fn seal_built_image(id: &str) -> Result<String> {
         "layers": layers,
     }))?;
     let mdesc = json!({"mediaType": registry::MT_OCI_MANIFEST, "digest": image::store_blob(&manifest)?, "size": manifest.len(), "platform": platform_json(&img.config)});
-    let index = serde_json::to_vec(&json!({"schemaVersion": 2, "mediaType": registry::MT_OCI_INDEX, "manifests": [mdesc.clone()]}))?;
+    let attestation = provenance_attestation(provenance, &img.config, &mdesc)?;
+    let index = serde_json::to_vec(&json!({"schemaVersion": 2, "mediaType": registry::MT_OCI_INDEX, "manifests": [mdesc.clone(), attestation]}))?;
     let idigest = image::store_blob(&index)?;
     image::set_descriptors(id, None, json!({"mediaType": registry::MT_OCI_INDEX, "digest": idigest, "size": index.len()}), mdesc, image::SameDigest::Replace)?;
     Ok(idigest)
@@ -1018,7 +1142,35 @@ fn complete_index(img: &image::Image) -> Option<(Value, Vec<u8>)> {
     let (top, bytes) = img.original_index()?;
     let listed: Vec<Value> = serde_json::from_slice::<Value>(&bytes).ok()?["manifests"].as_array()?.clone();
     let own = img.manifest_descriptor()["digest"].clone();
-    (listed.len() == 1 && listed[0]["digest"] == own && img.original_manifest().is_some()).then_some((top, bytes))
+    let attestations = attestations_for(&img.id);
+    let covered = listed.iter().all(|m| m["digest"] == own || attestations.iter().any(|(a, _)| a["digest"] == m["digest"]));
+    (covered && img.original_manifest().is_some()).then_some((top, bytes))
+}
+
+fn push_attestations(reg: &mut Registry, id: &str) -> Result<()> {
+    for (desc, manifest) in attestations_for(id) {
+        for (digest, bytes) in attestation_blobs(&manifest) {
+            if !reg.blob_exists(&digest)? {
+                reg.upload_blob(&digest, &bytes)?;
+            }
+        }
+        reg.put_manifest(desc["digest"].as_str().unwrap_or_default(), registry::MT_OCI_MANIFEST, &manifest)?;
+    }
+    Ok(())
+}
+
+fn append_attestations<W: Write>(b: &mut tar::Builder<W>, written: &mut Vec<String>, id: &str) -> Result<()> {
+    for (desc, manifest) in attestations_for(id) {
+        let blobs = attestation_blobs(&manifest).into_iter().chain(std::iter::once((desc["digest"].as_str().unwrap_or_default().to_string(), manifest)));
+        for (digest, bytes) in blobs {
+            let h = digest.trim_start_matches("sha256:").to_string();
+            if !written.contains(&h) {
+                append_file(b, &format!("blobs/sha256/{}", h), &bytes)?;
+                written.push(h);
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn push_index_fallback(name: &str) -> Result<Option<Value>> {
@@ -1099,6 +1251,9 @@ pub fn index_for(ids: &[String]) -> Result<(&'static str, Vec<u8>)> {
         let (mmt, manifest) = manifest_for(id)?;
         oci |= mmt == registry::MT_OCI_MANIFEST;
         descs.push(json!({"mediaType": mmt, "digest": format!("sha256:{}", hex::encode(Sha256::digest(&manifest))), "size": manifest.len(), "platform": platform_json(&image::load(id)?.config)}));
+    }
+    if oci {
+        descs.extend(ids.iter().flat_map(|id| attestations_for(id)).map(|(d, _)| d));
     }
     let imt = if oci { registry::MT_OCI_INDEX } else { "application/vnd.docker.distribution.manifest.list.v2+json" };
     Ok((imt, serde_json::to_vec(&json!({"schemaVersion": 2, "mediaType": imt, "manifests": descs}))?))
