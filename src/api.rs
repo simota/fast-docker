@@ -510,21 +510,39 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
             return Ok(Next::Close);
         }
         ("GET", ["system", "df"]) => {
-            let (images, layers_size) = df_images()?;
-            let containers: Vec<Value> = container::list_all()?
-                .iter()
-                .map(|c| {
-                    let mut v = container_summary(c);
-                    inspect::add_size(c, &mut v);
-                    v
-                })
-                .collect();
-            let volumes: Vec<Value> = ops::list_volumes().iter().map(|v| {
-                let mut x = inspect::volume(v);
-                x["UsageData"] = json!({"Size": util::dir_size(&ops::volumes_root().join(&v.name)), "RefCount": if ops::volume_in_use(&v.name).is_some() { 1 } else { 0 }});
-                x
-            }).collect();
-            let mut df = json!({"LayersSize": layers_size, "Images": images, "Containers": containers, "Volumes": volumes, "BuildCache": crate::build::cache_records()});
+            let types: Vec<&str> = req.query.iter().filter(|(k, _)| k.as_str() == "type").map(|(_, v)| v.as_str()).collect();
+            let want = |t: &str| types.is_empty() || types.contains(&t);
+            let mut df = json!({});
+            if want("image") {
+                let (images, layers_size) = df_images()?;
+                df["LayersSize"] = json!(layers_size);
+                df["Images"] = json!(images);
+            }
+            if want("container") {
+                let containers: Vec<Value> = container::list_all()?
+                    .iter()
+                    .map(|c| {
+                        let mut v = container_summary(c);
+                        if let Some(o) = v.as_object_mut() {
+                            o.remove("ImageManifestDescriptor");
+                        }
+                        inspect::add_size(c, &mut v);
+                        v
+                    })
+                    .collect();
+                df["Containers"] = json!(containers);
+            }
+            if want("volume") {
+                let volumes: Vec<Value> = ops::list_volumes().iter().map(|v| {
+                    let mut x = inspect::volume(v);
+                    x["UsageData"] = json!({"Size": util::dir_size(&ops::volumes_root().join(&v.name)), "RefCount": if ops::volume_in_use(&v.name).is_some() { 1 } else { 0 }});
+                    x
+                }).collect();
+                df["Volumes"] = json!(volumes);
+            }
+            if want("build-cache") {
+                df["BuildCache"] = json!(crate::build::cache_records());
+            }
             if inspect::api_at_least(52) {
                 df_usage(&mut df);
             }
@@ -751,7 +769,10 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
         }
         ("GET", ["containers", id, "changes"]) => {
             let c = find_container(id)?;
-            conn.json(200, &Value::Array(changes(&c)?))?;
+            let mut list = changes(&c)?;
+            list.sort_by(|a, b| a["Path"].as_str().cmp(&b["Path"].as_str()));
+            let body = format!("[{}]", list.iter().map(|e| format!("{{\"Path\":{},\"Kind\":{}}}", e["Path"], e["Kind"])).collect::<Vec<_>>().join(","));
+            conn.send(200, "application/json", format!("{}\n", body).as_bytes(), &[])?;
         }
         ("GET" | "HEAD", ["containers", id, "archive"]) => {
             let c = find_container(id)?;
@@ -1929,14 +1950,22 @@ fn stats_json(c: &Container, pre: &Option<(u64, u64, String)>) -> (Value, (u64, 
     let now = util::rfc3339(util::now_nanos());
     let cpu_total = s.cpu_usage_usec * 1000;
     let (pre_total, pre_sys, pre_read) = pre.clone().unwrap_or((0, 0, util::rfc3339(0)));
+    let mut precpu = json!({"cpu_usage": {"total_usage": pre_total, "usage_in_kernelmode": 0, "usage_in_usermode": 0}, "throttling_data": {"periods": 0, "throttled_periods": 0, "throttled_time": 0}});
+    if pre_sys > 0 {
+        precpu["system_cpu_usage"] = json!(pre_sys);
+        precpu["online_cpus"] = json!(ncpu);
+    }
     let v = json!({
         "read": now,
         "preread": pre_read,
         "id": c.id,
         "name": format!("/{}", c.name),
+        "os_type": "linux",
+        "num_procs": 0,
+        "storage_stats": {},
         "pids_stats": {"current": s.pids},
         "cpu_stats": {"cpu_usage": {"total_usage": cpu_total, "usage_in_kernelmode": 0, "usage_in_usermode": 0}, "system_cpu_usage": sys, "online_cpus": ncpu, "throttling_data": {"periods": 0, "throttled_periods": 0, "throttled_time": 0}},
-        "precpu_stats": {"cpu_usage": {"total_usage": pre_total}, "system_cpu_usage": pre_sys, "online_cpus": ncpu},
+        "precpu_stats": precpu,
         "memory_stats": {"usage": s.mem_usage, "limit": s.mem_limit, "stats": {"inactive_file": 0}},
         "networks": {"eth0": {"rx_bytes": rx, "tx_bytes": tx, "rx_packets": 0, "tx_packets": 0, "rx_errors": 0, "tx_errors": 0, "rx_dropped": 0, "tx_dropped": 0}},
         "blkio_stats": {"io_service_bytes_recursive": [{"major": 0, "minor": 0, "op": "read", "value": s.io_read}, {"major": 0, "minor": 0, "op": "write", "value": s.io_write}]},
@@ -2530,22 +2559,41 @@ fn top_ps(pids: &[i32], args: &str) -> Result<Value> {
 }
 
 fn df_usage(df: &mut Value) {
-    let items = |k: &str| -> Vec<Value> { df[k].as_array().cloned().unwrap_or_default() };
-    let (images, containers, volumes, cache) = (items("Images"), items("Containers"), items("Volumes"), items("BuildCache"));
-    let image_total: u64 = images.iter().map(|i| i["Size"].as_u64().unwrap_or(0)).sum();
-    let image_reclaim: u64 = images.iter().filter(|i| i["Containers"].as_u64() == Some(0)).map(|i| i["Size"].as_u64().unwrap_or(0).saturating_sub(i["SharedSize"].as_u64().unwrap_or(0))).sum();
-    let image_active = images.iter().filter(|i| i["Containers"].as_u64().unwrap_or(0) > 0).count();
-    let container_total: u64 = containers.iter().map(|c| c["SizeRw"].as_u64().unwrap_or(0)).sum();
-    let container_reclaim: u64 = containers.iter().filter(|c| c["State"] != "running").map(|c| c["SizeRw"].as_u64().unwrap_or(0)).sum();
-    let volume_size = |v: &Value| v["UsageData"]["Size"].as_u64().unwrap_or(0);
-    let volume_total: u64 = volumes.iter().map(volume_size).sum();
-    let volume_reclaim: u64 = volumes.iter().filter(|v| v["UsageData"]["RefCount"].as_u64() == Some(0)).map(volume_size).sum();
-    df["ImageUsage"] = if images.is_empty() { json!({}) } else { json!({"Items": images, "Reclaimable": image_reclaim, "TotalCount": images.len(), "TotalSize": image_total}) };
-    if image_active > 0 {
-        df["ImageUsage"]["ActiveCount"] = json!(image_active);
+    fn usage(items: &[Value], active: usize, reclaimable: u64, total: u64) -> Value {
+        if items.is_empty() {
+            return json!({});
+        }
+        let mut u = json!({"Items": items, "TotalCount": items.len(), "TotalSize": total});
+        if active > 0 {
+            u["ActiveCount"] = json!(active);
+        }
+        if reclaimable > 0 {
+            u["Reclaimable"] = json!(reclaimable);
+        }
+        u
     }
-    df["ContainerUsage"] = if containers.is_empty() { json!({}) } else { json!({"Items": containers, "Reclaimable": container_reclaim, "TotalCount": containers.len(), "TotalSize": container_total}) };
-    df["VolumeUsage"] = if volumes.is_empty() { json!({}) } else { json!({"Items": volumes, "Reclaimable": volume_reclaim, "TotalCount": volumes.len(), "TotalSize": volume_total}) };
-    let cache_total: u64 = cache.iter().map(|c| c["Size"].as_u64().unwrap_or(0)).sum();
-    df["BuildCacheUsage"] = if cache.is_empty() { json!({}) } else { json!({"Items": cache, "Reclaimable": cache_total, "TotalCount": cache.len(), "TotalSize": cache_total}) };
+    let items = |df: &Value, k: &str| -> Option<Vec<Value>> { df.get(k).and_then(|v| v.as_array()).cloned() };
+    if let Some(images) = items(df, "Images") {
+        let total: u64 = images.iter().map(|i| i["Size"].as_u64().unwrap_or(0)).sum();
+        let reclaim: u64 = images.iter().filter(|i| i["Containers"].as_u64() == Some(0)).map(|i| i["Size"].as_u64().unwrap_or(0).saturating_sub(i["SharedSize"].as_u64().unwrap_or(0))).sum();
+        let active = images.iter().filter(|i| i["Containers"].as_u64().unwrap_or(0) > 0).count();
+        df["ImageUsage"] = usage(&images, active, reclaim, total);
+    }
+    if let Some(containers) = items(df, "Containers") {
+        let total: u64 = containers.iter().map(|c| c["SizeRw"].as_u64().unwrap_or(0)).sum();
+        let reclaim: u64 = containers.iter().filter(|c| c["State"] != "running").map(|c| c["SizeRw"].as_u64().unwrap_or(0)).sum();
+        let active = containers.iter().filter(|c| c["State"] == "running").count();
+        df["ContainerUsage"] = usage(&containers, active, reclaim, total);
+    }
+    if let Some(volumes) = items(df, "Volumes") {
+        let size = |v: &Value| v["UsageData"]["Size"].as_u64().unwrap_or(0);
+        let total: u64 = volumes.iter().map(size).sum();
+        let reclaim: u64 = volumes.iter().filter(|v| v["UsageData"]["RefCount"].as_u64() == Some(0)).map(size).sum();
+        let active = volumes.iter().filter(|v| v["UsageData"]["RefCount"].as_u64().unwrap_or(0) > 0).count();
+        df["VolumeUsage"] = usage(&volumes, active, reclaim, total);
+    }
+    if let Some(cache) = items(df, "BuildCache") {
+        let total: u64 = cache.iter().map(|c| c["Size"].as_u64().unwrap_or(0)).sum();
+        df["BuildCacheUsage"] = usage(&cache, 0, total, total);
+    }
 }
