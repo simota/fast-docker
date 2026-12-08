@@ -668,6 +668,7 @@ pub struct Endpoint {
     pub gateway6: Option<Ipv6Addr>,
     pub mac: [u8; 6],
     pub aliases: Vec<String>,
+    pub link_local: Vec<std::net::IpAddr>,
 }
 
 impl Endpoint {
@@ -684,6 +685,7 @@ impl Endpoint {
             gateway6: self.gateway6.map(|g| g.to_string()).unwrap_or_default(),
             mac: mac_string(self.mac),
             aliases: self.aliases.clone(),
+            link_local: self.link_local.iter().map(|a| a.to_string()).collect(),
         }
     }
 }
@@ -705,6 +707,7 @@ pub fn prepare_endpoint(n: &Network, cid: &str, ifname: &str, att: &NetAttach, m
         gateway6: n.gateway6_ip(),
         mac: mac.unwrap_or_else(|| mac_for(ip)),
         aliases: att.aliases.clone(),
+        link_local: att.link_local.iter().map(|a| a.parse().with_context(|| format!("invalid link-local address {}", a))).collect::<Result<_>>()?,
     })
 }
 
@@ -773,6 +776,12 @@ pub fn configure_inside(eps: &[Endpoint], set_lo: bool) -> Result<()> {
         if let Some((v6, l6)) = ep.ip6 {
             let _ = fs::write(format!("/proc/sys/net/ipv6/conf/{}/disable_ipv6", ep.ifname), "0");
             nl.add_addr6(idx, v6, l6)?;
+        }
+        for a in &ep.link_local {
+            match a {
+                std::net::IpAddr::V4(v4) => nl.add_addr(idx, *v4, 16)?,
+                std::net::IpAddr::V6(v6) => nl.add_addr6(idx, *v6, 64)?,
+            }
         }
         nl.set_up(idx)?;
         if i == 0 && set_lo {

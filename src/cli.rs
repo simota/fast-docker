@@ -1039,6 +1039,8 @@ pub fn create_opts(a: &CreateArgs) -> Result<CreateOpts> {
     s.cpu_quota = a.cpu_quota.unwrap_or(0);
     s.cpu_period = a.cpu_period.unwrap_or(0);
     s.cpuset_cpus = a.cpuset_cpus.clone().unwrap_or_default();
+    s.cgroup_parent = a.cgroup_parent.clone().unwrap_or_default();
+    s.cgroupns_mode = a.cgroupns.clone().unwrap_or_default();
     s.pids_limit = a.pids_limit.unwrap_or(0);
     s.oom_score_adj = a.oom_score_adj.unwrap_or(0);
     s.privileged = a.privileged;
@@ -1087,6 +1089,7 @@ bail!("invalid restart policy: unknown policy '{}'; use one of 'no', 'always', '
             timeout: d(&a.health_timeout)?,
             retries: a.health_retries.unwrap_or(0),
             start_period: d(&a.health_start_period)?,
+            start_interval: 0,
         });
     }
     s.stop_signal = a.stop_signal.clone().unwrap_or_default();
@@ -2117,7 +2120,7 @@ fn cmd_network(cmd: NetworkCmd) -> Result<i32> {
         NetworkCmd::Connect { alias, ip, ip6, network: net, container: cname } => {
             let n = network::find(&net)?;
             let c = container::find(&cname)?;
-            network::connect(&c, &n, container::NetAttach { name: n.name.clone(), aliases: alias, ipv4: ip.unwrap_or_default(), ipv6: ip6.unwrap_or_default() })?;
+            network::connect(&c, &n, container::NetAttach { name: n.name.clone(), aliases: alias, ipv4: ip.unwrap_or_default(), ipv6: ip6.unwrap_or_default(), link_local: Vec::new() })?;
             Ok(0)
         }
         NetworkCmd::Disconnect { network: net, container: cname, .. } => {

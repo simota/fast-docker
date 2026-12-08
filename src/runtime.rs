@@ -546,7 +546,7 @@ fn child_main(ctx: &ChildCtx) -> ChildResult<()> {
         check(unsafe { libc::setns(*fd, *kind) }, "setns").map_err(e125)?;
         close(*fd);
     }
-    if unsafe { libc::unshare(libc::CLONE_NEWCGROUP) } != 0 {
+    if c.spec.cgroupns_mode != "host" && unsafe { libc::unshare(libc::CLONE_NEWCGROUP) } != 0 {
         return Err((125, format!("unshare cgroup namespace: {}", util::errno())));
     }
     unsafe { libc::setsid() };
@@ -779,6 +779,15 @@ pub fn launch(c: &mut Container) -> Result<Launched> {
             pid_join = Some(open_ns(other.state.pid, "pid")?);
         }
         _ => flags |= libc::CLONE_NEWPID,
+    }
+    if !c.spec.device_requests.is_empty() {
+        let vendor_spec = ["/etc/cdi", "/var/run/cdi"].iter().flat_map(|d| fs::read_dir(d).into_iter().flatten().flatten()).any(|e| {
+            fs::read_to_string(e.path()).is_ok_and(|t| ["nvidia.com/gpu", "amd.com/gpu", "intel.com/gpu"].iter().any(|k| t.contains(k)))
+        });
+        if !vendor_spec {
+            bail!("failed to discover GPU vendor from CDI: no known GPU vendor found");
+        }
+        bail!("CDI device injection is not supported by fdock");
     }
     write_etc_files(c, &c.state.endpoints)?;
     let cg = if crate::rootless::active() {
@@ -1054,7 +1063,7 @@ pub fn restore(c: &mut Container, ckdir: &Path) -> Result<Launched> {
     for e in &meta.endpoints {
         let nw = network::find(&e.network)?;
         network::ensure_bridge(&nw)?;
-        let att = crate::container::NetAttach { name: e.network.clone(), aliases: e.aliases.clone(), ipv4: e.ip.clone(), ipv6: e.ipv6.clone() };
+        let att = crate::container::NetAttach { name: e.network.clone(), aliases: e.aliases.clone(), ipv4: e.ip.clone(), ipv6: e.ipv6.clone(), link_local: e.link_local.clone() };
         match network::prepare_endpoint(&nw, &c.id, &e.ifname, &att, network::parse_mac(&e.mac)) {
             Ok(ep) => endpoints.push(ep),
             Err(err) => {

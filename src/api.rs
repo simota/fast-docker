@@ -571,6 +571,9 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
             if hc["MemorySwappiness"].as_i64().is_some_and(|v| v >= 0) {
                 warnings.push("Your kernel does not support memory swappiness capabilities or the cgroup is not mounted. Memory swappiness discarded.");
             }
+            if hc["OomKillDisable"].as_bool() == Some(true) {
+                warnings.push("Your kernel does not support OomKillDisable. OomKillDisable discarded.");
+            }
             if hc["Links"].as_array().is_some_and(|l| !l.is_empty()) && matches!(hc["NetworkMode"].as_str().unwrap_or(""), "" | "default" | "bridge") {
                 warnings.push("Links on the default bridge network are deprecated and will be removed in a future release. Use a custom network instead.");
             }
@@ -1126,6 +1129,7 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
                 aliases: strs(&ec["Aliases"]),
                 ipv4: ec["IPAMConfig"]["IPv4Address"].as_str().unwrap_or_default().to_string(),
                 ipv6: ec["IPAMConfig"]["IPv6Address"].as_str().unwrap_or_default().to_string(),
+                link_local: strs(&ec["IPAMConfig"]["LinkLocalIPs"]),
             };
             network::connect(&c, &n, att)?;
             conn.empty(200)?;
@@ -1457,6 +1461,7 @@ fn create_from_api(name: Option<&str>, b: &Value, platform: Option<&str>) -> Res
                 aliases: strs(&cfg["Aliases"]),
                 ipv4: cfg["IPAMConfig"]["IPv4Address"].as_str().unwrap_or_default().to_string(),
                 ipv6: cfg["IPAMConfig"]["IPv6Address"].as_str().unwrap_or_default().to_string(),
+                link_local: strs(&cfg["IPAMConfig"]["LinkLocalIPs"]),
             };
             if let Some(m) = cfg["MacAddress"].as_str().filter(|m| !m.is_empty()) {
                 s.mac_address = m.to_string();
@@ -1466,6 +1471,7 @@ fn create_from_api(name: Option<&str>, b: &Value, platform: Option<&str>) -> Res
                 s.network_aliases = att.aliases;
                 s.ip = att.ipv4;
                 s.ip6 = att.ipv6;
+                s.link_local_ips = att.link_local;
             } else if s.network != net {
                 s.extra_networks.push(att);
             }
@@ -1486,6 +1492,38 @@ fn create_from_api(name: Option<&str>, b: &Value, platform: Option<&str>) -> Res
     s.cpu_quota = hc["CpuQuota"].as_i64().unwrap_or(0);
     s.cpu_period = hc["CpuPeriod"].as_i64().unwrap_or(0);
     s.cpuset_cpus = hc["CpusetCpus"].as_str().unwrap_or_default().to_string();
+    s.cpuset_mems = hc["CpusetMems"].as_str().unwrap_or_default().to_string();
+    s.cgroup_parent = hc["CgroupParent"].as_str().unwrap_or_default().to_string();
+    s.cgroupns_mode = hc["CgroupnsMode"].as_str().unwrap_or_default().to_string();
+    if !s.cpuset_mems.is_empty() {
+        let available = crate::cgroup::available_mems();
+        let have = util::parse_cpu_list(&available);
+        if util::parse_cpu_list(&s.cpuset_mems).iter().any(|n| !have.contains(n)) {
+            return Err(anyhow::Error::new(HttpError(400, format!("Requested memory nodes are not available - requested {}, available: {}", s.cpuset_mems, available))));
+        }
+    }
+    if hc["CpuRealtimePeriod"].as_i64().unwrap_or(0) != 0 || hc["CpuRealtimeRuntime"].as_i64().unwrap_or(0) != 0 {
+        return Err(anyhow::Error::new(HttpError(400, "kernel does not support CPU real-time scheduler".into())));
+    }
+    let blkio_weight = hc["BlkioWeight"].as_u64().unwrap_or(0);
+    if blkio_weight != 0 && !(10..=1000).contains(&blkio_weight) {
+        return Err(anyhow::Error::new(HttpError(400, "Range of blkio weight is from 10 to 1000".into())));
+    }
+    s.blkio_weight = blkio_weight as u16;
+    let list = |k: &str| hc[k].as_array().cloned().unwrap_or_default();
+    s.blkio_weight_device = list("BlkioWeightDevice");
+    s.blkio_read_bps = list("BlkioDeviceReadBps");
+    s.blkio_write_bps = list("BlkioDeviceWriteBps");
+    s.blkio_read_iops = list("BlkioDeviceReadIOps");
+    s.blkio_write_iops = list("BlkioDeviceWriteIOps");
+    s.device_cgroup_rules = strs(&hc["DeviceCgroupRules"]);
+    s.device_requests = list("DeviceRequests");
+    if let Some(a) = hc["Annotations"].as_object() {
+        s.annotations = a.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string())).collect();
+    }
+    if hc["OomKillDisable"].as_bool().is_some() {
+        s.oom_kill_disable = Some(false);
+    }
     s.pids_limit = hc["PidsLimit"].as_i64().unwrap_or(0);
     s.oom_score_adj = hc["OomScoreAdj"].as_i64().unwrap_or(0);
     s.privileged = hc["Privileged"].as_bool().unwrap_or(false);

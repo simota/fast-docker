@@ -1828,6 +1828,7 @@ fn start_task(svc: &Value, task: &Value, state: &Value) -> Result<Container> {
                 timeout: h.get("Timeout").and_then(|v| v.as_i64()).unwrap_or(0),
                 retries: h.get("Retries").and_then(|v| v.as_i64()).unwrap_or(0),
                 start_period: h.get("StartPeriod").and_then(|v| v.as_i64()).unwrap_or(0),
+                start_interval: h.get("StartInterval").and_then(|v| v.as_i64()).unwrap_or(0),
             });
         }
     }

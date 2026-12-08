@@ -52,6 +52,7 @@ pub struct NetAttach {
     pub aliases: Vec<String>,
     pub ipv4: String,
     pub ipv6: String,
+    pub link_local: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -68,6 +69,7 @@ pub struct EndpointState {
     pub gateway6: String,
     pub mac: String,
     pub aliases: Vec<String>,
+    pub link_local: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -113,6 +115,34 @@ pub struct Spec {
     pub cpu_quota: i64,
     pub cpu_period: i64,
     pub cpuset_cpus: String,
+    #[serde(default)]
+    pub cpuset_mems: String,
+    #[serde(default)]
+    pub link_local_ips: Vec<String>,
+    #[serde(default)]
+    pub cgroup_parent: String,
+    #[serde(default)]
+    pub cgroupns_mode: String,
+    #[serde(default)]
+    pub blkio_weight: u16,
+    #[serde(default)]
+    pub blkio_weight_device: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub blkio_read_bps: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub blkio_write_bps: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub blkio_read_iops: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub blkio_write_iops: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub device_cgroup_rules: Vec<String>,
+    #[serde(default)]
+    pub device_requests: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub annotations: BTreeMap<String, String>,
+    #[serde(default)]
+    pub oom_kill_disable: Option<bool>,
     pub pids_limit: i64,
     pub auto_remove: bool,
     pub privileged: bool,
@@ -250,6 +280,7 @@ impl Container {
                 aliases: self.spec.network_aliases.clone(),
                 ipv4: self.spec.ip.clone(),
                 ipv6: self.spec.ip6.clone(),
+                link_local: self.spec.link_local_ips.clone(),
             });
         }
         for e in &self.spec.extra_networks {

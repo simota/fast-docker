@@ -1,5 +1,6 @@
 use crate::container::Spec;
 use anyhow::{Context, Result};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
@@ -69,16 +70,74 @@ pub fn ensure_base() -> Result<PathBuf> {
 }
 
 pub fn path_for(id: &str) -> PathBuf {
-    base().join(id)
+    match crate::container::Container::load(id) {
+        Ok(c) => path_for_spec(id, &c.spec),
+        Err(_) => base().join(id),
+    }
+}
+
+pub fn path_for_spec(id: &str, spec: &Spec) -> PathBuf {
+    match spec.cgroup_parent.trim_start_matches('/') {
+        "" => base().join(id),
+        parent => PathBuf::from(CG_ROOT).join(parent).join(id),
+    }
+}
+
+fn ensure_parent(dir: &std::path::Path) -> Result<()> {
+    let root = PathBuf::from(CG_ROOT);
+    let mut cur = root.clone();
+    for part in dir.strip_prefix(&root).unwrap_or(dir).components() {
+        if !fs::read_to_string(cur.join("cgroup.subtree_control")).unwrap_or_default().contains("pids") {
+            enable_controllers(&cur)?;
+        }
+        cur = cur.join(part);
+        fs::create_dir_all(&cur)?;
+    }
+    if !fs::read_to_string(cur.join("cgroup.subtree_control")).unwrap_or_default().contains("pids") {
+        enable_controllers(&cur)?;
+    }
+    Ok(())
 }
 
 fn write(dir: &std::path::Path, file: &str, value: &str) -> Result<()> {
     fs::write(dir.join(file), value).with_context(|| format!("set {}={}", file, value))
 }
 
+pub fn available_mems() -> String {
+    fs::read_to_string(PathBuf::from(CG_ROOT).join("cpuset.mems.effective")).map(|s| s.trim().to_string()).ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "0".into())
+}
+
+fn write_io(dir: &std::path::Path, file: &str, value: &str) -> Result<()> {
+    let path = dir.join(file);
+    fs::write(&path, value).map_err(|e| {
+        let reason = match e.kind() {
+            std::io::ErrorKind::NotFound => "no such file or directory".to_string(),
+            _ => e.to_string(),
+        };
+        anyhow::anyhow!(
+            "failed to create task for container: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: error during container init: error setting cgroup config for procHooks process: openat2 {}: {}",
+            path.display(),
+            reason
+        )
+    })
+}
+
+fn device_numbers(path: &str) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    let rdev = fs::metadata(path).ok()?.rdev();
+    Some(format!("{}:{}", libc::major(rdev), libc::minor(rdev)))
+}
+
+fn io_weight(blkio: u64) -> u64 {
+    1 + (blkio.saturating_sub(10)) * 9999 / 990
+}
+
 pub fn create(id: &str, spec: &Spec) -> Result<PathBuf> {
     ensure_base()?;
-    let dir = path_for(id);
+    let dir = path_for_spec(id, spec);
+    if let Some(parent) = dir.parent().filter(|_| !spec.cgroup_parent.is_empty()) {
+        ensure_parent(parent)?;
+    }
     fs::create_dir_all(&dir)?;
     apply(&dir, spec)?;
     Ok(dir)
@@ -115,6 +174,28 @@ pub fn apply(dir: &std::path::Path, spec: &Spec) -> Result<()> {
     }
     if !spec.cpuset_cpus.is_empty() {
         write(dir, "cpuset.cpus", &spec.cpuset_cpus)?;
+    }
+    if !spec.cpuset_mems.is_empty() {
+        write(dir, "cpuset.mems", &spec.cpuset_mems)?;
+    }
+    if spec.blkio_weight > 0 {
+        write_io(dir, "io.weight", &format!("default {}", io_weight(spec.blkio_weight as u64)))?;
+    }
+    for d in &spec.blkio_weight_device {
+        if let (Some(dev), Some(w)) = (d["Path"].as_str().and_then(device_numbers), d["Weight"].as_u64()) {
+            write_io(dir, "io.weight", &format!("{} {}", dev, io_weight(w)))?;
+        }
+    }
+    let mut limits: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (key, list) in [("rbps", &spec.blkio_read_bps), ("wbps", &spec.blkio_write_bps), ("riops", &spec.blkio_read_iops), ("wiops", &spec.blkio_write_iops)] {
+        for d in list {
+            if let (Some(dev), Some(rate)) = (d["Path"].as_str().and_then(device_numbers), d["Rate"].as_u64()) {
+                limits.entry(dev).or_default().push(format!("{}={}", key, rate));
+            }
+        }
+    }
+    for (dev, settings) in limits {
+        write_io(dir, "io.max", &format!("{} {}", dev, settings.join(" ")))?;
     }
     Ok(())
 }

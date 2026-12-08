@@ -284,8 +284,7 @@ pub fn create(opts: CreateOpts, err: &mut dyn Write) -> Result<Container> {
     spec.healthcheck = match &spec.healthcheck {
         Some(o) => Some(o.merged_over(image_health.as_ref())),
         None => image_health,
-    }
-    .filter(|h| h.enabled());
+    };
     if spec.hostname.is_empty() {
         spec.hostname = if spec.network == "host" {
             fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default().trim().to_string()

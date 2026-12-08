@@ -19,6 +19,7 @@ pub struct HealthConfig {
     pub timeout: i64,
     pub retries: i64,
     pub start_period: i64,
+    pub start_interval: i64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -41,11 +42,18 @@ impl HealthConfig {
             timeout: v["Timeout"].as_i64().unwrap_or(0),
             retries: v["Retries"].as_i64().unwrap_or(0),
             start_period: v["StartPeriod"].as_i64().unwrap_or(0),
+            start_interval: v["StartInterval"].as_i64().unwrap_or(0),
         })
     }
 
     pub fn to_json(&self) -> Value {
-        json!({"Test": self.test, "Interval": self.interval, "Timeout": self.timeout, "Retries": self.retries, "StartPeriod": self.start_period})
+        let mut v = json!({"Test": self.test});
+        for (k, n) in [("Interval", self.interval), ("Timeout", self.timeout), ("StartPeriod", self.start_period), ("StartInterval", self.start_interval), ("Retries", self.retries)] {
+            if n != 0 {
+                v[k] = json!(n);
+            }
+        }
+        v
     }
 
     pub fn merged_over(&self, base: Option<&HealthConfig>) -> HealthConfig {
@@ -56,6 +64,7 @@ impl HealthConfig {
             timeout: if self.timeout > 0 { self.timeout } else { b.timeout },
             retries: if self.retries > 0 { self.retries } else { b.retries },
             start_period: if self.start_period > 0 { self.start_period } else { b.start_period },
+            start_interval: if self.start_interval > 0 { self.start_interval } else { b.start_interval },
         }
     }
 

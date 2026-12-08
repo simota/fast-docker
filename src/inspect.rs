@@ -184,7 +184,7 @@ pub fn container(c: &Container) -> Value {
             "VolumesFrom": if c.spec.volumes_from.is_empty() { Value::Null } else { json!(c.spec.volumes_from) },
             "CapAdd": c.spec.cap_add,
             "CapDrop": c.spec.cap_drop,
-            "CgroupnsMode": "private",
+            "CgroupnsMode": if c.spec.cgroupns_mode.is_empty() { "private" } else { &c.spec.cgroupns_mode },
             "Dns": c.spec.dns,
             "DnsOptions": c.spec.dns_options,
             "DnsSearch": c.spec.dns_search,
@@ -194,7 +194,7 @@ pub fn container(c: &Container) -> Value {
             "Cgroup": "",
             "Links": if c.spec.links.is_empty() { Value::Null } else { json!(c.spec.links.iter().map(|l| { let (n, a) = l.split_once(':').unwrap_or((l, l)); format!("/{}:/{}/{}", n, c.name, a) }).collect::<Vec<_>>()) },
             "OomScoreAdj": c.spec.oom_score_adj,
-            "OomKillDisable": null,
+            "OomKillDisable": c.spec.oom_kill_disable,
             "PidMode": c.spec.pid_mode,
             "Privileged": c.spec.privileged,
             "PublishAllPorts": c.spec.publish_all,
@@ -208,27 +208,27 @@ pub fn container(c: &Container) -> Value {
             "CpuShares": c.spec.cpu_shares,
             "Memory": c.spec.memory,
             "NanoCpus": c.spec.nano_cpus,
-            "CgroupParent": "",
-            "BlkioWeight": 0,
-            "BlkioWeightDevice": [],
-            "BlkioDeviceReadBps": [],
-            "BlkioDeviceWriteBps": [],
-            "BlkioDeviceReadIOps": [],
-            "BlkioDeviceWriteIOps": [],
+            "CgroupParent": c.spec.cgroup_parent,
+            "BlkioWeight": c.spec.blkio_weight,
+            "BlkioWeightDevice": c.spec.blkio_weight_device,
+            "BlkioDeviceReadBps": c.spec.blkio_read_bps,
+            "BlkioDeviceWriteBps": c.spec.blkio_write_bps,
+            "BlkioDeviceReadIOps": c.spec.blkio_read_iops,
+            "BlkioDeviceWriteIOps": c.spec.blkio_write_iops,
             "ConsoleSize": [0, 0],
             "CpuCount": 0,
             "CpuPercent": 0,
             "CpuRealtimePeriod": 0,
             "CpuRealtimeRuntime": 0,
-            "DeviceCgroupRules": null,
-            "DeviceRequests": null,
+            "DeviceCgroupRules": if c.spec.device_cgroup_rules.is_empty() { Value::Null } else { json!(c.spec.device_cgroup_rules) },
+            "DeviceRequests": if c.spec.device_requests.is_empty() { Value::Null } else { json!(c.spec.device_requests) },
             "IOMaximumBandwidth": 0,
             "IOMaximumIOps": 0,
             "MemorySwappiness": null,
             "CpuPeriod": c.spec.cpu_period,
             "CpuQuota": c.spec.cpu_quota,
             "CpusetCpus": c.spec.cpuset_cpus,
-            "CpusetMems": "",
+            "CpusetMems": c.spec.cpuset_mems,
             "Devices": c.spec.devices.iter().map(|d| {
                 let mut p = d.split(':');
                 let host = p.next().unwrap_or_default().to_string();
@@ -287,6 +287,9 @@ pub fn container(c: &Container) -> Value {
     });
     if let Some(h) = crate::health::state_json(c) {
         v["State"]["Health"] = h;
+    }
+    if !c.spec.annotations.is_empty() {
+        v["HostConfig"]["Annotations"] = json!(c.spec.annotations);
     }
     if let Some(h) = &c.spec.healthcheck {
         v["Config"]["Healthcheck"] = h.to_json();
