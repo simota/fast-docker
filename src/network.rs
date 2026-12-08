@@ -147,14 +147,57 @@ fn builtin(name: &str) -> Option<Network> {
     }
 }
 
+const DEFAULT_BRIDGE: &str = "fdock0";
+
+fn route_subnets(routes: &str, skip_iface: &str) -> Vec<String> {
+    routes
+        .lines()
+        .skip(1)
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            let (iface, dest, mask) = (*f.first()?, u32::from_str_radix(f.get(1)?, 16).ok()?, u32::from_str_radix(f.get(7)?, 16).ok()?);
+            (iface != skip_iface && mask != 0).then(|| format!("{}/{}", Ipv4Addr::from(u32::from_be(dest)), u32::from_be(mask).count_ones()))
+        })
+        .collect()
+}
+
+fn host_route_subnets(skip_iface: &str) -> Vec<String> {
+    route_subnets(&fs::read_to_string("/proc/net/route").unwrap_or_default(), skip_iface)
+}
+
+fn free_bridge_subnet(used: &[String]) -> Option<String> {
+    (88..=254).map(|i| format!("10.{}.0.0/16", i)).find(|s| !used.iter().any(|u| subnets_overlap(u, s)))
+}
+
+fn default_bridge_subnet() -> (String, String) {
+    if let Ok(subnet) = std::env::var("FDOCK_BRIDGE_SUBNET") {
+        let gateway = std::env::var("FDOCK_BRIDGE_GATEWAY").unwrap_or_else(|_| "10.88.0.1".into());
+        return (subnet, gateway);
+    }
+    let saved = net_root().join("default-bridge-subnet");
+    let subnet = match fs::read_to_string(&saved) {
+        Ok(s) if !s.trim().is_empty() => s.trim().to_string(),
+        _ => {
+            let s = free_bridge_subnet(&host_route_subnets(DEFAULT_BRIDGE)).unwrap_or_else(|| "10.88.0.0/16".into());
+            if fs::create_dir_all(net_root()).is_ok() {
+                let _ = util::write_atomic(&saved, s.as_bytes());
+            }
+            s
+        }
+    };
+    let base: Ipv4Addr = subnet.split('/').next().and_then(|b| b.parse().ok()).unwrap_or(Ipv4Addr::new(10, 88, 0, 0));
+    (subnet, Ipv4Addr::from(u32::from(base) + 1).to_string())
+}
+
 fn default_bridge() -> Network {
+    let (subnet, gateway) = default_bridge_subnet();
     Network {
         id: builtin_id(DEFAULT_NETWORK),
         name: DEFAULT_NETWORK.into(),
         driver: "bridge".into(),
-        bridge: "fdock0".into(),
-        subnet: std::env::var("FDOCK_BRIDGE_SUBNET").unwrap_or_else(|_| "10.88.0.0/16".into()),
-        gateway: std::env::var("FDOCK_BRIDGE_GATEWAY").unwrap_or_else(|_| "10.88.0.1".into()),
+        bridge: DEFAULT_BRIDGE.into(),
+        subnet,
+        gateway,
         created: 0,
         ..Default::default()
     }
@@ -264,6 +307,8 @@ fn create_local(name: &str, opts: CreateNet) -> Result<Network> {
         None
     };
     let used: Vec<String> = all.iter().filter(|n| !n.subnet.is_empty()).map(|n| n.subnet.clone()).collect();
+    let mut used_or_routed = used.clone();
+    used_or_routed.extend(host_route_subnets(DEFAULT_BRIDGE));
     let subnet_auto = ipam_pick.is_none() && pick(false).is_none();
     let (subnet, gw4) = match ipam_pick.or_else(|| pick(false)) {
         Some(x) => {
@@ -273,11 +318,10 @@ fn create_local(name: &str, opts: CreateNet) -> Result<Network> {
             x
         }
         None => {
-            let free = |s: &String| !used.iter().any(|u| subnets_overlap(u, s));
             let s = if driver == "overlay" {
-                (0..=255).map(|i| format!("10.0.{}.0/24", i)).find(free)
+                (0..=255).map(|i| format!("10.0.{}.0/24", i)).find(|s| !used.iter().any(|u| subnets_overlap(u, s)))
             } else {
-                (89..=254).map(|i| format!("10.{}.0.0/16", i)).find(free)
+                free_bridge_subnet(&used_or_routed)
             }
             .ok_or_else(|| anyhow!("no free subnet"))?;
             (s, None)
@@ -1170,6 +1214,18 @@ pub fn hosts_file(c: &Container, own: &[EndpointState], links: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn route_subnets_skip_default_and_bridge() {
+        let routes = "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\n\
+eth0\t00000000\t0100580A\t0003\t0\t0\t0\t00000000\n\
+eth0\t0000580A\t00000000\t0001\t0\t0\t0\t0000FFFF\n\
+fdock0\t0000580A\t00000000\t0001\t0\t0\t0\t0000FFFF\n\
+eth1\t0041A8C0\t00000000\t0001\t0\t0\t0\t00FFFFFF\n";
+        assert_eq!(route_subnets(routes, "fdock0"), vec!["10.88.0.0/16", "192.168.65.0/24"]);
+        assert_eq!(free_bridge_subnet(&route_subnets(routes, "fdock0")).as_deref(), Some("10.89.0.0/16"));
+        assert_eq!(free_bridge_subnet(&[]).as_deref(), Some("10.88.0.0/16"));
+    }
 
     #[test]
     fn subnet_overlap() {

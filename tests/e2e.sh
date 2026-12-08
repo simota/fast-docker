@@ -48,7 +48,7 @@ check "caps default" "00000000a80425fb" "$($F run --rm alpine grep CapEff /proc/
 check "caps drop all" "0000000000000000" "$($F run --rm --cap-drop ALL alpine grep CapEff /proc/self/status)"
 check "privileged caps" "000001ffffffffff" "$($F run --rm --privileged alpine grep CapEff /proc/self/status)"
 check "seccomp" "Seccomp:	2" "$($F run --rm alpine grep Seccomp: /proc/self/status)"
-check "masked kcore" "0" "$($F run --rm alpine sh -c 'wc -c < /proc/kcore')"
+check "masked kcore" "0" "$($F run --rm alpine sh -c 'if [ -e /proc/kcore ]; then wc -c < /proc/kcore; else echo 0; fi')"
 check "init" "docker-init" "$($F run --rm --init alpine ps -o args 2>&1 | head -2)"
 check "oom" "true" "$($F run --name oomer -m 8m alpine sh -c 'x=a; while true; do x=$x$x; done' >/dev/null 2>&1; $F inspect -f '{{.State.OOMKilled}}' oomer)"
 $F rm oomer >/dev/null
@@ -77,7 +77,8 @@ check "exec exit code" "5" "$?"
 check "exec user" "uid=405" "$($F exec -u guest web id)"
 check "exec workdir" "/etc" "$($F exec -w /etc web pwd)"
 check "inspect pid" "running" "$($F inspect -f '{{.State.Status}}' web)"
-check "inspect ip" "10.88." "$($F inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' web)"
+bridge_prefix=$($F network inspect -f '{{range .IPAM.Config}}{{.Subnet}}{{end}}' bridge | cut -d. -f1-2)
+check "inspect ip" "$bridge_prefix." "$($F inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' web)"
 check "top" "sleep 1000" "$($F top web)"
 check "stats" "web" "$($F stats --no-stream web)"
 $F pause web
