@@ -179,6 +179,11 @@ check "compose down" "Removed" "$(cd $C && timeout 120 docker-cli compose -p cte
 rm -rf $C
 check "docker search" "alpine         A minimal Docker image" "$($D search --limit 3 alpine 2>&1)"
 check "docker search official filter" "[OK]" "$($D search --limit 5 --filter is-official=true nginx 2>&1)"
+$D create --name lbl1 -l app=x -l tier=web alpine true >/dev/null 2>&1
+$D create --name lbl2 -l app=x -l tier=db alpine true >/dev/null 2>&1
+check "label filters all match" "lbl1" "$($D ps -a --filter label=app=x --filter label=tier=web --format '{{.Names}}' 2>&1 | tr '\n' ' ')"
+check "label filters exclude partial match" "1" "$($D ps -a --filter label=app=x --filter label=tier=web -q 2>&1 | wc -l)"
+$D rm lbl1 lbl2 >/dev/null 2>&1
 check "default network id" "ok" "$($D network ls --filter name=bridge -q 2>&1 | grep -qv '^000000000000$' && echo ok)"
 
 kill $API

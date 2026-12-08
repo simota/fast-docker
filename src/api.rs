@@ -1248,8 +1248,8 @@ fn filters_match_container(c: &Container, f: &HashMap<String, Vec<String>>) -> b
     for item in &flat {
         by_key.entry(item.split('=').next().unwrap_or_default()).or_default().push(item);
     }
-    by_key.values().all(|alts| {
-        alts.iter().any(|a| {
+    by_key.iter().all(|(key, alts)| {
+        let matches = |a: &&String| {
             let (k, v) = a.split_once('=').unwrap_or((a, ""));
             match k {
                 "status" => c.state.status == v || (v == "paused" && c.state.paused),
@@ -1267,7 +1267,12 @@ fn filters_match_container(c: &Container, f: &HashMap<String, Vec<String>>) -> b
                 "since" => container::find(v).is_ok_and(|r| c.created > r.created),
                 _ => true,
             }
-        })
+        };
+        if *key == "label" {
+            alts.iter().all(matches)
+        } else {
+            alts.iter().any(matches)
+        }
     })
 }
 
