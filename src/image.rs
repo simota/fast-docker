@@ -120,6 +120,9 @@ impl Image {
         self.tags.is_empty() && self.variant_of.is_empty()
     }
     pub fn listed(&self) -> bool {
+        if !self.tags.is_empty() && self.tags.iter().all(|t| t.starts_with(crate::sbom::INTERNAL_PREFIX)) {
+            return false;
+        }
         !self.tags.is_empty() || self.variant_of.is_empty()
     }
     pub fn short_id(&self) -> &str {

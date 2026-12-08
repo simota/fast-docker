@@ -2465,6 +2465,7 @@ fn build(conn: &mut Conn, req: &Request) -> Result<()> {
         tags,
         attest_names: vec![],
         provenance: None,
+        sbom: None,
         dockerfile: df,
         build_args,
         no_cache: req.qbool("nocache"),

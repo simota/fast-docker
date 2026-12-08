@@ -20,6 +20,7 @@ pub struct BuildOpts {
     pub tags: Vec<String>,
     pub attest_names: Vec<String>,
     pub provenance: Option<String>,
+    pub sbom: Option<String>,
     pub dockerfile: Option<String>,
     pub build_args: Vec<String>,
     pub no_cache: bool,
@@ -1698,8 +1699,13 @@ pub fn build_with_output<'a>(opts: &'a BuildOpts, out: Box<dyn Write + 'a>) -> R
     cfg.created = cfg.history.iter().rev().find(|h| !h.empty_layer).and_then(|h| h.created.clone()).or_else(|| Some(util::rfc3339(util::now_nanos())));
     let bytes = serde_json::to_vec(&cfg)?;
     let id = image::register(&bytes, None, None)?;
-    let provenance = opts.provenance.clone().map(|mode| crate::transfer::Provenance {
-        mode,
+    let sbom = match &opts.sbom {
+        Some(scanner) => crate::sbom::scan(&id, scanner, &mut *b.out)?,
+        None => Vec::new(),
+    };
+    let provenance = (opts.provenance.is_some() || !sbom.is_empty()).then(|| crate::transfer::Provenance {
+        mode: opts.provenance.clone(),
+        sbom,
         args: opts.build_args.iter().map(|a| a.split_once('=').map(|(k, v)| (format!("build-arg:{}", k), v.to_string())).unwrap_or_else(|| (format!("build-arg:{}", a), String::new()))).chain(opts.labels.iter().map(|l| l.split_once('=').map(|(k, v)| (format!("label:{}", k), v.to_string())).unwrap_or_else(|| (format!("label:{}", l), String::new())))).chain(opts.target.iter().map(|t| ("target".to_string(), t.clone()))).collect(),
         names: opts.tags.iter().chain(&opts.attest_names).cloned().collect(),
         deps: std::mem::take(&mut b.deps),

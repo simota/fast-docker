@@ -1017,7 +1017,8 @@ pub fn push_to(name: &str, quiet: bool, out: &mut dyn Write) -> Result<()> {
 }
 
 pub struct Provenance {
-    pub mode: String,
+    pub mode: Option<String>,
+    pub sbom: Vec<Value>,
     pub args: BTreeMap<String, String>,
     pub names: Vec<String>,
     pub deps: Vec<(String, String)>,
@@ -1046,42 +1047,52 @@ fn provenance_attestation(p: &Provenance, cfg: &image::ImageConfig, subject: &Va
         None => format!("linux/{}", arch),
     };
     let mut request = json!({"frontend": "dockerfile.v0", "locals": [{"name": "context"}, {"name": "dockerfile"}]});
-    if p.mode == "max" && !p.args.is_empty() {
+    if p.mode.as_deref() == Some("max") && !p.args.is_empty() {
         request["args"] = json!(p.args);
     }
-    let statement = serde_json::to_vec(&json!({
-        "_type": "https://in-toto.io/Statement/v1",
-        "predicateType": "https://slsa.dev/provenance/v1",
-        "subject": subjects,
-        "predicate": {
-            "buildDefinition": {
-                "buildType": "https://github.com/moby/buildkit/blob/master/docs/attestations/slsa-definitions.md",
-                "resolvedDependencies": p.deps.iter().map(|(uri, d)| json!({"uri": uri, "digest": {"sha256": d}})).collect::<Vec<_>>(),
-                "externalParameters": {
-                    "configSource": {"path": p.dockerfile},
-                    "request": request,
+    let mut layers: Vec<Value> = Vec::new();
+    for st in &p.sbom {
+        let mut st = st.clone();
+        st["subject"] = json!(subjects);
+        let bytes = serde_json::to_vec(&st)?;
+        layers.push(json!({"mediaType": "application/vnd.in-toto+json", "digest": image::store_blob(&bytes)?, "size": bytes.len(), "annotations": {"in-toto.io/predicate-type": st["predicateType"]}}));
+    }
+    if p.mode.is_some() {
+        let statement = serde_json::to_vec(&json!({
+            "_type": "https://in-toto.io/Statement/v1",
+            "predicateType": "https://slsa.dev/provenance/v1",
+            "subject": subjects,
+            "predicate": {
+                "buildDefinition": {
+                    "buildType": "https://github.com/moby/buildkit/blob/master/docs/attestations/slsa-definitions.md",
+                    "resolvedDependencies": p.deps.iter().map(|(uri, d)| json!({"uri": uri, "digest": {"sha256": d}})).collect::<Vec<_>>(),
+                    "externalParameters": {
+                        "configSource": {"path": p.dockerfile},
+                        "request": request,
+                    },
+                    "internalParameters": {"builderPlatform": host, "targetPlatform": platform},
                 },
-                "internalParameters": {"builderPlatform": host, "targetPlatform": platform},
-            },
-            "runDetails": {
-                "builder": {"id": ""},
-                "metadata": {
-                    "invocationId": util::random_id()[..25].to_string(),
-                    "startedOn": util::rfc3339(p.started),
-                    "finishedOn": util::rfc3339(util::now_nanos()),
-                    "buildkit_metadata": {},
-                    "buildkit_completeness": {"request": true, "resolvedDependencies": false},
+                "runDetails": {
+                    "builder": {"id": ""},
+                    "metadata": {
+                        "invocationId": util::random_id()[..25].to_string(),
+                        "startedOn": util::rfc3339(p.started),
+                        "finishedOn": util::rfc3339(util::now_nanos()),
+                        "buildkit_metadata": {},
+                        "buildkit_completeness": {"request": true, "resolvedDependencies": false},
+                    },
                 },
             },
-        },
-    }))?;
+        }))?;
+        layers.push(json!({"mediaType": "application/vnd.in-toto+json", "digest": image::store_blob(&statement)?, "size": statement.len(), "annotations": {"in-toto.io/predicate-type": "https://slsa.dev/provenance/v1"}}));
+    }
     let empty = b"{}";
     let manifest = serde_json::to_vec(&json!({
         "schemaVersion": 2,
         "mediaType": registry::MT_OCI_MANIFEST,
         "artifactType": "application/vnd.docker.attestation.manifest.v1+json",
         "config": {"mediaType": "application/vnd.oci.empty.v1+json", "digest": image::store_blob(empty)?, "size": empty.len(), "data": "e30="},
-        "layers": [{"mediaType": "application/vnd.in-toto+json", "digest": image::store_blob(&statement)?, "size": statement.len(), "annotations": {"in-toto.io/predicate-type": "https://slsa.dev/provenance/v1"}}],
+        "layers": layers,
         "subject": {"mediaType": subject["mediaType"], "digest": subject["digest"], "size": subject["size"]},
     }))?;
     Ok(json!({

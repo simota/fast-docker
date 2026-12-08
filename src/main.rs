@@ -2,6 +2,7 @@
 mod api;
 mod build;
 mod buildkit;
+mod sbom;
 mod cgroup;
 mod checkpoint;
 mod cli;

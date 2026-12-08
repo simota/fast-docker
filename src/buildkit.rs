@@ -928,6 +928,7 @@ fn build_platform(b: &Arc<Build>, conn: &Arc<Conn>, attrs: &BTreeMap<String, Str
         tags: vec![],
         attest_names: b.export_names.clone(),
         provenance: attrs.get("attest:provenance").map(|v| v.split(',').find_map(|kv| kv.strip_prefix("mode=")).unwrap_or("min").to_string()),
+        sbom: attrs.get("attest:sbom").filter(|v| !v.split(',').any(|kv| kv == "disabled=true")).map(|v| v.split(',').find_map(|kv| kv.strip_prefix("generator=")).unwrap_or(crate::sbom::DEFAULT_SCANNER).to_string()),
         dockerfile: Some(df_path.to_string_lossy().to_string()),
         build_args: attrs.iter().filter_map(|(k, v)| k.strip_prefix("build-arg:").map(|k| format!("{}={}", k, v))).collect(),
         no_cache: attrs.contains_key("no-cache"),
