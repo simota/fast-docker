@@ -1,5 +1,6 @@
 use crate::cgroup;
 use crate::container::{self, Container, Mount, PortBinding, Spec};
+use crate::errdefs::invalid_parameter;
 use crate::image::{self, PullOutput};
 use crate::network;
 use crate::shim;
@@ -28,6 +29,53 @@ pub struct CreateOpts {
     pub user: Option<String>,
     pub pull: String,
     pub platform: Option<String>,
+    /// Requested OCI runtime; only validated, fdock always runs containers itself.
+    pub runtime: String,
+}
+
+impl CreateOpts {
+    /// A request for `image` with nothing else set; the image is not pulled.
+    pub fn for_image(image: &str) -> CreateOpts {
+        CreateOpts { spec: Spec { image: image.to_string(), ..Default::default() }, pull: "never".into(), ..Default::default() }
+    }
+}
+
+pub const RESTART_POLICIES: [&str; 4] = ["no", "always", "unless-stopped", "on-failure"];
+
+/// The daemon-side checks of a create request, applied to `fdock create/run`
+/// and `POST /containers/create` alike (moby's `verifyContainerSettings`).
+/// Every failure is an invalid parameter (HTTP 400).
+pub fn validate_create(opts: &CreateOpts) -> Result<()> {
+    let s = &opts.spec;
+    let driver = if s.log_driver.is_empty() { "json-file" } else { s.log_driver.as_str() };
+    crate::logdrivers::validate(driver, &s.log_opts).map_err(|e| invalid_parameter(format!("{:#}", e)))?;
+    if let Some(w) = opts.workdir.as_deref().filter(|w| !w.is_empty() && !w.starts_with('/')) {
+        return Err(invalid_parameter(format!("the working directory '{}' is invalid, it needs to be an absolute path", w)));
+    }
+    if !matches!(opts.runtime.as_str(), "" | "runc" | "io.containerd.runc.v2" | "fdock") {
+        return Err(invalid_parameter(format!("unknown or invalid runtime name: {}", opts.runtime)));
+    }
+    if (!opts.publish.is_empty() || s.publish_all) && s.network.starts_with("container:") {
+        return Err(invalid_parameter("conflicting options: port publishing and the container type network mode"));
+    }
+    let policy = if s.restart_policy.is_empty() { "no" } else { s.restart_policy.as_str() };
+    if !RESTART_POLICIES.contains(&policy) {
+        return Err(invalid_parameter(format!("invalid restart policy: unknown policy '{}'; use one of 'no', 'always', 'on-failure', or 'unless-stopped'", policy)));
+    }
+    if s.auto_remove && policy != "no" {
+        return Err(invalid_parameter("conflicting options: cannot specify both --restart and --rm"));
+    }
+    if !s.cpuset_mems.is_empty() {
+        let available = cgroup::available_mems();
+        let have = util::parse_cpu_list(&available);
+        if util::parse_cpu_list(&s.cpuset_mems).iter().any(|n| !have.contains(n)) {
+            return Err(invalid_parameter(format!("Requested memory nodes are not available - requested {}, available: {}", s.cpuset_mems, available)));
+        }
+    }
+    if s.blkio_weight != 0 && !(10..=1000).contains(&s.blkio_weight) {
+        return Err(invalid_parameter("Range of blkio weight is from 10 to 1000"));
+    }
+    Ok(())
 }
 
 pub fn ensure_image(name: &str, pull: &str, platform: Option<&str>, err: &mut dyn Write) -> Result<String> {
@@ -36,7 +84,8 @@ pub fn ensure_image(name: &str, pull: &str, platform: Option<&str>, err: &mut dy
             return Ok(id);
         }
         if pull == "never" {
-            bail!("No such image: {}", name);
+            let shown = crate::reference::Reference::parse(name).map(|r| r.familiar_string()).unwrap_or_else(|_| name.to_string());
+            bail!("No such image: {}", shown);
         }
         let r = crate::reference::Reference::parse(name)?;
         writeln!(err, "Unable to find image '{}' locally", r.familiar_string())?;
@@ -203,8 +252,7 @@ pub fn parse_tmpfs(spec: &str) -> Mount {
 }
 
 pub fn create(opts: CreateOpts, err: &mut dyn Write) -> Result<Container> {
-    let driver = if opts.spec.log_driver.is_empty() { "json-file" } else { opts.spec.log_driver.as_str() };
-    crate::logdrivers::validate(driver, &opts.spec.log_opts)?;
+    validate_create(&opts)?;
     let image_id = ensure_image(&opts.spec.image, &opts.pull, opts.platform.as_deref(), err)?;
     let img = image::load(&image_id)?;
     let ic = &img.config.config;
@@ -992,3 +1040,47 @@ pub fn prune_volumes(all: bool, pf: &crate::filters::PruneFilter) -> Result<(Vec
     Ok((removed, freed))
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rejects(f: impl FnOnce(&mut CreateOpts)) -> String {
+        let mut o = CreateOpts::for_image("alpine");
+        f(&mut o);
+        let e = validate_create(&o).unwrap_err();
+        assert!(e.downcast_ref::<crate::errdefs::InvalidParameter>().is_some(), "{} is not an invalid-parameter error", e);
+        e.to_string()
+    }
+
+    #[test]
+    fn create_requests_are_validated_like_the_daemon() {
+        assert!(validate_create(&CreateOpts::for_image("alpine")).is_ok());
+        assert_eq!(rejects(|o| o.workdir = Some("rel".into())), "the working directory 'rel' is invalid, it needs to be an absolute path");
+        assert_eq!(rejects(|o| o.runtime = "kata".into()), "unknown or invalid runtime name: kata");
+        assert_eq!(rejects(|o| o.spec.restart_policy = "sometimes".into()), "invalid restart policy: unknown policy 'sometimes'; use one of 'no', 'always', 'on-failure', or 'unless-stopped'");
+        assert_eq!(
+            rejects(|o| {
+                o.spec.restart_policy = "always".into();
+                o.spec.auto_remove = true;
+            }),
+            "conflicting options: cannot specify both --restart and --rm"
+        );
+        assert_eq!(
+            rejects(|o| {
+                o.publish = vec!["80".into()];
+                o.spec.network = "container:web".into();
+            }),
+            "conflicting options: port publishing and the container type network mode"
+        );
+        assert_eq!(rejects(|o| o.spec.blkio_weight = 5), "Range of blkio weight is from 10 to 1000");
+        assert_eq!(rejects(|o| o.spec.log_driver = "bogus".into()), "error looking up logging plugin bogus: plugin \"bogus\" not found");
+    }
+
+    #[test]
+    fn auto_remove_without_restart_is_fine() {
+        let mut o = CreateOpts::for_image("alpine");
+        o.spec.auto_remove = true;
+        o.spec.restart_policy = "no".into();
+        assert!(validate_create(&o).is_ok());
+    }
+}

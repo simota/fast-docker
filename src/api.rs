@@ -1,4 +1,4 @@
-use crate::cli::{self, CreateArgs};
+use crate::cli;
 use crate::filters::{self, Filters};
 use crate::container::{self, Container};
 use crate::exec::{self, ExecIo, ExecOpts};
@@ -1344,20 +1344,12 @@ fn strs(v: &Value) -> Vec<String> {
     }
 }
 
+/// Translates a `POST /containers/create` body into a create request. Checks
+/// that apply to the CLI as well live in `ops::validate_create`.
 fn create_from_api(name: Option<&str>, b: &Value, platform: Option<&str>) -> Result<Container> {
-    {
-        let lc = &b["HostConfig"]["LogConfig"];
-        let opts: BTreeMap<String, String> = lc["Config"].as_object().map(|o| o.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string())).collect()).unwrap_or_default();
-        crate::logdrivers::validate(lc["Type"].as_str().filter(|t| !t.is_empty()).unwrap_or("json-file"), &opts).map_err(|e| anyhow::Error::new(HttpError(400, e.to_string())))?;
-    }
     let image = b["Image"].as_str().ok_or_else(|| anyhow::Error::new(HttpError(400, "Config cannot be empty in order to create a container".into())))?;
-    if image::resolve(image)?.is_none() {
-        let r = Reference::parse(image)?;
-        return Err(not_found(format!("No such image: {}", r.familiar_string())));
-    }
     let hc = &b["HostConfig"];
-    let a = CreateArgs { args: vec![image.to_string()], pull: "never".into(), ..Default::default() };
-    let mut o: CreateOpts = cli::create_opts(&a)?;
+    let mut o = CreateOpts::for_image(image);
     o.name = name.filter(|n| !n.is_empty()).map(String::from);
     o.platform = platform.map(String::from);
     if !b["Cmd"].is_null() {
@@ -1368,16 +1360,7 @@ fn create_from_api(name: Option<&str>, b: &Value, platform: Option<&str>) -> Res
     }
     o.env = strs(&b["Env"]);
     o.workdir = b["WorkingDir"].as_str().filter(|s| !s.is_empty()).map(String::from);
-    if let Some(w) = o.workdir.as_deref().filter(|w| !w.starts_with('/')) {
-        return Err(anyhow::Error::new(HttpError(400, format!("the working directory '{}' is invalid, it needs to be an absolute path", w))));
-    }
-    if let Some(rt) = hc["Runtime"].as_str().filter(|r| !matches!(*r, "" | "runc" | "io.containerd.runc.v2" | "fdock")) {
-        return Err(anyhow::Error::new(HttpError(400, format!("unknown or invalid runtime name: {}", rt))));
-    }
-    let publishes = hc["PortBindings"].as_object().is_some_and(|p| !p.is_empty()) || hc["PublishAllPorts"].as_bool().unwrap_or(false);
-    if publishes && hc["NetworkMode"].as_str().is_some_and(|n| n.starts_with("container:")) {
-        return Err(anyhow::Error::new(HttpError(400, "conflicting options: port publishing and the container type network mode".into())));
-    }
+    o.runtime = hc["Runtime"].as_str().unwrap_or_default().to_string();
     o.user = b["User"].as_str().filter(|s| !s.is_empty()).map(String::from);
     o.volumes = strs(&hc["Binds"]);
     if let Some(vols) = b["Volumes"].as_object() {
@@ -1481,9 +1464,6 @@ fn create_from_api(name: Option<&str>, b: &Value, platform: Option<&str>) -> Res
     s.publish_all = hc["PublishAllPorts"].as_bool().unwrap_or(false);
     s.auto_remove = hc["AutoRemove"].as_bool().unwrap_or(false);
     s.restart_policy = hc["RestartPolicy"]["Name"].as_str().filter(|x| !x.is_empty()).unwrap_or("no").to_string();
-    if !["no", "always", "unless-stopped", "on-failure"].contains(&s.restart_policy.as_str()) {
-        return Err(anyhow::Error::new(HttpError(400, format!("invalid restart policy: unknown policy '{}'; use one of 'no', 'always', 'on-failure', or 'unless-stopped'", s.restart_policy))));
-    }
     s.restart_max = hc["RestartPolicy"]["MaximumRetryCount"].as_i64().unwrap_or(0);
     s.memory = hc["Memory"].as_i64().unwrap_or(0);
     s.memory_swap = hc["MemorySwap"].as_i64().unwrap_or(0);
@@ -1496,21 +1476,10 @@ fn create_from_api(name: Option<&str>, b: &Value, platform: Option<&str>) -> Res
     s.cpuset_mems = hc["CpusetMems"].as_str().unwrap_or_default().to_string();
     s.cgroup_parent = hc["CgroupParent"].as_str().unwrap_or_default().to_string();
     s.cgroupns_mode = hc["CgroupnsMode"].as_str().unwrap_or_default().to_string();
-    if !s.cpuset_mems.is_empty() {
-        let available = crate::cgroup::available_mems();
-        let have = util::parse_cpu_list(&available);
-        if util::parse_cpu_list(&s.cpuset_mems).iter().any(|n| !have.contains(n)) {
-            return Err(anyhow::Error::new(HttpError(400, format!("Requested memory nodes are not available - requested {}, available: {}", s.cpuset_mems, available))));
-        }
-    }
     if hc["CpuRealtimePeriod"].as_i64().unwrap_or(0) != 0 || hc["CpuRealtimeRuntime"].as_i64().unwrap_or(0) != 0 {
         return Err(anyhow::Error::new(HttpError(400, "kernel does not support CPU real-time scheduler".into())));
     }
-    let blkio_weight = hc["BlkioWeight"].as_u64().unwrap_or(0);
-    if blkio_weight != 0 && !(10..=1000).contains(&blkio_weight) {
-        return Err(anyhow::Error::new(HttpError(400, "Range of blkio weight is from 10 to 1000".into())));
-    }
-    s.blkio_weight = blkio_weight as u16;
+    s.blkio_weight = u16::try_from(hc["BlkioWeight"].as_u64().unwrap_or(0)).unwrap_or(u16::MAX);
     let list = |k: &str| hc[k].as_array().cloned().unwrap_or_default();
     s.blkio_weight_device = list("BlkioWeightDevice");
     s.blkio_read_bps = list("BlkioDeviceReadBps");
@@ -1560,9 +1529,6 @@ fn create_from_api(name: Option<&str>, b: &Value, platform: Option<&str>) -> Res
     }
     if let Some(d) = hc["Devices"].as_array() {
         s.devices = d.iter().map(|x| format!("{}:{}", x["PathOnHost"].as_str().unwrap_or_default(), x["PathInContainer"].as_str().unwrap_or_default())).collect();
-    }
-    if s.restart_policy != "no" && s.auto_remove {
-        bail!("conflicting options: cannot specify both --restart and --rm");
     }
     let mut sink = io::sink();
     ops::create(o, &mut sink)

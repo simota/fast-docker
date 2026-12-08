@@ -922,24 +922,43 @@ pub fn main() -> i32 {
             return code;
         }
     };
-    let is_run = matches!(cli.cmd, Cmd::Run(_) | Cmd::Create(_));
+    // `run` and `create` frame errors like the docker CLI: flag errors found
+    // before contacting the daemon get a usage hint and exit 125; daemon errors
+    // do too for `run`, while `create` prints them plainly and exits 1.
+    let subcmd = match cli.cmd {
+        Cmd::Run(_) => Some("run"),
+        Cmd::Create(_) => Some("create"),
+        _ => None,
+    };
     ops::restore_after_boot();
     let _ = crate::swarm::ensure_daemon();
     match dispatch(cli.cmd) {
         Ok(code) => code,
         Err(e) => {
-            let code = if is_run { runtime::exit_code_of(&e) } else { 1 };
             let msg = runtime::error_message(&e);
+            let usage_hint = |sub: &str| eprintln!("\nRun '{} {} --help' for more information", prog(), sub);
             if e.downcast_ref::<Reported>().is_some() {
+                if subcmd.is_some() { runtime::exit_code_of(&e) } else { 1 }
             } else if e.downcast_ref::<ClientError>().is_some() {
-                eprintln!("{}", msg);
-            } else if is_run {
+                match subcmd {
+                    Some(sub) => {
+                        eprintln!("{}: {}", prog(), msg);
+                        usage_hint(sub);
+                        125
+                    }
+                    None => {
+                        eprintln!("{}", msg);
+                        1
+                    }
+                }
+            } else if subcmd == Some("run") {
                 eprintln!("{}: Error response from daemon: {}", prog(), msg);
-                eprintln!("\nRun '{} run --help' for more information", prog());
+                usage_hint("run");
+                runtime::exit_code_of(&e)
             } else {
                 eprintln!("Error response from daemon: {}", msg);
+                1
             }
-            code
         }
     }
 }
@@ -1011,6 +1030,7 @@ pub fn create_opts(a: &CreateArgs) -> Result<CreateOpts> {
     o.name = a.name.clone();
     o.pull = a.pull.clone();
     o.platform = a.platform.clone();
+    o.runtime = a.runtime.clone().unwrap_or_default();
     let s = &mut o.spec;
     s.tty = a.tty;
     s.open_stdin = a.interactive;
@@ -1052,11 +1072,10 @@ pub fn create_opts(a: &CreateArgs) -> Result<CreateOpts> {
     s.read_only = a.read_only;
     if let Some(r) = &a.restart {
         let (name, max) = r.split_once(':').unwrap_or((r, "0"));
-        if !["no", "always", "unless-stopped", "on-failure"].contains(&name) {
-bail!("invalid restart policy: unknown policy '{}'; use one of 'no', 'always', 'on-failure', or 'unless-stopped'", name);
-        }
+        // The docker CLI refuses this before asking the daemon; the daemon-side
+        // checks (including the policy name) are in `ops::validate_create`.
         if a.rm && name != "no" {
-            bail!("Conflicting options: --restart and --rm");
+            return Err(client_err("conflicting options: cannot specify both --restart and --rm"));
         }
         s.restart_policy = name.into();
         s.restart_max = max.parse().unwrap_or(0);
