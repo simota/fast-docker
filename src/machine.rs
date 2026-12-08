@@ -1,0 +1,728 @@
+use crate::tty::{is_tty, RawMode};
+use crate::vmproto::{self, ExecRequest, Frame};
+use anyhow::{anyhow, bail, Context, Result};
+use block2::RcBlock;
+use dispatch2::{DispatchQueue, DispatchRetained};
+use objc2::rc::Retained;
+use objc2::AnyThread;
+use objc2_foundation::{NSArray, NSString, NSURL};
+use objc2_virtualization::*;
+use std::collections::HashMap;
+use std::fs;
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::{Shutdown, TcpListener};
+use std::os::unix::io::{AsRawFd, FromRawFd, RawFd};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const DEFAULT_MEMORY_MIB: u64 = 2048;
+const DATA_DISK_BYTES: u64 = 100 << 30;
+const START_TIMEOUT: Duration = Duration::from_secs(60);
+const HIDDEN_ENV: &[&str] = &["PATH", "HOME", "TMPDIR", "SHELL", "PWD", "OLDPWD", "USER", "LOGNAME"];
+
+struct Paths {
+    home: PathBuf,
+    state: PathBuf,
+    run_sock: PathBuf,
+    docker_sock: PathBuf,
+}
+
+impl Paths {
+    fn new() -> Result<Paths> {
+        let home = PathBuf::from(std::env::var_os("HOME").ok_or_else(|| anyhow!("HOME is not set"))?);
+        let base = home.join(".fdock");
+        Ok(Paths { state: base.join("machine"), run_sock: base.join("run.sock"), docker_sock: base.join("docker.sock"), home })
+    }
+    fn file(&self, name: &str) -> PathBuf {
+        self.state.join(name)
+    }
+}
+
+fn assets_dir() -> Result<PathBuf> {
+    let exe = std::env::current_exe()?.canonicalize()?;
+    let dir = exe.parent().unwrap_or(Path::new("/"));
+    for candidate in [dir.join("vm"), dir.join("../share/fdock")] {
+        if candidate.join("Image").exists() && candidate.join("initrd.gz").exists() {
+            return Ok(candidate);
+        }
+    }
+    bail!("Linux VM image not found next to {} (expected vm/Image and vm/initrd.gz, or ../share/fdock); build it with make", exe.display())
+}
+
+pub fn main() -> i32 {
+    let args: Vec<String> = std::env::args().collect();
+    let result = match args.get(1).map(String::as_str) {
+        Some("__vmhost") => vmhost_main(&args[2..]),
+        Some("machine") => machine_cmd(&args[2..]),
+        _ => forward(&args[1..]),
+    };
+    match result {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("Error: {:#}", e);
+            1
+        }
+    }
+}
+
+const MACHINE_USAGE: &str = "Usage:  fdock machine COMMAND
+
+Manage the Linux virtual machine that runs fdock on macOS
+
+Commands:
+  start     Start the machine (--cpus N, --memory MiB)
+  stop      Stop the machine
+  status    Show whether the machine is running
+  rm        Delete the machine and its data disk (-f to skip the prompt)
+";
+
+fn machine_cmd(args: &[String]) -> Result<i32> {
+    let paths = Paths::new()?;
+    match args.first().map(String::as_str) {
+        Some("start") => {
+            let (cpus, memory) = start_flags(&args[1..])?;
+            if running(&paths) {
+                println!("fdock machine is already running");
+                return Ok(0);
+            }
+            start(&paths, cpus, memory)?;
+            println!("fdock machine started; Docker API at unix://{}", paths.docker_sock.display());
+            Ok(0)
+        }
+        Some("stop") => {
+            stop(&paths)?;
+            Ok(0)
+        }
+        Some("status") => {
+            println!("{}", if running(&paths) { "running" } else { "stopped" });
+            Ok(0)
+        }
+        Some("rm") => {
+            if running(&paths) {
+                bail!("fdock machine is running; stop it first with: fdock machine stop");
+            }
+            let force = args[1..].iter().any(|a| a == "-f" || a == "--force");
+            if !force {
+                eprint!("This deletes every image, container and volume in the fdock machine. Continue? [y/N] ");
+                let mut answer = String::new();
+                io::stdin().read_line(&mut answer)?;
+                if !answer.trim().eq_ignore_ascii_case("y") {
+                    return Ok(1);
+                }
+            }
+            if paths.state.exists() {
+                fs::remove_dir_all(&paths.state).with_context(|| format!("remove {}", paths.state.display()))?;
+            }
+            Ok(0)
+        }
+        _ => {
+            print!("{}", MACHINE_USAGE);
+            Ok(if args.is_empty() || args[0] == "--help" { 0 } else { 1 })
+        }
+    }
+}
+
+fn start_flags(args: &[String]) -> Result<(usize, u64)> {
+    let ncpu = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2);
+    let (mut cpus, mut memory) = (ncpu.min(4), DEFAULT_MEMORY_MIB);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let (flag, inline) = match a.split_once('=') {
+            Some((f, v)) => (f, Some(v.to_string())),
+            None => (a.as_str(), None),
+        };
+        let mut value = || inline.clone().or_else(|| it.next().cloned()).ok_or_else(|| anyhow!("flag needs an argument: {}", flag));
+        match flag {
+            "--cpus" => cpus = value()?.parse().context("--cpus")?,
+            "--memory" => memory = value()?.parse().context("--memory (MiB)")?,
+            _ => bail!("unknown flag: {}", flag),
+        }
+    }
+    Ok((cpus, memory))
+}
+
+fn running(paths: &Paths) -> bool {
+    UnixStream::connect(&paths.docker_sock).is_ok()
+}
+
+fn read_pid(paths: &Paths) -> Option<i32> {
+    fs::read_to_string(paths.file("vmhost.pid")).ok()?.trim().parse().ok()
+}
+
+fn alive(pid: i32) -> bool {
+    unsafe { libc::kill(pid, 0) == 0 }
+}
+
+fn tail(path: &Path, lines: usize) -> String {
+    let text = fs::read_to_string(path).unwrap_or_default();
+    let all: Vec<&str> = text.lines().collect();
+    all[all.len().saturating_sub(lines)..].join("\n")
+}
+
+fn start(paths: &Paths, cpus: usize, memory: u64) -> Result<()> {
+    assets_dir()?;
+    fs::create_dir_all(&paths.state).with_context(|| format!("create {}", paths.state.display()))?;
+    let lock = fs::File::create(paths.file("start.lock"))?;
+    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) } != 0 {
+        bail!("lock {}: {}", paths.file("start.lock").display(), io::Error::last_os_error());
+    }
+    if running(paths) {
+        return Ok(());
+    }
+    if let Some(pid) = read_pid(paths) {
+        if alive(pid) {
+            bail!("fdock machine host process {} is running but not answering; see {}", pid, paths.file("host.log").display());
+        }
+    }
+    let disk = paths.file("data.img");
+    if !disk.exists() {
+        let f = fs::File::create(&disk).with_context(|| format!("create {}", disk.display()))?;
+        f.set_len(DATA_DISK_BYTES)?;
+    }
+    let log = fs::OpenOptions::new().create(true).append(true).open(paths.file("host.log"))?;
+    let mut cmd = Command::new(std::env::current_exe()?);
+    cmd.args(["__vmhost", "--cpus", &cpus.to_string(), "--memory", &memory.to_string()])
+        .stdin(Stdio::null())
+        .stdout(log.try_clone()?)
+        .stderr(log);
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    let mut child = cmd.spawn().context("start the fdock machine host process")?;
+    let deadline = Instant::now() + START_TIMEOUT;
+    while Instant::now() < deadline {
+        if running(paths) {
+            return Ok(());
+        }
+        if let Some(st) = child.try_wait()? {
+            bail!(
+                "fdock machine host exited with {}\n{}\nconsole:\n{}",
+                st,
+                tail(&paths.file("host.log"), 20),
+                tail(&paths.file("console.log"), 20)
+            );
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    bail!("fdock machine did not become ready within {:?}\nconsole:\n{}", START_TIMEOUT, tail(&paths.file("console.log"), 20))
+}
+
+fn stop(paths: &Paths) -> Result<()> {
+    if let Ok(mut s) = UnixStream::connect(&paths.run_sock) {
+        let req = ExecRequest { args: vec![vmproto::POWEROFF.to_string()], ..Default::default() };
+        writeln!(s, "{}", serde_json::to_string(&req)?)?;
+        let _ = io::copy(&mut s, &mut io::sink());
+    }
+    if let Some(pid) = read_pid(paths) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while alive(pid) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        if alive(pid) {
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+    }
+    let _ = fs::remove_file(&paths.run_sock);
+    let _ = fs::remove_file(&paths.docker_sock);
+    let _ = fs::remove_file(paths.file("vmhost.pid"));
+    Ok(())
+}
+
+static SIGNAL_PIPE: AtomicI32 = AtomicI32::new(-1);
+static WINCH: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn on_signal(sig: libc::c_int) {
+    let fd = SIGNAL_PIPE.load(Ordering::SeqCst);
+    if sig == libc::SIGWINCH {
+        WINCH.store(true, Ordering::SeqCst);
+    }
+    let b = sig as u8;
+    unsafe { libc::write(fd, &b as *const u8 as *const libc::c_void, 1) };
+}
+
+fn winsize() -> (u16, u16) {
+    let mut ws: libc::winsize = unsafe { std::mem::zeroed() };
+    unsafe { libc::ioctl(1, libc::TIOCGWINSZ, &mut ws) };
+    (ws.ws_row, ws.ws_col)
+}
+
+fn forward(args: &[String]) -> Result<i32> {
+    let paths = Paths::new()?;
+    if !running(&paths) {
+        let (cpus, memory) = start_flags(&[])?;
+        start(&paths, cpus, memory)?;
+    }
+    let tty = is_tty(0) && is_tty(1);
+    let (rows, cols) = if tty { winsize() } else { (0, 0) };
+    let env = std::env::vars().filter(|(k, _)| !HIDDEN_ENV.contains(&k.as_str())).map(|(k, v)| format!("{}={}", k, v)).collect();
+    let cwd = std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_default();
+    let req = ExecRequest { args: args.to_vec(), tty, cwd, env, rows, cols };
+    let mut conn = UnixStream::connect(&paths.run_sock).with_context(|| format!("connect {}", paths.run_sock.display()))?;
+    writeln!(conn, "{}", serde_json::to_string(&req)?)?;
+    let sender = Arc::new(Mutex::new(conn.try_clone()?));
+
+    let mut fds = [0; 2];
+    if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+        bail!("pipe: {}", io::Error::last_os_error());
+    }
+    SIGNAL_PIPE.store(fds[1], Ordering::SeqCst);
+    let forwarded: &[libc::c_int] = if tty { &[libc::SIGWINCH] } else { &[libc::SIGINT, libc::SIGTERM, libc::SIGHUP, libc::SIGQUIT] };
+    for &s in forwarded {
+        unsafe { libc::signal(s, on_signal as *const () as libc::sighandler_t) };
+    }
+    let sig_sender = sender.clone();
+    let sig_read = fds[0];
+    std::thread::spawn(move || {
+        let mut f = unsafe { fs::File::from_raw_fd(sig_read) };
+        let mut b = [0u8; 1];
+        while f.read_exact(&mut b).is_ok() {
+            let frame = if WINCH.swap(false, Ordering::SeqCst) {
+                let (r, c) = winsize();
+                Frame::Resize(r, c)
+            } else {
+                Frame::Signal(b[0] as i32)
+            };
+            if vmproto::write_frame(&mut *sig_sender.lock().unwrap(), &frame).is_err() {
+                return;
+            }
+        }
+    });
+
+    let raw = if tty { RawMode::enable(0) } else { None };
+    let in_sender = sender.clone();
+    std::thread::spawn(move || {
+        let mut buf = vec![0u8; 32 * 1024];
+        let mut stdin = io::stdin().lock();
+        loop {
+            match stdin.read(&mut buf) {
+                Ok(n) if n > 0 => {
+                    if vmproto::write_frame(&mut *in_sender.lock().unwrap(), &Frame::Stdin(buf[..n].to_vec())).is_err() {
+                        return;
+                    }
+                }
+                _ => {
+                    let _ = vmproto::write_frame(&mut *in_sender.lock().unwrap(), &Frame::StdinEof);
+                    return;
+                }
+            }
+        }
+    });
+
+    let mut stdout = io::stdout().lock();
+    let mut stderr = io::stderr();
+    let code = loop {
+        match vmproto::read_frame(&mut conn)? {
+            Some(Frame::Stdout(b)) => {
+                stdout.write_all(&b)?;
+                stdout.flush()?;
+            }
+            Some(Frame::Stderr(b)) => stderr.write_all(&b)?,
+            Some(Frame::Exit(c)) => {
+                let _ = io::copy(&mut conn, &mut io::sink());
+                break c;
+            }
+            Some(_) => {}
+            None => break 255,
+        }
+    };
+    drop(raw);
+    Ok(code)
+}
+
+struct Vm {
+    vm: Retained<VZVirtualMachine>,
+}
+
+unsafe impl Send for Vm {}
+unsafe impl Sync for Vm {}
+
+struct Host {
+    queue: DispatchRetained<DispatchQueue>,
+    vm: Arc<Vm>,
+}
+
+fn url(path: &Path) -> Retained<NSURL> {
+    NSURL::fileURLWithPath(&NSString::from_str(&path.display().to_string()))
+}
+
+fn ns_err(e: &objc2_foundation::NSError) -> anyhow::Error {
+    anyhow!("{}", e.localizedDescription())
+}
+
+fn host_nameservers(resolv_conf: &str) -> Vec<String> {
+    resolv_conf
+        .lines()
+        .filter_map(|l| l.strip_prefix("nameserver"))
+        .map(str::trim)
+        .filter(|ns| ns.parse::<std::net::IpAddr>().map(|ip| !ip.is_loopback()).unwrap_or(false))
+        .map(String::from)
+        .collect()
+}
+
+fn configure(paths: &Paths, cpus: usize, memory_mib: u64) -> Result<Retained<VZVirtualMachineConfiguration>> {
+    let assets = assets_dir()?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs();
+    let dns = host_nameservers(&fs::read_to_string("/etc/resolv.conf").unwrap_or_default()).join(",");
+    let cmdline = format!("console=hvc0 rdinit=/init quiet fdock.home={} fdock.time={} fdock.dns={}", paths.home.display(), now, dns);
+    unsafe {
+        let boot = VZLinuxBootLoader::initWithKernelURL(VZLinuxBootLoader::alloc(), &url(&assets.join("Image")));
+        boot.setInitialRamdiskURL(Some(&url(&assets.join("initrd.gz"))));
+        boot.setCommandLine(&NSString::from_str(&cmdline));
+
+        let config = VZVirtualMachineConfiguration::new();
+        config.setBootLoader(Some(&boot));
+        config.setCPUCount(cpus);
+        config.setMemorySize(memory_mib << 20);
+
+        let console = VZVirtioConsoleDeviceSerialPortConfiguration::new();
+        let console_log = VZFileSerialPortAttachment::initWithURL_append_error(VZFileSerialPortAttachment::alloc(), &url(&paths.file("console.log")), false).map_err(|e| ns_err(&e))?;
+        console.setAttachment(Some(&console_log));
+        config.setSerialPorts(&NSArray::from_retained_slice(&[Retained::into_super(console)]));
+
+        let disk = VZDiskImageStorageDeviceAttachment::initWithURL_readOnly_error(VZDiskImageStorageDeviceAttachment::alloc(), &url(&paths.file("data.img")), false).map_err(|e| ns_err(&e))?;
+        let block = VZVirtioBlockDeviceConfiguration::initWithAttachment(VZVirtioBlockDeviceConfiguration::alloc(), &disk);
+        config.setStorageDevices(&NSArray::from_retained_slice(&[Retained::into_super(block)]));
+
+        let net = VZVirtioNetworkDeviceConfiguration::new();
+        net.setAttachment(Some(&VZNATNetworkDeviceAttachment::new()));
+        config.setNetworkDevices(&NSArray::from_retained_slice(&[Retained::into_super(net)]));
+
+        config.setSocketDevices(&NSArray::from_retained_slice(&[Retained::into_super(VZVirtioSocketDeviceConfiguration::new())]));
+        config.setEntropyDevices(&NSArray::from_retained_slice(&[Retained::into_super(VZVirtioEntropyDeviceConfiguration::new())]));
+
+        let shared = VZSharedDirectory::initWithURL_readOnly(VZSharedDirectory::alloc(), &url(&paths.home), false);
+        let share = VZSingleDirectoryShare::initWithDirectory(VZSingleDirectoryShare::alloc(), &shared);
+        let fsdev = VZVirtioFileSystemDeviceConfiguration::initWithTag(VZVirtioFileSystemDeviceConfiguration::alloc(), &NSString::from_str("home"));
+        fsdev.setShare(Some(&share));
+        config.setDirectorySharingDevices(&NSArray::from_retained_slice(&[Retained::into_super(fsdev)]));
+
+        config.validateWithError().map_err(|e| ns_err(&e))?;
+        Ok(config)
+    }
+}
+
+impl Host {
+    fn boot(config: &VZVirtualMachineConfiguration) -> Result<Host> {
+        let queue = DispatchQueue::new("fdock.vm", None);
+        let vm = unsafe { VZVirtualMachine::initWithConfiguration_queue(VZVirtualMachine::alloc(), config, &queue) };
+        let host = Host { queue, vm: Arc::new(Vm { vm }) };
+        let (tx, rx) = mpsc::channel::<Result<()>>();
+        let vm = host.vm.clone();
+        host.queue.exec_async(move || {
+            let block = RcBlock::new(move |err: *mut objc2_foundation::NSError| {
+                let r = if err.is_null() { Ok(()) } else { Err(ns_err(unsafe { &*err })) };
+                let _ = tx.send(r);
+            });
+            unsafe { vm.vm.startWithCompletionHandler(&block) };
+        });
+        rx.recv_timeout(Duration::from_secs(30)).map_err(|_| anyhow!("virtual machine start timed out"))??;
+        Ok(host)
+    }
+
+    fn stopped(&self) -> bool {
+        let (tx, rx) = mpsc::channel();
+        let vm = self.vm.clone();
+        self.queue.exec_async(move || {
+            let st = unsafe { vm.vm.state() };
+            let _ = tx.send(st == VZVirtualMachineState::Stopped || st == VZVirtualMachineState::Error);
+        });
+        rx.recv().unwrap_or(true)
+    }
+
+    fn connect(&self, port: u32) -> io::Result<UnixStream> {
+        let (tx, rx) = mpsc::channel::<io::Result<RawFd>>();
+        let vm = self.vm.clone();
+        self.queue.exec_async(move || unsafe {
+            let devices = vm.vm.socketDevices();
+            let Some(dev) = devices.firstObject() else {
+                let _ = tx.send(Err(io::Error::other("no vsock device")));
+                return;
+            };
+            let dev: Retained<VZVirtioSocketDevice> = Retained::cast_unchecked(dev);
+            let block = RcBlock::new(move |conn: *mut VZVirtioSocketConnection, err: *mut objc2_foundation::NSError| {
+                let r = if conn.is_null() {
+                    let msg = if err.is_null() { "vsock connect failed".to_string() } else { (*err).localizedDescription().to_string() };
+                    Err(io::Error::new(io::ErrorKind::ConnectionRefused, msg))
+                } else {
+                    let fd = libc::dup((*conn).fileDescriptor());
+                    if fd < 0 {
+                        Err(io::Error::last_os_error())
+                    } else {
+                        Ok(fd)
+                    }
+                };
+                let _ = tx.send(r);
+            });
+            dev.connectToPort_completionHandler(port, &block);
+        });
+        let fd = rx.recv_timeout(Duration::from_secs(10)).map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "vsock connect timed out"))??;
+        Ok(unsafe { UnixStream::from_raw_fd(fd) })
+    }
+}
+
+fn copy_close(mut from: UnixStream, mut to: impl Write + AsRawFd) {
+    let _ = io::copy(&mut from, &mut to);
+    unsafe { libc::shutdown(to.as_raw_fd(), libc::SHUT_WR) };
+}
+
+fn splice(a: UnixStream, b: UnixStream) -> io::Result<()> {
+    let (a2, b2) = (a.try_clone()?, b.try_clone()?);
+    let t = std::thread::spawn(move || copy_close(a2, b2));
+    copy_close(b, a);
+    let _ = t.join();
+    Ok(())
+}
+
+fn serve_socket(host: Arc<Host>, path: &Path, port: u32, after: Option<Arc<Forwarder>>) -> Result<()> {
+    let _ = fs::remove_file(path);
+    let listener = UnixListener::bind(path).with_context(|| format!("listen on {}", path.display()))?;
+    std::thread::spawn(move || {
+        for client in listener.incoming().flatten() {
+            let host = host.clone();
+            let after = after.clone();
+            std::thread::spawn(move || {
+                let guest = match host.connect(port) {
+                    Ok(g) => g,
+                    Err(e) => {
+                        eprintln!("vsock port {}: {}", port, e);
+                        return;
+                    }
+                };
+                match after {
+                    None => {
+                        let _ = splice(client, guest);
+                    }
+                    Some(fwd) => {
+                        let (c2, g2) = match (client.try_clone(), guest.try_clone()) {
+                            (Ok(c), Ok(g)) => (c, g),
+                            _ => return,
+                        };
+                        let up = std::thread::spawn(move || copy_close(c2, g2));
+                        let mut client = client;
+                        let mut guest = guest;
+                        let _ = io::copy(&mut guest, &mut client);
+                        fwd.reconcile();
+                        let _ = client.shutdown(Shutdown::Write);
+                        let _ = up.join();
+                    }
+                }
+            });
+        }
+    });
+    Ok(())
+}
+
+struct PortListener {
+    stop: Arc<AtomicBool>,
+    thread: std::thread::JoinHandle<()>,
+}
+
+struct Forwarder {
+    host: Arc<Host>,
+    listeners: Mutex<HashMap<(String, u16), PortListener>>,
+    reconciling: Mutex<()>,
+}
+
+fn api_get(host: &Host, path: &str) -> Result<Vec<u8>> {
+    let mut s = host.connect(vmproto::API_PORT)?;
+    write!(s, "GET {} HTTP/1.1\r\nHost: fdock\r\nConnection: close\r\n\r\n", path)?;
+    let mut r = BufReader::new(s);
+    let mut status = String::new();
+    r.read_line(&mut status)?;
+    let mut length = None;
+    loop {
+        let mut line = String::new();
+        if r.read_line(&mut line)? == 0 || line == "\r\n" {
+            break;
+        }
+        if let Some((k, v)) = line.split_once(':') {
+            if k.eq_ignore_ascii_case("content-length") {
+                length = v.trim().parse::<usize>().ok();
+            }
+        }
+    }
+    if !status.contains(" 200 ") {
+        bail!("GET {}: {}", path, status.trim());
+    }
+    let mut body = vec![0u8; length.ok_or_else(|| anyhow!("GET {}: no Content-Length", path))?];
+    r.read_exact(&mut body)?;
+    Ok(body)
+}
+
+fn published(containers: &serde_json::Value) -> Vec<(String, u16)> {
+    let mut out = Vec::new();
+    for c in containers.as_array().into_iter().flatten() {
+        for p in c["Ports"].as_array().into_iter().flatten() {
+            let (Some(port), Some("tcp")) = (p["PublicPort"].as_u64(), p["Type"].as_str()) else { continue };
+            let ip = p["IP"].as_str().unwrap_or("");
+            if ip.contains(':') {
+                continue;
+            }
+            let ip = if ip.is_empty() { "0.0.0.0" } else { ip };
+            let key = (ip.to_string(), port as u16);
+            if !out.contains(&key) {
+                out.push(key);
+            }
+        }
+    }
+    out
+}
+
+impl Forwarder {
+    fn reconcile(self: &Arc<Self>) {
+        let _guard = self.reconciling.lock().unwrap();
+        let body = match api_get(&self.host, "/containers/json") {
+            Ok(b) => b,
+            Err(e) => {
+                eprintln!("port forwarding: {:#}", e);
+                return;
+            }
+        };
+        let want = published(&serde_json::from_slice(&body).unwrap_or_default());
+        let mut listeners = self.listeners.lock().unwrap();
+        let gone: Vec<(String, u16)> = listeners.keys().filter(|k| !want.contains(k)).cloned().collect();
+        for key in gone {
+            if let Some(l) = listeners.remove(&key) {
+                l.stop.store(true, Ordering::SeqCst);
+                let _ = l.thread.join();
+            }
+        }
+        for key in want {
+            if listeners.contains_key(&key) {
+                continue;
+            }
+            match TcpListener::bind((key.0.as_str(), key.1)) {
+                Ok(l) => {
+                    let stop = Arc::new(AtomicBool::new(false));
+                    let fwd = self.clone();
+                    let port = key.1;
+                    let thread = std::thread::spawn({
+                        let stop = stop.clone();
+                        move || fwd.accept(l, port, stop)
+                    });
+                    listeners.insert(key, PortListener { stop, thread });
+                }
+                Err(e) => eprintln!("port forwarding: bind {}:{}: {}", key.0, key.1, e),
+            }
+        }
+    }
+
+    fn accept(&self, l: TcpListener, port: u16, stop: Arc<AtomicBool>) {
+        let _ = l.set_nonblocking(true);
+        while !stop.load(Ordering::SeqCst) {
+            match l.accept() {
+                Ok((client, _)) => {
+                    let _ = client.set_nonblocking(false);
+                    let host = self.host.clone();
+                    std::thread::spawn(move || {
+                        let Ok(mut guest) = host.connect(vmproto::FORWARD_PORT) else { return };
+                        if writeln!(guest, "{}", port).is_err() {
+                            return;
+                        }
+                        let client = unsafe { UnixStream::from_raw_fd(std::os::unix::io::IntoRawFd::into_raw_fd(client)) };
+                        let _ = splice(client, guest);
+                    });
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(50)),
+                Err(e) => {
+                    eprintln!("port forwarding: accept on {}: {}", port, e);
+                    return;
+                }
+            }
+        }
+    }
+
+    fn watch_events(self: Arc<Self>) {
+        loop {
+            if let Ok(mut s) = self.host.connect(vmproto::API_PORT) {
+                let req = "GET /events?filters=%7B%22type%22%3A%5B%22container%22%5D%7D HTTP/1.1\r\nHost: fdock\r\n\r\n";
+                if s.write_all(req.as_bytes()).is_ok() {
+                    let mut buf = [0u8; 8192];
+                    while matches!(s.read(&mut buf), Ok(n) if n > 0) {
+                        self.reconcile();
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    }
+}
+
+fn wait_ready(host: &Host) -> Result<()> {
+    let deadline = Instant::now() + START_TIMEOUT;
+    while Instant::now() < deadline {
+        if api_get(host, "/_ping").is_ok() {
+            return Ok(());
+        }
+        if host.stopped() {
+            bail!("virtual machine stopped during boot");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    bail!("fdock inside the virtual machine did not answer within {:?}", START_TIMEOUT)
+}
+
+fn vmhost_main(args: &[String]) -> Result<i32> {
+    let paths = Paths::new()?;
+    let (cpus, memory) = start_flags(args)?;
+    fs::write(paths.file("vmhost.pid"), std::process::id().to_string())?;
+    let config = configure(&paths, cpus, memory)?;
+    let host = Arc::new(Host::boot(&config)?);
+    wait_ready(&host)?;
+    let fwd = Arc::new(Forwarder { host: host.clone(), listeners: Mutex::new(HashMap::new()), reconciling: Mutex::new(()) });
+    fwd.reconcile();
+    std::thread::spawn({
+        let fwd = fwd.clone();
+        move || fwd.watch_events()
+    });
+    serve_socket(host.clone(), &paths.run_sock, vmproto::EXEC_PORT, Some(fwd))?;
+    serve_socket(host.clone(), &paths.docker_sock, vmproto::API_PORT, None)?;
+    while !host.stopped() {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let _ = fs::remove_file(&paths.run_sock);
+    let _ = fs::remove_file(&paths.docker_sock);
+    let _ = fs::remove_file(paths.file("vmhost.pid"));
+    Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn published_ports_keep_ipv4_tcp_once() {
+        let v = serde_json::json!([
+            {"Ports": [
+                {"IP": "0.0.0.0", "PrivatePort": 80, "PublicPort": 8080, "Type": "tcp"},
+                {"IP": "::", "PrivatePort": 80, "PublicPort": 8080, "Type": "tcp"},
+                {"IP": "127.0.0.1", "PrivatePort": 53, "PublicPort": 5353, "Type": "udp"},
+                {"PrivatePort": 443, "Type": "tcp"}
+            ]},
+            {"Ports": [{"IP": "127.0.0.1", "PrivatePort": 6379, "PublicPort": 6379, "Type": "tcp"}]}
+        ]);
+        assert_eq!(published(&v), vec![("0.0.0.0".to_string(), 8080), ("127.0.0.1".to_string(), 6379)]);
+    }
+
+    #[test]
+    fn host_nameservers_skip_loopback_and_comments() {
+        let conf = "# generated\nnameserver 127.0.0.1\nnameserver 1.1.1.1\nnameserver ::1\nnameserver 2606:4700:4700::1111\nsearch lan\n";
+        assert_eq!(host_nameservers(conf), vec!["1.1.1.1", "2606:4700:4700::1111"]);
+    }
+
+    #[test]
+    fn start_flags_parse_both_forms() {
+        assert_eq!(start_flags(&["--cpus".into(), "3".into(), "--memory=4096".into()]).unwrap(), (3, 4096));
+        assert!(start_flags(&["--bogus".into()]).is_err());
+    }
+}

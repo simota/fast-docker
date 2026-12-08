@@ -1,0 +1,3 @@
+#!/bin/sh
+for a; do shift; case $a in --target=*) ;; *) set -- "$@" "$a";; esac; done
+exec zig cc -target aarch64-linux-musl -fno-sanitize=undefined "$@"

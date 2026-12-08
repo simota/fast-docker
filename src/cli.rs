@@ -1102,7 +1102,7 @@ static PROXY_PID: AtomicI32 = AtomicI32::new(0);
 
 fn run_attached(c: &Container, stdin: bool, sig_proxy: bool) -> Result<i32> {
     let tty = c.spec.tty;
-    let raw = if tty && stdin { term::RawMode::enable(0) } else { None };
+    let raw = if tty && stdin { crate::tty::RawMode::enable(0) } else { None };
     let mut h = shim::spawn(&c.id, Some(shim::AttachIo { stdin, tty }), 0, None)?;
     match h.wait_started() {
         shim::Started::Ok(pid) => {
@@ -1467,7 +1467,7 @@ fn attach_socket(c: &Container, stdin: bool) -> Result<i32> {
     let mut s = UnixStream::connect(shim::attach_socket_path(c)).context("attach to container monitor")?;
     s.write_all(format!("{}\n", json!({"stdin": stdin, "stdout": true, "stderr": true})).as_bytes())?;
     let tty = c.spec.tty;
-    let raw = if tty && stdin { term::RawMode::enable(0) } else { None };
+    let raw = if tty && stdin { crate::tty::RawMode::enable(0) } else { None };
     let mut reader = s.try_clone()?;
     if stdin {
         let mut w = s.try_clone()?;

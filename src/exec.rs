@@ -260,7 +260,7 @@ pub fn run_cli(c: &Container, o: &ExecOpts) -> Result<i32> {
     }
     EXEC_PID.store(p.pid, std::sync::atomic::Ordering::SeqCst);
     if let Some(master) = p.pty {
-        let raw = if o.interactive { term::RawMode::enable(0) } else { None };
+        let raw = if o.interactive { crate::tty::RawMode::enable(0) } else { None };
         term::copy_winsize(1, master);
         term::pump_pty(master, o.interactive);
         drop(raw);

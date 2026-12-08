@@ -4,6 +4,8 @@ Commands
 
 - Build (Linux, privileged dev container): `scripts/dev.sh cargo build --release`
 - Install (Linux): `make install` (`PREFIX`, default `/usr/local`; `DESTDIR` for staging), `make uninstall`
+- Install (macOS, Apple Silicon; needs `zig` and `rustup target add aarch64-unknown-linux-musl`): `make install`; then `fdock machine start|stop|status|rm` (`--cpus`, `--memory` MiB), Docker API at `unix://$HOME/.fdock/docker.sock`
+- macOS E2E: `tests/e2e_macos.sh`
 - Unit tests: `scripts/dev.sh cargo test --release`
 - E2E suites (inside `scripts/dev.sh bash`): `tests/e2e.sh`, `tests/e2e_build.sh`, `tests/e2e_api.sh`, `tests/e2e_net.sh`, `tests/e2e_checkpoint.sh` (needs `criu`), `tests/e2e_plugin.sh` (needs `python3`; fixtures in `tests/plugin/`), `tests/e2e_buildkit.sh` (needs the `docker-buildx` CLI plugin), `tests/e2e_swarm.sh` (drives swarm through `docker-cli`), `tests/e2e_swarm_multi.sh` (nodes in network namespaces; external CA fixture in `tests/swarm/`), `tests/compat/diff.py REF_DOCKER_HOST FDOCK_DOCKER_HOST` (runs the same docker CLI cases against a reference Docker engine and fdock and diffs normalized output), `tests/e2e_rootless.sh` (run as a non-root user with `/etc/subuid` entries, `uidmap` and `slirp4netns`)
 - Benchmark: `N=20 scripts/bench.sh fdock` / `N=20 scripts/bench.sh docker`
@@ -13,6 +15,9 @@ Commands
 Source map
 
 - `src/cli.rs` — docker-compatible CLI
+- `src/machine.rs` — macOS: Virtualization.framework VM host, command and API forwarding over vsock, port forwarding
+- `src/vmguest.rs`, `src/vmproto.rs` — VM guest init and vsock agent; frame protocol shared with the host
+- `scripts/vm-assets.sh` — VM kernel and initramfs (Alpine `linux-virt`, minirootfs, guest `fdock`)
 - `src/api.rs` — Docker Engine API server
 - `src/ops.rs` — create / start / stop / kill / rm / volumes
 - `src/runtime.rs`, `src/mounts.rs`, `src/security.rs`, `src/cgroup.rs` — namespaces, rootfs, caps + seccomp, cgroup v2

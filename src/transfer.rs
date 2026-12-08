@@ -576,7 +576,7 @@ pub fn save(names: &[String], output: Option<&str>) -> Result<()> {
     let w: Box<dyn Write> = match output {
         Some(p) => Box::new(fs::File::create(p)?),
         None => {
-            if crate::term::is_tty(1) {
+            if crate::tty::is_tty(1) {
                 bail!("cowardly refusing to save to a terminal. Use the -o flag or redirect");
             }
             Box::new(io::stdout())
@@ -1343,7 +1343,7 @@ pub fn login(server: Option<String>, user: Option<String>, pass: Option<String>,
             s.trim_end_matches(['\n', '\r']).to_string()
         }
         (None, false) => {
-            let raw = crate::term::RawMode::enable(0);
+            let raw = crate::tty::RawMode::enable(0);
             let p = read_line("Password: ");
             drop(raw);
             eprintln!();

@@ -1,50 +1,112 @@
 #![recursion_limit = "512"]
+#[cfg(target_os = "linux")]
 mod api;
+#[cfg(target_os = "linux")]
 mod build;
+#[cfg(target_os = "linux")]
 mod buildkit;
+#[cfg(target_os = "linux")]
 mod sbom;
+#[cfg(target_os = "linux")]
 mod cgroup;
+#[cfg(target_os = "linux")]
 mod checkpoint;
+#[cfg(target_os = "linux")]
 mod cli;
+#[cfg(target_os = "linux")]
 mod container;
+#[cfg(target_os = "linux")]
 mod dns;
+#[cfg(target_os = "linux")]
 mod events;
+#[cfg(target_os = "linux")]
 mod exec;
+#[cfg(target_os = "linux")]
 mod format;
+#[cfg(target_os = "linux")]
 mod frontend;
+#[cfg(target_os = "linux")]
 mod h2;
+#[cfg(target_os = "linux")]
 mod health;
+#[cfg(target_os = "linux")]
 mod hpack;
+#[cfg(target_os = "linux")]
 mod hpack_tables;
+#[cfg(target_os = "linux")]
 mod image;
+#[cfg(target_os = "linux")]
 mod init;
+#[cfg(target_os = "linux")]
 mod inspect;
+#[cfg(target_os = "linux")]
 mod logdrivers;
+#[cfg(target_os = "linux")]
 mod logs;
+#[cfg(target_os = "linux")]
 mod managed;
+#[cfg(target_os = "linux")]
 mod mounts;
+#[cfg(target_os = "linux")]
 mod netlink;
+#[cfg(target_os = "linux")]
 mod network;
+#[cfg(target_os = "linux")]
 mod ops;
+#[cfg(target_os = "linux")]
 mod plugins;
+#[cfg(target_os = "linux")]
 mod proto;
+#[cfg(target_os = "linux")]
 mod reference;
+#[cfg(target_os = "linux")]
 mod registry;
+#[cfg(target_os = "linux")]
 mod rootless;
+#[cfg(target_os = "linux")]
 mod runtime;
+#[cfg(target_os = "linux")]
 mod security;
+#[cfg(target_os = "linux")]
 mod shim;
+#[cfg(target_os = "linux")]
 mod stack;
+#[cfg(target_os = "linux")]
 mod swarm;
+#[cfg(target_os = "linux")]
 mod swarm_ca;
+#[cfg(target_os = "linux")]
 mod swarm_cli;
+#[cfg(target_os = "linux")]
 mod swarm_rpc;
+#[cfg(target_os = "linux")]
 mod term;
+#[cfg(target_os = "linux")]
 mod transfer;
+#[cfg(target_os = "linux")]
 mod util;
 
+#[cfg(target_os = "macos")]
+mod machine;
+#[cfg(target_os = "linux")]
+mod vmguest;
+mod tty;
+mod vmproto;
+
+#[cfg(target_os = "macos")]
+fn main() {
+    std::process::exit(machine::main());
+}
+
+#[cfg(target_os = "linux")]
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.first().map(|a| a == "/init").unwrap_or(false) {
+        std::process::exit(vmguest::init_main());
+    }
+    if args.get(1).map(|a| a == "__vmagent").unwrap_or(false) {
+        std::process::exit(vmguest::agent_main());
+    }
     if args.get(1).map(|a| a == "__shim").unwrap_or(false) {
         std::process::exit(shim::shim_main(&args[2..]));
     }
