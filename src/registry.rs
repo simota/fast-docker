@@ -357,8 +357,9 @@ pub fn search(term: &str, limit: usize) -> Result<Vec<serde_json::Value>> {
         .collect())
 }
 
-pub fn search_filtered(term: &str, limit: usize, filters: &std::collections::HashMap<String, Vec<String>>) -> Result<Vec<serde_json::Value>> {
-    let want = |k: &str| filters.get(k).and_then(|v| v.first()).cloned();
+pub fn search_filtered(term: &str, limit: usize, filters: &crate::filters::Filters) -> Result<Vec<serde_json::Value>> {
+    filters.validate(&["is-automated", "is-official", "stars"])?;
+    let want = |k: &str| filters.values(k).first().cloned();
     let stars: u64 = want("stars").and_then(|s| s.parse().ok()).unwrap_or(0);
     let official = want("is-official").map(|v| v == "true");
     let automated = want("is-automated").map(|v| v == "true");

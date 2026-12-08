@@ -1,5 +1,6 @@
 use crate::container::{self, Container};
 use crate::exec::{self, ExecOpts};
+use crate::filters;
 use crate::format;
 use crate::image::{self, PullOutput};
 use crate::inspect;
@@ -13,7 +14,7 @@ use crate::util;
 use anyhow::{anyhow, bail, Context, Result};
 use clap::{ArgAction, Args, Parser, Subcommand};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io::Write;
 use std::sync::atomic::{AtomicI32, Ordering};
 
@@ -1190,28 +1191,6 @@ fn ps_row(c: &Container, no_trunc: bool) -> Value {
     })
 }
 
-fn container_matches(c: &Container, filters: &[String]) -> bool {
-    filters.iter().all(|f| {
-        let (k, v) = f.split_once('=').unwrap_or((f, ""));
-        match k {
-            "status" => c.state.status == v || (v == "paused" && c.state.paused),
-            "name" => util::filter_regex_match(v, &c.name) || util::filter_regex_match(v, &format!("/{}", c.name)),
-            "id" => c.id.starts_with(v),
-            "label" => match v.split_once('=') {
-                Some((lk, lv)) => c.spec.labels.get(lk).map(|x| x == lv).unwrap_or(false),
-                None => c.spec.labels.contains_key(v),
-            },
-            "ancestor" => c.spec.image == v || c.spec.image_id.contains(v) || image::resolve(v).ok().flatten().as_deref() == Some(&c.spec.image_id),
-            "exited" => c.state.status == "exited" && c.state.exit_code.to_string() == v,
-            "network" => c.on_network(v),
-            "volume" => c.spec.mounts.iter().any(|m| m.name == v || m.destination == v),
-            "before" => container::find(v).is_ok_and(|r| c.created < r.created),
-            "since" => container::find(v).is_ok_and(|r| c.created > r.created),
-            _ => true,
-        }
-    })
-}
-
 const PS_HEADERS: [(&str, &str); 14] = [
     ("ID", "CONTAINER ID"),
     ("Image", "IMAGE"),
@@ -1231,11 +1210,12 @@ const PS_HEADERS: [(&str, &str); 14] = [
 
 #[allow(clippy::too_many_arguments)]
 fn cmd_ps(all: bool, quiet: bool, no_trunc: bool, latest: bool, last: Option<usize>, size: bool, filter: Vec<String>, fmt: Option<String>) -> Result<i32> {
+    let filter = filters::ContainerFilter::compile(filters::Filters::from_cli(&filter)?)?;
     let mut list: Vec<Container> = container::list_all()?
         .into_iter()
         .filter(|c| !crate::managed::is_internal(c))
         .filter(|c| all || latest || last.is_some() || c.running() || c.state.status == "restarting")
-        .filter(|c| container_matches(c, &filter))
+        .filter(|c| filter.matches(c))
         .collect();
     if latest {
         list.truncate(1);
@@ -1262,9 +1242,9 @@ fn cmd_ps(all: bool, quiet: bool, no_trunc: bool, latest: bool, last: Option<usi
 }
 
 fn image_rows(all_tags: bool, no_trunc: bool, digests: bool, repo: Option<&str>, filters: &[String]) -> Result<Vec<Value>> {
+    let filter = filters::ImageFilter::compile(filters::Filters::from_cli(filters)?)?;
     let mut rows = Vec::new();
-    let dangling_only = filters.iter().any(|f| f == "dangling=true");
-    for img in image::list()?.into_iter().filter(|i| i.listed()) {
+    for img in image::list()?.into_iter().filter(|i| i.listed() && filter.matches(i)) {
         let id = if no_trunc { img.display_id().to_string() } else { img.short_id().to_string() };
         let created = img.created_nanos();
         let size = util::human_size(img.meta.size);
@@ -1280,7 +1260,7 @@ fn image_rows(all_tags: bool, no_trunc: bool, digests: bool, repo: Option<&str>,
             entries.push(("<none>".into(), "<none>".into()));
         }
         for (r, t) in entries {
-            if dangling_only && r != "<none>" {
+            if filter.has_reference() && !filter.reference_match(&format!("{}:{}", r, t)) {
                 continue;
             }
             if let Some(want) = repo {
@@ -2063,18 +2043,11 @@ fn cmd_network(cmd: NetworkCmd) -> Result<i32> {
             Ok(0)
         }
         NetworkCmd::Ls { quiet, format: fmt, filter, no_trunc } => {
+            let filter = filters::NetworkFilter::compile(filters::Filters::from_cli(&filter)?)?;
+            let used: HashSet<String> = container::list_all()?.into_iter().flat_map(|c| c.network_names()).collect();
             let rows: Vec<Value> = network::list()?
                 .into_iter()
-                .filter(|n| filter.iter().all(|f| {
-                    let (k, v) = f.split_once('=').unwrap_or((f, ""));
-                    match k {
-                        "name" => util::filter_regex_match(v, &n.name),
-                        "driver" => n.driver == v,
-                        "id" => n.id.starts_with(v),
-                        "label" => n.labels.contains_key(v.split('=').next().unwrap_or(v)),
-                        _ => true,
-                    }
-                }))
+                .filter(|n| filter.matches(n, &used))
                 .map(|n| json!({
                     "ID": if no_trunc { n.id.clone() } else { n.id[..12].to_string() },
                     "Name": n.name, "Driver": n.driver, "Scope": n.scope(), "IPv6": "false", "Internal": n.internal.to_string(),
@@ -2132,15 +2105,7 @@ fn cmd_network(cmd: NetworkCmd) -> Result<i32> {
             Ok(0)
         }
         NetworkCmd::Prune { filter, .. } => {
-            let pf = ops::PruneFilter::from_args(&filter)?;
-            let used: Vec<String> = container::list_all()?.into_iter().flat_map(|c| c.network_names()).collect();
-            let mut removed = Vec::new();
-            for n in network::list()? {
-                if n.is_user_defined() && n.name != "host" && n.name != "none" && !used.contains(&n.name) && pf.matches(&n.labels, n.created) {
-                    network::remove(&n.name)?;
-                    removed.push(n.name);
-                }
-            }
+            let removed = ops::prune_networks(&prune_filter(&filter)?)?;
             if !removed.is_empty() {
                 println!("Deleted Networks:\n{}", removed.join("\n"));
             }
@@ -2158,17 +2123,10 @@ fn cmd_volume(cmd: VolumeCmd) -> Result<i32> {
             Ok(0)
         }
         VolumeCmd::Ls { quiet, format: fmt, filter } => {
+            let filter = filters::VolumeFilter::compile(filters::Filters::from_cli(&filter)?)?;
             let rows: Vec<Value> = ops::list_volumes()
                 .into_iter()
-                .filter(|v| filter.iter().all(|f| {
-                    let (k, val) = f.split_once('=').unwrap_or((f, ""));
-                    match k {
-                        "name" => util::filter_regex_match(val, &v.name),
-                        "dangling" => (val == "true") == ops::volume_in_use(&v.name).is_none(),
-                        "label" => v.labels.contains_key(val.split('=').next().unwrap_or(val)),
-                        _ => true,
-                    }
-                }))
+                .filter(|v| filter.matches(v, |n| ops::volume_in_use(n).is_some()))
                 .map(|v| json!({"Driver": v.driver, "Name": v.name, "Mountpoint": ops::volume_mountpoint(&v), "Scope": "local", "Labels": v.labels.iter().map(|(k, x)| format!("{}={}", k, x)).collect::<Vec<_>>().join(",")}))
                 .collect();
             if quiet {
@@ -2211,16 +2169,7 @@ fn cmd_volume(cmd: VolumeCmd) -> Result<i32> {
             Ok(code)
         }
         VolumeCmd::Prune { all, filter, .. } => {
-            let pf = ops::PruneFilter::from_args(&filter)?;
-            let mut freed = 0;
-            let mut removed = Vec::new();
-            for v in ops::list_volumes() {
-                if (all || v.anonymous) && pf.labels_match(&v.labels) && ops::volume_in_use(&v.name).is_none() {
-                    freed += util::dir_size(&ops::volumes_root().join(&v.name));
-                    ops::remove_volume(&v.name, false)?;
-                    removed.push(v.name);
-                }
-            }
+            let (removed, freed) = ops::prune_volumes(all, &prune_filter(&filter)?)?;
             if !removed.is_empty() {
                 println!("Deleted Volumes:\n{}\n", removed.join("\n"));
             }
@@ -2230,57 +2179,32 @@ fn cmd_volume(cmd: VolumeCmd) -> Result<i32> {
     }
 }
 
-fn prune_containers(pf: &ops::PruneFilter) -> Result<(Vec<String>, u64)> {
-    let mut removed = Vec::new();
-    let mut freed = 0;
-    for c in container::list_all()? {
-        if !c.running() && c.state.status != "restarting" && pf.matches(&c.spec.labels, c.created) {
-            freed += util::dir_size(&c.upper());
-            ops::remove(&c, false, false)?;
-            removed.push(c.id);
-        }
-    }
-    Ok((removed, freed))
+fn prune_filter(args: &[String]) -> Result<filters::PruneFilter> {
+    filters::PruneFilter::compile(filters::Filters::from_cli(args)?, &[])
 }
 
-fn prune_images(all: bool, pf: &ops::PruneFilter) -> Result<(Vec<String>, u64)> {
-    let used: Vec<String> = container::list_all()?.into_iter().map(|c| c.spec.image_id).collect();
-    let mut removed = Vec::new();
-    for img in image::list()? {
-        if used.contains(&img.id) || !pf.matches(&img.config.config.labels.clone().unwrap_or_default(), img.created_nanos()) {
-            continue;
-        }
-        if all || img.dangling() {
-            for t in &img.tags {
-                removed.push(format!("untagged: {}", t));
-            }
-            image::delete(&img.id)?;
-            removed.push(format!("deleted: {}", img.id));
-        }
-    }
-    let freed = image::gc_layers()?;
-    Ok((removed, freed))
+fn image_prune_lines(report: &[ops::ImagePruned]) -> Vec<String> {
+    report
+        .iter()
+        .map(|e| match e {
+            ops::ImagePruned::Untagged(t) => format!("untagged: {}", t),
+            ops::ImagePruned::Deleted(id) => format!("deleted: {}", id),
+        })
+        .collect()
 }
 
 fn cmd_system(cmd: SystemCmd) -> Result<i32> {
     match cmd {
         SystemCmd::Prune { all, volumes, filter, .. } => {
-            let pf = ops::PruneFilter::from_args(&filter)?;
-            let (c, f1) = prune_containers(&pf)?;
+            let pf = prune_filter(&filter)?;
+            let (c, f1) = ops::prune_containers(&pf)?;
             if !c.is_empty() {
                 println!("Deleted Containers:\n{}\n", c.join("\n"));
             }
-            let mut f3 = 0;
-            if volumes {
-                for v in ops::list_volumes() {
-                    if v.anonymous && pf.labels_match(&v.labels) && ops::volume_in_use(&v.name).is_none() {
-                        f3 += util::dir_size(&ops::volumes_root().join(&v.name));
-                        ops::remove_volume(&v.name, false)?;
-                    }
-                }
-            }
+            let f3 = if volumes { ops::prune_volumes(false, &pf)?.1 } else { 0 };
             cmd_network(NetworkCmd::Prune { force: true, filter: filter.clone() })?;
-            let (i, f2) = prune_images(all, &pf)?;
+            let (i, f2) = ops::prune_images(all, &pf)?;
+            let i = image_prune_lines(&i);
             if !i.is_empty() {
                 println!("Deleted Images:\n{}\n", i.join("\n"));
             }
@@ -2368,11 +2292,7 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
         }
         Cmd::Inspect { format, kind, names, size } => cmd_inspect(names, format, kind, size),
         Cmd::Search { limit, filter, no_trunc, format: fmt, term } => {
-            let mut filters: std::collections::HashMap<String, Vec<String>> = Default::default();
-            for f in &filter {
-                let (k, v) = f.split_once('=').ok_or_else(|| client_err(format!("bad format of filter (expected name=value): {}", f)))?;
-                filters.entry(k.to_string()).or_default().push(v.to_string());
-            }
+            let filters = filters::Filters::from_cli(&filter)?;
             let rows: Vec<Value> = crate::registry::search_filtered(&term, limit, &filters)?
                 .iter()
                 .map(|r| {
@@ -2508,7 +2428,7 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
         Cmd::Events { since, until, filter, format } => {
             let since = since.as_deref().and_then(crate::events::parse_time);
             let until = until.as_deref().and_then(crate::events::parse_time);
-            let f = crate::events::Filter::parse(&filter);
+            let f = crate::events::Filter::new(filters::Filters::from_cli(&filter)?)?;
             let tpl = match format.as_deref() {
                 Some("json") | Some("{{json .}}") => None,
                 Some(t) => Some(format::Template::new(t)?),
@@ -2560,7 +2480,7 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
         Cmd::Volume(v) => cmd_volume(v),
         Cmd::System(s) => cmd_system(s),
         Cmd::ContainerPrune { filter, .. } => {
-            let (c, freed) = prune_containers(&ops::PruneFilter::from_args(&filter)?)?;
+            let (c, freed) = ops::prune_containers(&prune_filter(&filter)?)?;
             if !c.is_empty() {
                 println!("Deleted Containers:\n{}\n", c.join("\n"));
             }
@@ -2568,7 +2488,8 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
             Ok(0)
         }
         Cmd::ImagePrune { all, filter, .. } => {
-            let (i, freed) = prune_images(all, &ops::PruneFilter::from_args(&filter)?)?;
+            let (i, freed) = ops::prune_images(all, &prune_filter(&filter)?)?;
+            let i = image_prune_lines(&i);
             if !i.is_empty() {
                 println!("Deleted Images:\n{}\n", i.join("\n"));
             }

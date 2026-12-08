@@ -24,6 +24,10 @@ mod events;
 #[cfg(target_os = "linux")]
 mod exec;
 #[cfg(target_os = "linux")]
+mod errdefs;
+#[cfg(target_os = "linux")]
+mod filters;
+#[cfg(target_os = "linux")]
 mod format;
 #[cfg(target_os = "linux")]
 mod frontend;

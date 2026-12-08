@@ -929,45 +929,66 @@ pub fn remove_volume(name: &str, force: bool) -> Result<()> {
     Ok(())
 }
 
-#[derive(Default)]
-pub struct PruneFilter {
-    labels: Vec<String>,
-    not_labels: Vec<String>,
-    until: Option<i128>,
-}
-
-impl PruneFilter {
-    pub fn from_map(filters: &std::collections::HashMap<String, Vec<String>>) -> PruneFilter {
-        PruneFilter {
-            labels: filters.get("label").cloned().unwrap_or_default(),
-            not_labels: filters.get("label!").cloned().unwrap_or_default(),
-            until: filters.get("until").and_then(|v| v.first()).and_then(|u| crate::events::parse_time(u)),
+/// Removes stopped containers selected by `pf`; returns their IDs and the bytes freed.
+pub fn prune_containers(pf: &crate::filters::PruneFilter) -> Result<(Vec<String>, u64)> {
+    let mut removed = Vec::new();
+    let mut freed = 0;
+    for c in container::list_all()? {
+        if !c.running() && c.state.status != "restarting" && pf.matches(&c.spec.labels, c.created) {
+            freed += util::dir_size(&c.upper());
+            remove(&c, false, false)?;
+            removed.push(c.id);
         }
     }
-
-    pub fn from_args(args: &[String]) -> Result<PruneFilter> {
-        let mut m: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
-        for a in args {
-            let (k, v) = a.split_once('=').ok_or_else(|| anyhow!("bad format of filter (expected name=value)"))?;
-            if !matches!(k, "label" | "label!" | "until") {
-                bail!("invalid filter '{}'", k);
-            }
-            m.entry(k.to_string()).or_default().push(v.to_string());
-        }
-        Ok(PruneFilter::from_map(&m))
-    }
-
-    pub fn labels_match(&self, labels: &BTreeMap<String, String>) -> bool {
-        self.labels.iter().all(|l| match l.split_once('=') {
-            Some((k, val)) => labels.get(k).is_some_and(|x| x == val),
-            None => labels.contains_key(l),
-        }) && self.not_labels.iter().all(|l| match l.split_once('=') {
-            Some((k, val)) => labels.get(k).is_none_or(|x| x != val),
-            None => !labels.contains_key(l),
-        })
-    }
-
-    pub fn matches(&self, labels: &BTreeMap<String, String>, created: i128) -> bool {
-        self.labels_match(labels) && self.until.is_none_or(|u| created < u)
-    }
+    Ok((removed, freed))
 }
+
+/// One entry of an image prune report, as in moby's `ImageDeleteResponseItem`.
+pub enum ImagePruned {
+    Untagged(String),
+    Deleted(String),
+}
+
+/// Removes images no container uses: dangling ones, or every unused one with `all`.
+pub fn prune_images(all: bool, pf: &crate::filters::PruneFilter) -> Result<(Vec<ImagePruned>, u64)> {
+    let used: Vec<String> = container::list_all()?.into_iter().map(|c| c.spec.image_id).collect();
+    let mut out = Vec::new();
+    for img in image::list()? {
+        let labels = img.config.config.labels.clone().unwrap_or_default();
+        if used.contains(&img.id) || !(all || img.dangling()) || !pf.matches(&labels, img.created_nanos()) {
+            continue;
+        }
+        out.extend(img.tags.iter().map(|t| ImagePruned::Untagged(t.clone())));
+        image::delete(&img.id)?;
+        out.push(ImagePruned::Deleted(img.id.clone()));
+    }
+    Ok((out, image::gc_layers()?))
+}
+
+/// Removes user-defined networks no container is attached to.
+pub fn prune_networks(pf: &crate::filters::PruneFilter) -> Result<Vec<String>> {
+    let used: Vec<String> = container::list_all()?.into_iter().flat_map(|c| c.network_names()).collect();
+    let mut removed = Vec::new();
+    for n in network::list()? {
+        if crate::filters::network_is_custom(&n) && !used.contains(&n.name) && pf.matches(&n.labels, n.created) {
+            network::remove(&n.name)?;
+            removed.push(n.name);
+        }
+    }
+    Ok(removed)
+}
+
+/// Removes unused volumes: anonymous ones, or named ones too with `all`.
+pub fn prune_volumes(all: bool, pf: &crate::filters::PruneFilter) -> Result<(Vec<String>, u64)> {
+    let mut removed = Vec::new();
+    let mut freed = 0;
+    for v in list_volumes() {
+        if (all || v.anonymous) && pf.labels_match(&v.labels) && volume_in_use(&v.name).is_none() {
+            freed += util::dir_size(&volumes_root().join(&v.name));
+            remove_volume(&v.name, false)?;
+            removed.push(v.name);
+        }
+    }
+    Ok((removed, freed))
+}
+
