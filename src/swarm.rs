@@ -2661,7 +2661,7 @@ fn log_wanted(opts: &LogOpts, e: &crate::logs::Entry) -> bool {
 fn log_entries(svc_id: &str, only_task: Option<&str>, opts: &LogOpts, node: &str) -> Vec<(i128, Vec<u8>)> {
     let mut entries = Vec::new();
     for (tid, c) in log_containers(svc_id, only_task, node, &mut HashSet::new()) {
-        let ro = crate::logs::ReadOpts { follow: false, tail: opts.tail, since: opts.since, until: None, timestamps: false };
+        let ro = crate::logs::ReadOpts { follow: false, tail: opts.tail, since: opts.since, until: None, timestamps: false, details: false };
         let _ = crate::logs::read(&c.log_path(), &ro, || false, |e, _| {
             if log_wanted(opts, e) {
                 entries.push((e.time, log_frame(opts, node, svc_id, &tid, e)));
@@ -2686,7 +2686,7 @@ fn follow_logs(svc_id: &str, only_task: Option<&str>, opts: &LogOpts, node: &str
                 let alive = &alive;
                 let cid = c.id.clone();
                 scope.spawn(move || {
-                    let ro = crate::logs::ReadOpts { follow: true, tail: if first { Some(0) } else { None }, since, until: None, timestamps: false };
+                    let ro = crate::logs::ReadOpts { follow: true, tail: if first { Some(0) } else { None }, since, until: None, timestamps: false, details: false };
                     let _ = crate::logs::read(&c.log_path(), &ro, || alive.load(Ordering::SeqCst) && Container::load(&cid).map(|c| c.running()).unwrap_or(false), |e, _| {
                         if !log_wanted(opts, e) {
                             return true;

@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 const CONTROL: &str = "/moby.buildkit.v1.Control/";
 const BRIDGE: &str = "/moby.buildkit.v1.frontend.LLBBridge/";
 const BUILDKIT_VERSION: &str = "v0.18.2";
+const LLB_CAPS: &[&str] = &["exporter.image.attestations"];
 const FRONTEND_CAPS: &[&str] = &["solve.base", "solve.inlinereturn", "resolveimage", "resolveimage.resolvemode", "readfile", "return", "returnmap", "readdir", "statfile", "importcaches", "proto.refarray"];
 
 struct Registry<T> {
@@ -251,6 +252,78 @@ fn usage_records() -> Vec<(PathBuf, Vec<u8>)> {
     out
 }
 
+const CONTENT: &str = "/containerd.services.content.v1.Content/";
+const HISTORY_COMPLETE: i64 = 1;
+
+fn history() -> &'static Mutex<HashMap<String, Vec<serde_json::Value>>> {
+    static H: std::sync::OnceLock<Mutex<HashMap<String, Vec<serde_json::Value>>>> = std::sync::OnceLock::new();
+    H.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn record_history(build_ref: &str, images: &[(Option<String>, String)]) {
+    let statements: Vec<serde_json::Value> = images
+        .iter()
+        .flat_map(|(_, id)| crate::transfer::attestations_for(id))
+        .filter_map(|(_, manifest)| serde_json::from_slice::<serde_json::Value>(&manifest).ok())
+        .flat_map(|m| m["layers"].as_array().cloned().unwrap_or_default())
+        .collect();
+    history().lock().unwrap().insert(build_ref.to_string(), statements);
+}
+
+fn descriptor_msg(d: &serde_json::Value) -> Vec<u8> {
+    let mut w = Writer::new();
+    w.str(1, d["mediaType"].as_str().unwrap_or_default()).str(2, d["digest"].as_str().unwrap_or_default()).int(3, d["size"].as_i64().unwrap_or(0));
+    for (k, v) in d["annotations"].as_object().into_iter().flatten() {
+        w.msg(5, &Writer::new().str(1, k).str(2, v.as_str().unwrap_or_default()).done());
+    }
+    w.done()
+}
+
+fn listen_build_history(s: &mut Stream) -> Result<()> {
+    let req = s.recv()?.unwrap_or_default();
+    let mut build_ref = String::new();
+    let mut r = Reader::new(&req);
+    while let Some((f, v)) = r.next()? {
+        if f == 2 {
+            build_ref = v.string();
+        }
+    }
+    let Some(statements) = history().lock().unwrap().get(&build_ref).cloned() else { return Ok(()) };
+    let mut result = Writer::new();
+    for d in &statements {
+        result.msg(2, &descriptor_msg(d));
+    }
+    let record = Writer::new().str(1, &build_ref).str(2, "dockerfile.v0").msg(10, &result.done()).done();
+    s.send(&Writer::new().int(1, HISTORY_COMPLETE).msg(2, &record).done())
+}
+
+fn content(s: &mut Stream, method: &str) -> Result<()> {
+    let req = s.recv()?.unwrap_or_default();
+    let (mut digest, mut offset, mut size) = (String::new(), 0u64, 0u64);
+    let mut r = Reader::new(&req);
+    while let Some((f, v)) = r.next()? {
+        match f {
+            1 => digest = v.string(),
+            2 => offset = v.uint(),
+            3 => size = v.uint(),
+            _ => {}
+        }
+    }
+    let data = image::read_blob(&digest).map_err(|_| h2::Status { code: h2::NOT_FOUND, message: format!("content digest {}: not found", digest) })?;
+    match method {
+        "Info" => s.send(&Writer::new().msg(1, &Writer::new().str(1, &digest).int(2, data.len() as i64).done()).done()),
+        "Read" => {
+            let start = (offset as usize).min(data.len());
+            let end = if size == 0 { data.len() } else { (start + size as usize).min(data.len()) };
+            for (i, chunk) in data[start..end].chunks(1 << 20).enumerate() {
+                s.send(&Writer::new().int(1, (start + i * (1 << 20)) as i64).bytes(2, chunk).done())?;
+            }
+            Ok(())
+        }
+        _ => Err(h2::Status { code: h2::UNIMPLEMENTED, message: format!("unknown method {}{}", CONTENT, method) }.into()),
+    }
+}
+
 fn unary(s: &mut Stream, f: impl FnOnce(&[u8]) -> Result<Vec<u8>>) -> Result<()> {
     let req = s.recv()?.unwrap_or_default();
     let resp = f(&req)?;
@@ -274,6 +347,7 @@ fn dispatch(s: &mut Stream, path: &str) -> Result<()> {
         return match m {
             "Solve" => unary(s, solve),
             "Status" => status(s),
+            "ListenBuildHistory" => listen_build_history(s),
             "ListWorkers" => unary(s, |_| Ok(Writer::new().msg(1, &worker_record()).done())),
             "Info" => unary(s, |_| Ok(Writer::new().msg(1, &buildkit_version()).done())),
             "DiskUsage" => unary(s, |_| {
@@ -309,6 +383,9 @@ fn dispatch(s: &mut Stream, path: &str) -> Result<()> {
             _ => Err(h2::Status { code: h2::UNIMPLEMENTED, message: format!("{} is not supported by fdock", path) }.into()),
         };
     }
+    if let Some(m) = path.strip_prefix(CONTENT) {
+        return content(s, m);
+    }
     Err(h2::Status { code: h2::UNIMPLEMENTED, message: format!("unknown service {}", path) }.into())
 }
 
@@ -316,6 +393,9 @@ fn pong() -> Vec<u8> {
     let mut w = Writer::new();
     for c in FRONTEND_CAPS {
         w.msg(1, &Writer::new().str(1, c).bool(2, true).done());
+    }
+    for c in LLB_CAPS {
+        w.msg(2, &Writer::new().str(1, c).bool(2, true).done());
     }
     w.msg(3, &worker_record());
     w.done()
@@ -414,7 +494,9 @@ fn solve(b: &[u8]) -> Result<Vec<u8>> {
                 FrontendResult::Meta(_) => return Ok(BTreeMap::new()),
             }
         };
-        export(&build, &req.exporters, &images)
+        let resp = export(&build, &req.exporters, &images)?;
+        record_history(&req.id, &images);
+        Ok(resp)
     })();
     if let Err(e) = &result {
         build.complete(Some(&crate::runtime::error_message(e)));
@@ -845,6 +927,7 @@ fn build_platform(b: &Arc<Build>, conn: &Arc<Conn>, attrs: &BTreeMap<String, Str
     let opts = BuildOpts {
         tags: vec![],
         attest_names: b.export_names.clone(),
+        provenance: attrs.get("attest:provenance").map(|v| v.split(',').find_map(|kv| kv.strip_prefix("mode=")).unwrap_or("min").to_string()),
         dockerfile: Some(df_path.to_string_lossy().to_string()),
         build_args: attrs.iter().filter_map(|(k, v)| k.strip_prefix("build-arg:").map(|k| format!("{}={}", k, v))).collect(),
         no_cache: attrs.contains_key("no-cache"),
@@ -881,8 +964,12 @@ fn export(b: &Arc<Build>, exporters: &[(String, BTreeMap<String, String>)], imag
     let multi = images.len() > 1;
     let mut resp = BTreeMap::new();
     let shown = image::load(&default_id)?.display_id().to_string();
-    resp.insert("containerimage.config.digest".to_string(), shown.clone());
-    resp.insert("containerimage.digest".to_string(), shown);
+    resp.insert("containerimage.digest".to_string(), shown.clone());
+    if let Ok(bytes) = image::read_blob(&shown) {
+        let media_type = serde_json::from_slice::<serde_json::Value>(&bytes).ok().and_then(|v| v["mediaType"].as_str().map(String::from)).unwrap_or_default();
+        let descriptor = serde_json::json!({"mediaType": media_type, "digest": shown, "size": bytes.len()});
+        resp.insert("containerimage.descriptor".to_string(), base64::Engine::encode(&base64::engine::general_purpose::STANDARD, serde_json::to_vec(&descriptor)?));
+    }
     for (index, (kind, attrs)) in exporters.iter().enumerate() {
         let names: Vec<String> = attrs.get("name").map(|n| n.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()).unwrap_or_default();
         match kind.as_str() {

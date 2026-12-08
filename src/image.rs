@@ -291,6 +291,22 @@ pub fn resolve(name: &str) -> Result<Option<String>> {
     Ok(None)
 }
 
+pub fn has_named_descriptor(name: &str) -> bool {
+    Reference::parse(name).ok().and_then(|r| r.tagged_key()).is_some_and(|k| load_repos().descriptors.contains_key(&k))
+}
+
+pub fn copy_descriptors(source: &str, target: &str) -> Result<()> {
+    let key = |n: &str| Reference::parse(n).ok().and_then(|r| r.tagged_key());
+    let (Some(src), Some(dst)) = (key(source), key(target)) else { return Ok(()) };
+    let _l = lock()?;
+    let mut repos = load_repos();
+    if let Some(d) = repos.descriptors.get(&src).cloned() {
+        repos.descriptors.insert(dst, d);
+        save_repos(&repos)?;
+    }
+    Ok(())
+}
+
 pub fn tag(id: &str, target: &str) -> Result<()> {
     let r = Reference::parse(target)?;
     let key = r

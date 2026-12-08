@@ -14,6 +14,7 @@ pub struct LogWriter {
     max_size: u64,
     max_file: u32,
     written: u64,
+    attrs: String,
 }
 
 fn json_escape(data: &[u8]) -> String {
@@ -28,11 +29,18 @@ impl LogWriter {
             None
         };
         let written = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-        LogWriter { sink: None, file, partial: [Vec::new(), Vec::new()], path: path.to_path_buf(), max_size, max_file: max_file.max(1), written }
+        LogWriter { sink: None, file, partial: [Vec::new(), Vec::new()], path: path.to_path_buf(), max_size, max_file: max_file.max(1), written, attrs: String::new() }
     }
 
     pub fn with_sink(mut self, sink: Option<Box<dyn crate::logdrivers::Sink>>) -> LogWriter {
         self.sink = sink;
+        self
+    }
+
+    pub fn with_attrs(mut self, attrs: &std::collections::BTreeMap<String, String>) -> LogWriter {
+        if !attrs.is_empty() {
+            self.attrs = format!(",\"attrs\":{}", serde_json::to_string(attrs).unwrap_or_default());
+        }
         self
     }
 
@@ -55,9 +63,10 @@ impl LogWriter {
         if let Some(f) = &mut self.file {
             let name = if stream == 0 { "stdout" } else { "stderr" };
             let rec = format!(
-                "{{\"log\":{},\"stream\":\"{}\",\"time\":\"{}\"}}\n",
+                "{{\"log\":{},\"stream\":\"{}\"{},\"time\":\"{}\"}}\n",
                 json_escape(line),
                 name,
+                self.attrs,
                 util::rfc3339(util::now_nanos())
             );
             let _ = f.write_all(rec.as_bytes());
@@ -109,6 +118,7 @@ pub struct Entry {
     pub stream: String,
     pub log: Vec<u8>,
     pub time: i128,
+    pub attrs: std::collections::BTreeMap<String, String>,
 }
 
 fn parse_line(line: &str) -> Option<Entry> {
@@ -117,6 +127,7 @@ fn parse_line(line: &str) -> Option<Entry> {
         stream: v.get("stream")?.as_str()?.to_string(),
         log: v.get("log")?.as_str()?.as_bytes().to_vec(),
         time: v.get("time").and_then(|t| t.as_str()).and_then(util::parse_rfc3339).unwrap_or(0),
+        attrs: v.get("attrs").and_then(|a| a.as_object()).map(|a| a.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string())).collect()).unwrap_or_default(),
     })
 }
 
@@ -126,6 +137,7 @@ pub struct ReadOpts {
     pub since: Option<i128>,
     pub until: Option<i128>,
     pub timestamps: bool,
+    pub details: bool,
 }
 
 pub fn read(
@@ -167,9 +179,16 @@ pub fn read(
         if opts.since.map(|s| e.time < s).unwrap_or(false) || opts.until.map(|u| e.time > u).unwrap_or(false) {
             return true;
         }
-        if opts.timestamps {
-            let mut out = util::rfc3339(e.time).into_bytes();
-            out.push(b' ');
+        if opts.timestamps || opts.details {
+            let mut out = Vec::new();
+            if opts.timestamps {
+                out.extend_from_slice(util::rfc3339(e.time).as_bytes());
+                out.push(b' ');
+            }
+            if opts.details {
+                out.extend_from_slice(e.attrs.iter().map(|(k, v)| format!("{}={}", k, v)).collect::<Vec<_>>().join(",").as_bytes());
+                out.push(b' ');
+            }
             out.extend_from_slice(&e.log);
             sink(e, &out)
         } else {
@@ -240,7 +259,7 @@ mod tests {
         w.write(1, b"err\n");
         w.flush();
         let mut got = Vec::new();
-        let opts = ReadOpts { follow: false, tail: None, since: None, until: None, timestamps: false };
+        let opts = ReadOpts { follow: false, tail: None, since: None, until: None, timestamps: false, details: false };
         read(&p, &opts, || false, |e, d| {
             got.push((e.stream.clone(), String::from_utf8_lossy(d).to_string()));
             true
@@ -255,7 +274,7 @@ mod tests {
             ]
         );
         let mut tail = Vec::new();
-        let opts = ReadOpts { follow: false, tail: Some(1), since: None, until: None, timestamps: false };
+        let opts = ReadOpts { follow: false, tail: Some(1), since: None, until: None, timestamps: false, details: false };
         read(&p, &opts, || false, |_, d| {
             tail.push(String::from_utf8_lossy(d).to_string());
             true

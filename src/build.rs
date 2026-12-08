@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 pub struct BuildOpts {
     pub tags: Vec<String>,
     pub attest_names: Vec<String>,
+    pub provenance: Option<String>,
     pub dockerfile: Option<String>,
     pub build_args: Vec<String>,
     pub no_cache: bool,
@@ -1697,13 +1698,15 @@ pub fn build_with_output<'a>(opts: &'a BuildOpts, out: Box<dyn Write + 'a>) -> R
     cfg.created = cfg.history.iter().rev().find(|h| !h.empty_layer).and_then(|h| h.created.clone()).or_else(|| Some(util::rfc3339(util::now_nanos())));
     let bytes = serde_json::to_vec(&cfg)?;
     let id = image::register(&bytes, None, None)?;
-    let provenance = crate::transfer::Provenance {
+    let provenance = opts.provenance.clone().map(|mode| crate::transfer::Provenance {
+        mode,
+        args: opts.build_args.iter().map(|a| a.split_once('=').map(|(k, v)| (format!("build-arg:{}", k), v.to_string())).unwrap_or_else(|| (format!("build-arg:{}", a), String::new()))).chain(opts.labels.iter().map(|l| l.split_once('=').map(|(k, v)| (format!("label:{}", k), v.to_string())).unwrap_or_else(|| (format!("label:{}", l), String::new())))).chain(opts.target.iter().map(|t| ("target".to_string(), t.clone()))).collect(),
         names: opts.tags.iter().chain(&opts.attest_names).cloned().collect(),
         deps: std::mem::take(&mut b.deps),
         dockerfile: Path::new(&df_name).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_else(|| "Dockerfile".into()),
         started,
-    };
-    let shown = crate::transfer::seal_built_image(&id, &provenance)?;
+    });
+    let shown = crate::transfer::seal_built_image(&id, provenance.as_ref())?;
     for t in &opts.tags {
         image::tag(&id, t)?;
     }

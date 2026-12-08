@@ -965,7 +965,7 @@ pub fn push_to(name: &str, quiet: bool, out: &mut dyn Write) -> Result<()> {
     let mut reg = Registry::new(&r);
     let tag = r.tag.clone().unwrap_or_else(|| "latest".into());
     let variants = image::variants(name);
-    if variants.len() > 1 {
+    if variants.len() > 1 && !image::has_named_descriptor(name) {
         let ids: Vec<String> = variants.values().cloned().collect();
         for vid in &ids {
             let (mmt, manifest) = push_manifest(&mut reg, vid, quiet, out)?;
@@ -1009,6 +1009,8 @@ pub fn push_to(name: &str, quiet: bool, out: &mut dyn Write) -> Result<()> {
 }
 
 pub struct Provenance {
+    pub mode: String,
+    pub args: BTreeMap<String, String>,
     pub names: Vec<String>,
     pub deps: Vec<(String, String)>,
     pub dockerfile: String,
@@ -1035,6 +1037,10 @@ fn provenance_attestation(p: &Provenance, cfg: &image::ImageConfig, subject: &Va
         Some(v) => format!("linux/{}/{}", arch, v),
         None => format!("linux/{}", arch),
     };
+    let mut request = json!({"frontend": "dockerfile.v0", "locals": [{"name": "context"}, {"name": "dockerfile"}]});
+    if p.mode == "max" && !p.args.is_empty() {
+        request["args"] = json!(p.args);
+    }
     let statement = serde_json::to_vec(&json!({
         "_type": "https://in-toto.io/Statement/v1",
         "predicateType": "https://slsa.dev/provenance/v1",
@@ -1045,7 +1051,7 @@ fn provenance_attestation(p: &Provenance, cfg: &image::ImageConfig, subject: &Va
                 "resolvedDependencies": p.deps.iter().map(|(uri, d)| json!({"uri": uri, "digest": {"sha256": d}})).collect::<Vec<_>>(),
                 "externalParameters": {
                     "configSource": {"path": p.dockerfile},
-                    "request": {"frontend": "dockerfile.v0", "locals": [{"name": "context"}, {"name": "dockerfile"}]},
+                    "request": request,
                 },
                 "internalParameters": {"builderPlatform": host, "targetPlatform": platform},
             },
@@ -1110,7 +1116,7 @@ fn attestation_blobs(manifest: &[u8]) -> Vec<(String, Vec<u8>)> {
         .collect()
 }
 
-pub fn seal_built_image(id: &str, provenance: &Provenance) -> Result<String> {
+pub fn seal_built_image(id: &str, provenance: Option<&Provenance>) -> Result<String> {
     let img = image::load(id)?;
     for d in &img.config.rootfs.diff_ids {
         let _ = image::recover_layer_blob(d);
@@ -1131,6 +1137,11 @@ pub fn seal_built_image(id: &str, provenance: &Provenance) -> Result<String> {
         "layers": layers,
     }))?;
     let mdesc = json!({"mediaType": registry::MT_OCI_MANIFEST, "digest": image::store_blob(&manifest)?, "size": manifest.len(), "platform": platform_json(&img.config)});
+    let Some(provenance) = provenance else {
+        let top = json!({"mediaType": registry::MT_OCI_MANIFEST, "digest": mdesc["digest"], "size": mdesc["size"]});
+        image::set_descriptors(id, None, top, mdesc.clone(), image::SameDigest::Replace)?;
+        return Ok(mdesc["digest"].as_str().unwrap_or_default().to_string());
+    };
     let attestation = provenance_attestation(provenance, &img.config, &mdesc)?;
     let index = serde_json::to_vec(&json!({"schemaVersion": 2, "mediaType": registry::MT_OCI_INDEX, "manifests": [mdesc.clone(), attestation]}))?;
     let idigest = image::store_blob(&index)?;
@@ -1175,9 +1186,6 @@ fn append_attestations<W: Write>(b: &mut tar::Builder<W>, written: &mut Vec<Stri
 
 pub fn push_index_fallback(name: &str) -> Result<Option<Value>> {
     let Some(id) = image::resolve(name)? else { return Ok(None) };
-    if image::variants(name).len() > 1 {
-        return Ok(None);
-    }
     let img = image::load(&id)?.with_ref(name);
     let top = img.descriptor();
     if ![registry::MT_OCI_INDEX, registry::MT_DOCKER_LIST].contains(&top["mediaType"].as_str().unwrap_or_default()) || complete_index(&img).is_some() {

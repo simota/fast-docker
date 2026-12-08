@@ -1,4 +1,4 @@
-use super::{go_parse_bool, trim_newline, Sink};
+use super::{extra_attrs, go_parse_bool, trim_newline, Sink};
 use crate::container::Container;
 use crate::util;
 use anyhow::{anyhow, bail, Context, Result};
@@ -100,28 +100,6 @@ fn go_http_error(method: &str, url: &str, e: &ureq::Error) -> String {
         }
     }
     format!("{} \"{}\": {}", method, url, e)
-}
-
-fn extra_attrs(c: &Container, opts: &BTreeMap<String, String>) -> BTreeMap<String, String> {
-    let mut out = BTreeMap::new();
-    let keys = |k: &str| opts.get(k).map(|v| v.split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect::<Vec<_>>()).unwrap_or_default();
-    let regex = |k: &str| opts.get(k).and_then(|v| regex::Regex::new(v).ok());
-    let labels = keys("labels");
-    let label_re = regex("labels-regex");
-    for (k, v) in &c.spec.labels {
-        if labels.contains(k) || label_re.as_ref().is_some_and(|r| r.is_match(k)) {
-            out.insert(k.clone(), v.clone());
-        }
-    }
-    let envs = keys("env");
-    let env_re = regex("env-regex");
-    for e in &c.spec.env {
-        let (k, v) = e.split_once('=').unwrap_or((e, ""));
-        if envs.iter().any(|x| x == k) || env_re.as_ref().is_some_and(|r| r.is_match(k)) {
-            out.insert(k.to_string(), v.to_string());
-        }
-    }
-    out
 }
 
 fn go_io_error(e: &std::io::Error) -> String {

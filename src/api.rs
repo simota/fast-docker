@@ -888,6 +888,9 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
                 .filter(|i| image_time_filter(&filters, "before", i, |a, b| a < b) && image_time_filter(&filters, "since", i, |a, b| a > b))
                 .map(|i| {
                     let mut v = image_summary(i);
+                    if req.qbool("manifests") {
+                        v["Manifests"] = json!(manifest_summaries(i));
+                    }
                     if !refs.is_empty() {
                         v["RepoTags"] = json!(i.tags.iter().filter(|t| refs.iter().any(|r| ref_match(r, t))).collect::<Vec<_>>());
                         v["RepoDigests"] = json!(i.meta.repo_digests.iter().filter(|d| refs.iter().any(|r| ref_match(r, d.split('@').next().unwrap_or_default()))).collect::<Vec<_>>());
@@ -1317,6 +1320,82 @@ fn ref_match(pattern: &str, tag: &str) -> bool {
     crate::build::glob_match(pattern, tag) || crate::build::glob_match(&format!("{}:*", pattern), tag)
 }
 
+fn blob_size(digest: &str) -> Option<u64> {
+    image::read_blob(digest).ok().map(|b| b.len() as u64)
+}
+
+fn manifest_summaries(i: &image::Image) -> Vec<Value> {
+    let top = i.descriptor();
+    let entries: Vec<Value> = if [crate::registry::MT_OCI_INDEX, crate::registry::MT_DOCKER_LIST].contains(&top["mediaType"].as_str().unwrap_or_default()) {
+        top["digest"]
+            .as_str()
+            .and_then(|d| image::read_blob(d).ok())
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .and_then(|v| v["manifests"].as_array().cloned())
+            .unwrap_or_default()
+    } else {
+        let mut d = i.manifest_descriptor();
+        if let Some(o) = d.as_object_mut() {
+            o.remove("platform");
+        }
+        vec![d]
+    };
+    let containers = container::list_all().unwrap_or_default();
+    entries
+        .iter()
+        .map(|entry| {
+            let digest = entry["digest"].as_str().unwrap_or_default();
+            let manifest: Option<Value> = image::read_blob(digest).ok().and_then(|b| serde_json::from_slice(&b).ok());
+            let attestation = entry["annotations"]["vnd.docker.reference.type"] == "attestation-manifest";
+            let (mut content, mut unpacked, mut available, mut config_id) = (0u64, 0u64, false, None);
+            if let Some(m) = &manifest {
+                let cfg = m["config"]["digest"].as_str().unwrap_or_default().to_string();
+                let layers = m["layers"].as_array().cloned().unwrap_or_default();
+                let cfg_size = blob_size(&cfg);
+                let diff_ids: Vec<String> = image::load(&cfg).map(|img| img.config.rootfs.diff_ids).unwrap_or_default();
+                let unpacked_all = !attestation && !diff_ids.is_empty() && diff_ids.iter().all(|d| image::layer_dir(d).exists());
+                let layer_bytes: Vec<u64> = layers
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(n, l)| {
+                        let d = l["digest"].as_str()?;
+                        blob_size(d).or_else(|| diff_ids.get(n).and_then(|id| image::layer_blob_info(id)).filter(|b| b.digest == d).map(|b| b.size))
+                    })
+                    .collect();
+                available = cfg_size.is_some() && (layer_bytes.len() == layers.len() || unpacked_all);
+                if available {
+                    content = blob_size(digest).unwrap_or(0) + cfg_size.unwrap_or(0) + layer_bytes.iter().sum::<u64>();
+                    if unpacked_all {
+                        unpacked = diff_ids.iter().map(|d| image::layer_size(d)).sum();
+                        config_id = Some(cfg);
+                    }
+                }
+            }
+            let mut v = json!({
+                "ID": digest,
+                "Descriptor": entry,
+                "Available": available,
+                "Size": {"Content": content, "Total": content + unpacked},
+            });
+            if attestation {
+                v["Kind"] = json!("attestation");
+                v["AttestationData"] = json!({"For": entry["annotations"]["vnd.docker.reference.digest"]});
+            } else if entry["platform"]["os"] == "unknown" {
+                v["Kind"] = json!("unknown");
+            } else {
+                let users: Vec<&String> = containers.iter().filter(|c| config_id.as_deref() == Some(c.spec.image_id.as_str())).map(|c| &c.id).collect();
+                v["Kind"] = json!("image");
+                v["ImageData"] = json!({
+                    "Platform": entry.get("platform").cloned().unwrap_or_else(|| json!({"architecture": i.config.architecture, "os": i.config.os})),
+                    "Size": {"Unpacked": unpacked},
+                    "Containers": if users.is_empty() { Value::Null } else { json!(users) },
+                });
+            }
+            v
+        })
+        .collect()
+}
+
 fn image_summary(i: &image::Image) -> Value {
     let mut v = json!({
         "Id": i.display_id(),
@@ -1616,6 +1695,7 @@ fn stream_logs(conn: &mut Conn, req: &Request, c: &Container) -> Result<()> {
         since,
         until,
         timestamps: req.qbool("timestamps"),
+        details: req.qbool("details"),
     };
     let head = format!(
         "HTTP/1.1 200 OK\r\nApi-Version: {}\r\nContent-Type: {}\r\nConnection: close\r\n\r\n",
@@ -1663,7 +1743,7 @@ fn attach(conn: &mut Conn, req: &Request, c: &Container, st: &Shared) -> Result<
     crate::events::container("attach", c, &[]);
     conn.upgrade(req, ctype)?;
     if req.qbool("logs") {
-        let opts = logs::ReadOpts { follow: false, tail: None, since: None, until: None, timestamps: false };
+        let opts = logs::ReadOpts { follow: false, tail: None, since: None, until: None, timestamps: false, details: false };
         let mut out = conn.stream.try_clone()?;
         let tty = c.spec.tty;
         logs::read(&c.log_path(), &opts, || false, |e, data| {
@@ -1997,6 +2077,10 @@ impl Write for JsonLines<'_> {
     }
 }
 
+fn names_tag_or_digest(name: &str) -> bool {
+    name.contains('@') || name.rsplit('/').next().is_some_and(|last| last.contains(':'))
+}
+
 fn image_create(conn: &mut Conn, req: &Request) -> Result<()> {
     if let Some(src) = req.q("fromSrc") {
         let tmp = crate::transfer::tempfile_path::TempPath::new()?;
@@ -2028,10 +2112,25 @@ fn image_create(conn: &mut Conn, req: &Request) -> Result<()> {
     };
     let _ = conn.body(req);
     let platform = req.q("platform").filter(|p| !p.is_empty()).map(String::from);
+    let all_tags = req.q("tag").is_none_or(|t| t.is_empty()) && !names_tag_or_digest(from);
+    let names: Vec<String> = if all_tags {
+        let r = Reference::parse(from)?;
+        let mut tags = crate::registry::Registry::new(&r).list_tags().map_err(|e| anyhow::Error::new(HttpError(404, runtime::error_message(&e))))?;
+        tags.reverse();
+        tags.into_iter().map(|t| format!("{}:{}", from, t)).collect()
+    } else {
+        vec![name]
+    };
     let (result, started) = {
         let mut w = JsonLines { conn, key: "status", buf: Vec::new(), started: false };
-        let mut po = image::PullOutput { out: &mut w, quiet: false };
-        let r = image::pull(&name, platform.as_deref(), &mut po);
+        let mut r = Ok(String::new());
+        for n in &names {
+            let mut po = image::PullOutput { out: &mut w, quiet: false };
+            r = image::pull(n, platform.as_deref(), &mut po);
+            if r.is_err() {
+                break;
+            }
+        }
         (r, w.started)
     };
     match result {
@@ -2110,6 +2209,7 @@ fn image_routes(conn: &mut Conn, req: &Request, m: &str, rest: &[&str]) -> Resul
                 _ => repo.to_string(),
             };
             image::tag(&id, &target)?;
+            image::copy_descriptors(&name, &target)?;
             conn.empty(201)?;
         }
         ("GET", "history") => {
@@ -2130,26 +2230,55 @@ fn image_routes(conn: &mut Conn, req: &Request, m: &str, rest: &[&str]) -> Resul
             conn.json(200, &Value::Array(hist))?;
         }
         ("POST", "push") => {
-            let target = match req.q("tag") {
-                Some(t) if !t.is_empty() => format!("{}:{}", name, t),
-                _ => name.clone(),
-            };
-            let _ = conn.body(req);
-            let fallback = crate::transfer::push_index_fallback(&target)?;
-            conn.start_stream("application/json")?;
-            let res = capture_stdout(|| crate::transfer::push(&target, false));
-            match res {
-                Ok(out) => {
-                    for (i, l) in out.lines().enumerate() {
-                        let _ = conn.chunk(format!("{}\r\n", json!({"status": l})).as_bytes());
-                        if let (0, Some(aux)) = (i, &fallback) {
-                            let _ = conn.chunk(format!("{}\r\n", json!({"progressDetail": {}, "aux": aux})).as_bytes());
-                        }
+            let explicit_tag = req.q("tag").filter(|t| !t.is_empty());
+            let parsed = Reference::parse(&name)?;
+            let targets: Vec<String> = match explicit_tag {
+                Some(t) => vec![format!("{}:{}", name, t)],
+                None if !names_tag_or_digest(&name) => {
+                    let repo = parsed.full_name();
+                    let mut tags: Vec<String> = image::list()?
+                        .iter()
+                        .flat_map(|i| i.tags.clone())
+                        .filter_map(|k| k.rsplit_once(':').filter(|(r, _)| *r == repo).map(|(_, t)| t.to_string()))
+                        .collect();
+                    tags.sort();
+                    tags.dedup();
+                    if tags.is_empty() {
+                        vec![name.clone()]
+                    } else {
+                        tags.into_iter().map(|t| format!("{}:{}", name, t)).collect()
                     }
                 }
-                Err(e) => {
-                    let msg = runtime::error_message(&e);
-                    let _ = conn.chunk(format!("{}\r\n", json!({"errorDetail": {"message": msg}, "error": msg})).as_bytes());
+                None => vec![name.clone()],
+            };
+            let _ = conn.body(req);
+            let fallbacks = targets.iter().map(|t| crate::transfer::push_index_fallback(t)).collect::<Result<Vec<_>>>()?;
+            conn.start_stream("application/json")?;
+            for (n, (target, fallback)) in targets.iter().zip(fallbacks).enumerate() {
+                match capture_stdout(|| crate::transfer::push(target, false)) {
+                    Ok(out) => {
+                        for (i, l) in out.lines().enumerate() {
+                            if i == 0 && n > 0 && l.starts_with("The push refers to repository") {
+                                if let Some(aux) = &fallback {
+                                    let _ = conn.chunk(format!("{}\r\n", json!({"progressDetail": {}, "aux": aux})).as_bytes());
+                                }
+                                continue;
+                            }
+                            let msg = match l.split_once(": ").filter(|(id, st)| id.len() == 12 && id.chars().all(|c| c.is_ascii_hexdigit()) && matches!(*st, "Pushed" | "Layer already exists")) {
+                                Some((id, st)) => json!({"status": st, "progressDetail": {}, "id": id}),
+                                None => json!({"status": l}),
+                            };
+                            let _ = conn.chunk(format!("{}\r\n", msg).as_bytes());
+                            if let (0, 0, Some(aux)) = (n, i, &fallback) {
+                                let _ = conn.chunk(format!("{}\r\n", json!({"progressDetail": {}, "aux": aux})).as_bytes());
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        let msg = runtime::error_message(&e);
+                        let _ = conn.chunk(format!("{}\r\n", json!({"errorDetail": {"message": msg}, "error": msg})).as_bytes());
+                        break;
+                    }
                 }
             }
             conn.end_stream()?;
@@ -2335,6 +2464,7 @@ fn build(conn: &mut Conn, req: &Request) -> Result<()> {
     let opts = crate::build::BuildOpts {
         tags,
         attest_names: vec![],
+        provenance: None,
         dockerfile: df,
         build_args,
         no_cache: req.qbool("nocache"),

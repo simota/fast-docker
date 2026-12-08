@@ -238,6 +238,13 @@ impl Registry {
         bail!("unauthorized")
     }
 
+    pub fn list_tags(&mut self) -> Result<Vec<String>> {
+        let url = self.url("tags/list");
+        let resp = self.send("GET", &url, &[], None, "pull")?;
+        let v: serde_json::Value = resp.into_json()?;
+        Ok(v["tags"].as_array().into_iter().flatten().filter_map(|t| t.as_str().map(String::from)).collect())
+    }
+
     pub fn get_manifest(&mut self, reference: &str) -> Result<(Vec<u8>, String, String)> {
         let accept = [MT_OCI_INDEX, MT_DOCKER_LIST, MT_OCI_MANIFEST, MT_DOCKER_MANIFEST].join(", ");
         let url = self.url(&format!("manifests/{}", reference));

@@ -1401,7 +1401,7 @@ pub fn print_inspect(items: &[Value], fmt: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-fn cmd_logs(name: &str, follow: bool, tail: Option<String>, timestamps: bool, since: Option<String>, until: Option<String>) -> Result<i32> {
+fn cmd_logs(name: &str, follow: bool, tail: Option<String>, timestamps: bool, details: bool, since: Option<String>, until: Option<String>) -> Result<i32> {
     let c = container::find(name)?;
     if c.spec.log_driver == "none" {
         bail!("configured logging driver does not support reading");
@@ -1430,6 +1430,7 @@ fn cmd_logs(name: &str, follow: bool, tail: Option<String>, timestamps: bool, si
         since: since.as_deref().and_then(parse_time),
         until: until.as_deref().and_then(parse_time),
         timestamps,
+        details,
     };
     let id = c.id.clone();
     let stdout = std::io::stdout();
@@ -2347,7 +2348,7 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
             Ok(())
         }),
         Cmd::Ps { all, quiet, no_trunc, latest, last, size, filter, format } => cmd_ps(all, quiet, no_trunc, latest, last, size, filter, format),
-        Cmd::Logs { follow, tail, timestamps, since, until, container, .. } => cmd_logs(&container, follow, tail, timestamps, since, until),
+        Cmd::Logs { follow, tail, timestamps, details, since, until, container } => cmd_logs(&container, follow, tail, timestamps, details, since, until),
         Cmd::Exec { detach, interactive, tty, env, env_file, user, workdir, privileged, container, cmd, .. } => {
             let c = container::find(&container)?;
             let mut e = Vec::new();
@@ -2402,6 +2403,7 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
         Cmd::Tag { source, target } => {
             let id = image::resolve(&source)?.ok_or_else(|| anyhow!("No such image: {}", source))?;
             image::tag(&id, &target)?;
+            image::copy_descriptors(&source, &target)?;
             Ok(0)
         }
         Cmd::Version { format } => cmd_version(format),
@@ -2493,7 +2495,7 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
                 return crate::frontend::cli_call(&call, &context, file.as_deref(), target.as_deref(), &build_arg);
             }
             let named_contexts = build_context.iter().map(|c| crate::build::parse_named_context(c)).collect::<Result<Vec<_>>>()?;
-            let opts = crate::build::BuildOpts { tags: tag, attest_names: vec![], dockerfile: file, build_args: build_arg, no_cache, quiet, target, labels: label, platform, pull, context, secrets: secret, ssh, session: None, named_contexts, extra_hosts: add_host };
+            let opts = crate::build::BuildOpts { tags: tag, attest_names: vec![], provenance: Some("min".into()), dockerfile: file, build_args: build_arg, no_cache, quiet, target, labels: label, platform, pull, context, secrets: secret, ssh, session: None, named_contexts, extra_hosts: add_host };
             let id = crate::build::build(&opts)?;
             if quiet {
                 println!("{}", crate::image::load(&id)?.display_id());

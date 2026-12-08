@@ -175,7 +175,7 @@ pub fn supervise(id: &str, attach: Option<AttachIo>, result_fd: RawFd, wait_clie
             return Ok(());
         }
     };
-    let mut log = LogWriter::open_rotating(&c.log_path(), c.spec.log_driver != "none", max_size, max_file).with_sink(sink);
+    let mut log = LogWriter::open_rotating(&c.log_path(), c.spec.log_driver != "none", max_size, max_file).with_sink(sink).with_attrs(&crate::logdrivers::extra_attrs(&c, &c.spec.log_opts));
     let mut ports = c.spec.ports.clone();
     let listeners = match network::bind_ports(&mut ports) {
         Ok(l) => l,
