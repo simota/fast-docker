@@ -895,8 +895,14 @@ fn load_index_descriptors(dir: &Path) -> Result<()> {
                 }
             }
         }
-        let key = Reference::parse(name)?.tagged_key();
-        image::set_descriptors(&id, key, e, manifest_descriptor, image::SameDigest::Replace)?;
+        let parsed = Reference::parse(name)?;
+        for (k, repo) in e["annotations"].as_object().into_iter().flatten() {
+            if let (Some(registry), Some(repo)) = (k.strip_prefix("containerd.io/distribution.source."), repo.as_str()) {
+                let source = Reference::parse(&format!("{}/{}", registry, repo))?;
+                image::register(&image::read_blob(&id)?, Some(format!("{}@{}", source.familiar_name(), e["digest"].as_str().unwrap_or_default())), None)?;
+            }
+        }
+        image::set_descriptors(&id, parsed.tagged_key(), e, manifest_descriptor, image::SameDigest::Replace)?;
     }
     Ok(())
 }
@@ -938,6 +944,8 @@ fn load_index_variants(dir: &Path) -> Result<()> {
                 continue;
             }
             let id = load_manifest_blob(dir, md)?;
+            image::store_blob(&fs::read(dir.join("blobs/sha256").join(md.trim_start_matches("sha256:")))?)?;
+            image::set_descriptors(&id, None, e.clone(), m.clone(), image::SameDigest::Replace)?;
             variants.insert(image::platform_string(&image::load(&id)?.config), id);
         }
         if variants.len() < 2 {
