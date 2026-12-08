@@ -6,6 +6,7 @@ Commands
 - Install (Linux): `make install` (`PREFIX`, default `/usr/local`; `DESTDIR` for staging), `make uninstall`
 - Install (macOS, Apple Silicon; needs `zig` and `rustup target add aarch64-unknown-linux-musl`): `make install`; then `fdock machine start|stop|status|rm` (`--cpus`, `--memory` MiB), Docker API at `unix://$HOME/.fdock/docker.sock`
 - macOS E2E: `tests/e2e_macos.sh`
+- Compose: `fdock compose ...`; differential check against docker compose on the same engine (inside `scripts/dev.sh bash`, with `fdock system service --socket /var/run/docker.sock` running): `tests/compat/compose_diff.py [CASE...]`
 - Unit tests: `scripts/dev.sh cargo test --release`
 - E2E suites (inside `scripts/dev.sh bash`): `tests/e2e.sh`, `tests/e2e_build.sh`, `tests/e2e_api.sh`, `tests/e2e_net.sh`, `tests/e2e_checkpoint.sh` (needs `criu`), `tests/e2e_plugin.sh` (needs `python3`; fixtures in `tests/plugin/`), `tests/e2e_buildkit.sh` (needs the `docker-buildx` CLI plugin), `tests/e2e_swarm.sh` (drives swarm through `docker-cli`), `tests/e2e_swarm_multi.sh` (nodes in network namespaces; external CA fixture in `tests/swarm/`), `tests/compat/diff.py REF_DOCKER_HOST FDOCK_DOCKER_HOST` (runs the same docker CLI cases against a reference Docker engine and fdock and diffs normalized output), `tests/e2e_rootless.sh` (run as a non-root user with `/etc/subuid` entries, `uidmap` and `slirp4netns`)
 - Benchmark: `N=20 scripts/bench.sh fdock` / `N=20 scripts/bench.sh docker`
@@ -31,6 +32,7 @@ Source map
 - `src/swarm_ca.rs` — swarm root CA, node certificates, join token fingerprints
 - `src/swarm_cli.rs` — `swarm`, `node`, `service`, `secret`, `config` subcommands
 - `src/stack.rs` — `stack deploy/ls/ps/services/rm` (compose file → swarm specs)
+- `src/compose.rs` — `compose` (project loading, interpolation, Engine API client over an in-process socketpair)
 - `src/plugins.rs`, `src/managed.rs` — plugin protocol client (VolumeDriver, NetworkDriver, IpamDriver, authz) and managed plugins (`plugin install/create/enable`)
 - `src/rootless.rs` — rootless mode (user namespace pause process, slirp4netns)
 - `src/events.rs` — event log for `events` / `GET /events`

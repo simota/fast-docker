@@ -375,6 +375,43 @@ pub fn serve_with(path: &str, authz: Vec<String>) -> Result<i32> {
     serve(path)
 }
 
+fn server_state() -> Shared {
+    static STATE: std::sync::OnceLock<Shared> = std::sync::OnceLock::new();
+    STATE
+        .get_or_init(|| {
+            unsafe {
+                libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+                libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0);
+            }
+            std::thread::spawn(|| loop {
+                std::thread::sleep(Duration::from_secs(2));
+                unsafe {
+                    let mut st = 0;
+                    while libc::waitpid(-1, &mut st, libc::WNOHANG | libc::__WALL) > 0 {}
+                }
+            });
+            Arc::new(State::default())
+        })
+        .clone()
+}
+
+fn serve_stream(s: UnixStream, st: Shared) {
+    std::thread::spawn(move || {
+        let reader = match s.try_clone() {
+            Ok(r) => BufReader::new(r),
+            Err(_) => return,
+        };
+        let mut conn = Conn { reader, stream: s, body_used: false, pre: None };
+        let _ = handle_conn(&mut conn, &st);
+    });
+}
+
+pub fn connect_in_process() -> Result<UnixStream> {
+    let (client, server) = UnixStream::pair().context("socketpair")?;
+    serve_stream(server, server_state());
+    Ok(client)
+}
+
 pub fn serve(path: &str) -> Result<i32> {
     let path = path.trim_start_matches("unix://");
     let _ = std::fs::remove_file(path);
@@ -382,33 +419,10 @@ pub fn serve(path: &str) -> Result<i32> {
         std::fs::create_dir_all(p)?;
     }
     let listener = UnixListener::bind(path).with_context(|| format!("listen on {}", path))?;
-    unsafe {
-        libc::signal(libc::SIGPIPE, libc::SIG_IGN);
-        libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0);
-    }
-    std::thread::spawn(|| loop {
-        std::thread::sleep(Duration::from_secs(2));
-        unsafe {
-            let mut st = 0;
-            while libc::waitpid(-1, &mut st, libc::WNOHANG | libc::__WALL) > 0 {}
-        }
-    });
+    let state = server_state();
     eprintln!("fdock API listening on unix://{}", path);
-    let state: Shared = Arc::new(State::default());
-    for s in listener.incoming() {
-        let s = match s {
-            Ok(s) => s,
-            Err(_) => continue,
-        };
-        let st = state.clone();
-        std::thread::spawn(move || {
-            let reader = match s.try_clone() {
-                Ok(r) => BufReader::new(r),
-                Err(_) => return,
-            };
-            let mut conn = Conn { reader, stream: s, body_used: false, pre: None };
-            let _ = handle_conn(&mut conn, &st);
-        });
+    for s in listener.incoming().flatten() {
+        serve_stream(s, state.clone());
     }
     Ok(0)
 }

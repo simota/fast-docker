@@ -829,6 +829,7 @@ enum Cmd {
     Config(crate::swarm_cli::SecretCmd),
     #[command(subcommand)]
     Stack(crate::stack::StackCmd),
+    Compose(crate::compose::ComposeArgs),
     #[command(subcommand)]
     Network(NetworkCmd),
     #[command(subcommand)]
@@ -1100,7 +1101,7 @@ bail!("invalid restart policy: unknown policy '{}'; use one of 'no', 'always', '
 
 static PROXY_PID: AtomicI32 = AtomicI32::new(0);
 
-fn run_attached(c: &Container, stdin: bool, sig_proxy: bool) -> Result<i32> {
+pub(crate) fn run_attached(c: &Container, stdin: bool, sig_proxy: bool) -> Result<i32> {
     let tty = c.spec.tty;
     let raw = if tty && stdin { crate::tty::RawMode::enable(0) } else { None };
     let mut h = shim::spawn(&c.id, Some(shim::AttachIo { stdin, tty }), 0, None)?;
@@ -2554,6 +2555,7 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
         Cmd::Secret(c) => crate::swarm_cli::cmd_secret("secrets", c),
         Cmd::Config(c) => crate::swarm_cli::cmd_secret("configs", c),
         Cmd::Stack(c) => crate::stack::cmd_stack(c),
+        Cmd::Compose(a) => Ok(crate::compose::main(a)),
         Cmd::Network(n) => cmd_network(n),
         Cmd::Volume(v) => cmd_volume(v),
         Cmd::System(s) => cmd_system(s),
