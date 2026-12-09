@@ -1,5 +1,6 @@
 use crate::container::{self, Container};
 use crate::exec::{self, ExecOpts};
+use crate::filters;
 use crate::format;
 use crate::image::{self, PullOutput};
 use crate::inspect;
@@ -13,7 +14,7 @@ use crate::util;
 use anyhow::{anyhow, bail, Context, Result};
 use clap::{ArgAction, Args, Parser, Subcommand};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io::Write;
 use std::sync::atomic::{AtomicI32, Ordering};
 
@@ -106,6 +107,28 @@ pub struct CreateArgs {
     pub cpu_period: Option<i64>,
     #[arg(long = "cpuset-cpus")]
     pub cpuset_cpus: Option<String>,
+    #[arg(long = "cpuset-mems")]
+    pub cpuset_mems: Option<String>,
+    #[arg(long = "blkio-weight")]
+    pub blkio_weight: Option<u16>,
+    #[arg(long = "blkio-weight-device")]
+    pub blkio_weight_device: Vec<String>,
+    #[arg(long = "device-read-bps")]
+    pub device_read_bps: Vec<String>,
+    #[arg(long = "device-write-bps")]
+    pub device_write_bps: Vec<String>,
+    #[arg(long = "device-read-iops")]
+    pub device_read_iops: Vec<String>,
+    #[arg(long = "device-write-iops")]
+    pub device_write_iops: Vec<String>,
+    #[arg(long = "device-cgroup-rule")]
+    pub device_cgroup_rule: Vec<String>,
+    #[arg(long = "memory-swappiness")]
+    pub memory_swappiness: Option<i64>,
+    #[arg(long = "annotation")]
+    pub annotation: Vec<String>,
+    #[arg(long = "link-local-ip")]
+    pub link_local_ip: Vec<String>,
     #[arg(long = "pids-limit")]
     pub pids_limit: Option<i64>,
     #[arg(long = "oom-score-adj")]
@@ -921,24 +944,43 @@ pub fn main() -> i32 {
             return code;
         }
     };
-    let is_run = matches!(cli.cmd, Cmd::Run(_) | Cmd::Create(_));
+    // `run` and `create` frame errors like the docker CLI: flag errors found
+    // before contacting the daemon get a usage hint and exit 125; daemon errors
+    // do too for `run`, while `create` prints them plainly and exits 1.
+    let subcmd = match cli.cmd {
+        Cmd::Run(_) => Some("run"),
+        Cmd::Create(_) => Some("create"),
+        _ => None,
+    };
     ops::restore_after_boot();
     let _ = crate::swarm::ensure_daemon();
     match dispatch(cli.cmd) {
         Ok(code) => code,
         Err(e) => {
-            let code = if is_run { runtime::exit_code_of(&e) } else { 1 };
             let msg = runtime::error_message(&e);
+            let usage_hint = |sub: &str| eprintln!("\nRun '{} {} --help' for more information", prog(), sub);
             if e.downcast_ref::<Reported>().is_some() {
+                if subcmd.is_some() { runtime::exit_code_of(&e) } else { 1 }
             } else if e.downcast_ref::<ClientError>().is_some() {
-                eprintln!("{}", msg);
-            } else if is_run {
+                match subcmd {
+                    Some(sub) => {
+                        eprintln!("{}: {}", prog(), msg);
+                        usage_hint(sub);
+                        125
+                    }
+                    None => {
+                        eprintln!("{}", msg);
+                        1
+                    }
+                }
+            } else if subcmd == Some("run") {
                 eprintln!("{}: Error response from daemon: {}", prog(), msg);
-                eprintln!("\nRun '{} run --help' for more information", prog());
+                usage_hint("run");
+                runtime::exit_code_of(&e)
             } else {
                 eprintln!("Error response from daemon: {}", msg);
+                1
             }
-            code
         }
     }
 }
@@ -1010,6 +1052,11 @@ pub fn create_opts(a: &CreateArgs) -> Result<CreateOpts> {
     o.name = a.name.clone();
     o.pull = a.pull.clone();
     o.platform = a.platform.clone();
+    o.runtime = a.runtime.clone().unwrap_or_default();
+    // The docker CLI always sends OomKillDisable and sends MemorySwappiness
+    // only when set (its -1 default means unset).
+    o.oom_kill_disable = Some(a.oom_kill_disable);
+    o.memory_swappiness = a.memory_swappiness.filter(|v| *v != -1);
     let s = &mut o.spec;
     s.tty = a.tty;
     s.open_stdin = a.interactive;
@@ -1040,22 +1087,30 @@ pub fn create_opts(a: &CreateArgs) -> Result<CreateOpts> {
     s.cpu_quota = a.cpu_quota.unwrap_or(0);
     s.cpu_period = a.cpu_period.unwrap_or(0);
     s.cpuset_cpus = a.cpuset_cpus.clone().unwrap_or_default();
+    s.cpuset_mems = a.cpuset_mems.clone().unwrap_or_default();
+    s.blkio_weight = a.blkio_weight.unwrap_or(0);
+    s.blkio_weight_device = a.blkio_weight_device.iter().map(|d| parse_weight_device(d)).collect::<Result<_>>()?;
+    s.blkio_read_bps = a.device_read_bps.iter().map(|d| parse_throttle_device(d, true)).collect::<Result<_>>()?;
+    s.blkio_write_bps = a.device_write_bps.iter().map(|d| parse_throttle_device(d, true)).collect::<Result<_>>()?;
+    s.blkio_read_iops = a.device_read_iops.iter().map(|d| parse_throttle_device(d, false)).collect::<Result<_>>()?;
+    s.blkio_write_iops = a.device_write_iops.iter().map(|d| parse_throttle_device(d, false)).collect::<Result<_>>()?;
+    s.device_cgroup_rules = a.device_cgroup_rule.iter().map(|r| validate_device_cgroup_rule(r)).collect::<Result<_>>()?;
+    s.annotations = parse_labels(&a.annotation);
+    s.link_local_ips = a.link_local_ip.clone();
     s.cgroup_parent = a.cgroup_parent.clone().unwrap_or_default();
     s.cgroupns_mode = a.cgroupns.clone().unwrap_or_default();
     s.pids_limit = a.pids_limit.unwrap_or(0);
     s.oom_score_adj = a.oom_score_adj.unwrap_or(0);
     s.privileged = a.privileged;
-    s.cap_add = a.cap_add.clone();
-    s.cap_drop = a.cap_drop.clone();
+    (s.cap_add, s.cap_drop) = effective_caps(&a.cap_add, &a.cap_drop);
     s.security_opt = a.security_opt.clone();
     s.read_only = a.read_only;
     if let Some(r) = &a.restart {
         let (name, max) = r.split_once(':').unwrap_or((r, "0"));
-        if !["no", "always", "unless-stopped", "on-failure"].contains(&name) {
-bail!("invalid restart policy: unknown policy '{}'; use one of 'no', 'always', 'on-failure', or 'unless-stopped'", name);
-        }
+        // The docker CLI refuses this before asking the daemon; the daemon-side
+        // checks (including the policy name) are in `ops::validate_create`.
         if a.rm && name != "no" {
-            bail!("Conflicting options: --restart and --rm");
+            return Err(client_err("conflicting options: cannot specify both --restart and --rm"));
         }
         s.restart_policy = name.into();
         s.restart_max = max.parse().unwrap_or(0);
@@ -1099,6 +1154,59 @@ bail!("invalid restart policy: unknown policy '{}'; use one of 'no', 'always', '
     Ok(o)
 }
 
+/// Capability flags as the docker CLI (29) sends them: upper-cased, with a
+/// `CAP_` prefix unless `ALL`, de-duplicated and sorted. It does not trim, let
+/// `ALL` override the rest or cancel a capability both added and dropped.
+fn effective_caps(add: &[String], drop: &[String]) -> (Vec<String>, Vec<String>) {
+    let norm = |list: &[String]| -> Vec<String> {
+        let set: std::collections::BTreeSet<String> = list
+            .iter()
+            .map(|c| c.to_uppercase())
+            .map(|c| if c == "ALL" || c.starts_with("CAP_") { c } else { format!("CAP_{}", c) })
+            .collect();
+        set.into_iter().collect()
+    };
+    (norm(add), norm(drop))
+}
+
+fn split_device(spec: &str) -> Result<(&str, &str)> {
+    let (path, val) = spec.split_once(':').ok_or_else(|| client_err(format!("bad format: {}", spec)))?;
+    if !path.starts_with("/dev/") {
+        return Err(client_err(format!("bad format for device path: {}", spec)));
+    }
+    Ok((path, val))
+}
+
+/// `--blkio-weight-device /dev/sda:200`
+fn parse_weight_device(spec: &str) -> Result<Value> {
+    let (path, w) = split_device(spec)?;
+    match w.parse::<u16>() {
+        Ok(w) if w == 0 || (10..=1000).contains(&w) => Ok(json!({"Path": path, "Weight": w})),
+        _ => Err(client_err(format!("invalid weight for device: {}", spec))),
+    }
+}
+
+/// `--device-read-bps /dev/sda:1mb` (`bytes`) or `--device-read-iops /dev/sda:1000`.
+fn parse_throttle_device(spec: &str, bytes: bool) -> Result<Value> {
+    let (path, rate) = split_device(spec)?;
+    let parsed = if bytes { util::parse_bytes(rate).ok().and_then(|r| u64::try_from(r).ok()) } else { rate.parse::<u64>().ok() };
+    match parsed {
+        Some(r) => Ok(json!({"Path": path, "Rate": r})),
+        None if bytes => Err(client_err(format!("invalid rate for device: {}. The correct format is <device-path>:<number>[<unit>]. Number must be a positive integer. Unit is optional and can be kb, mb, or gb", spec))),
+        None => Err(client_err(format!("invalid rate for device: {}. The correct format is <device-path>:<number>. Number must be a positive integer", spec))),
+    }
+}
+
+/// `--device-cgroup-rule 'c 1:3 rwm'`
+fn validate_device_cgroup_rule(rule: &str) -> Result<String> {
+    let ok = regex::Regex::new(r"^([acb]) ([0-9]+|\*):([0-9]+|\*) ([rwm]{1,3})$").map(|re| re.is_match(rule)).unwrap_or(false);
+    if ok {
+        Ok(rule.to_string())
+    } else {
+        Err(client_err(format!("invalid device cgroup format '{}'", rule)))
+    }
+}
+
 static PROXY_PID: AtomicI32 = AtomicI32::new(0);
 
 pub(crate) fn run_attached(c: &Container, stdin: bool, sig_proxy: bool) -> Result<i32> {
@@ -1131,7 +1239,11 @@ pub(crate) fn run_attached(c: &Container, stdin: bool, sig_proxy: bool) -> Resul
 fn cmd_run(a: CreateArgs, start: bool) -> Result<i32> {
     let opts = create_opts(&a)?;
     let mut stderr = std::io::stderr();
+    let warnings = ops::create_warnings(&opts);
     let c = ops::create(opts, &mut stderr)?;
+    for w in warnings {
+        eprintln!("WARNING: {}", w);
+    }
     if let Some(f) = &a.cidfile {
         std::fs::write(f, &c.id)?;
     }
@@ -1190,28 +1302,6 @@ fn ps_row(c: &Container, no_trunc: bool) -> Value {
     })
 }
 
-fn container_matches(c: &Container, filters: &[String]) -> bool {
-    filters.iter().all(|f| {
-        let (k, v) = f.split_once('=').unwrap_or((f, ""));
-        match k {
-            "status" => c.state.status == v || (v == "paused" && c.state.paused),
-            "name" => util::filter_regex_match(v, &c.name) || util::filter_regex_match(v, &format!("/{}", c.name)),
-            "id" => c.id.starts_with(v),
-            "label" => match v.split_once('=') {
-                Some((lk, lv)) => c.spec.labels.get(lk).map(|x| x == lv).unwrap_or(false),
-                None => c.spec.labels.contains_key(v),
-            },
-            "ancestor" => c.spec.image == v || c.spec.image_id.contains(v) || image::resolve(v).ok().flatten().as_deref() == Some(&c.spec.image_id),
-            "exited" => c.state.status == "exited" && c.state.exit_code.to_string() == v,
-            "network" => c.on_network(v),
-            "volume" => c.spec.mounts.iter().any(|m| m.name == v || m.destination == v),
-            "before" => container::find(v).is_ok_and(|r| c.created < r.created),
-            "since" => container::find(v).is_ok_and(|r| c.created > r.created),
-            _ => true,
-        }
-    })
-}
-
 const PS_HEADERS: [(&str, &str); 14] = [
     ("ID", "CONTAINER ID"),
     ("Image", "IMAGE"),
@@ -1231,11 +1321,12 @@ const PS_HEADERS: [(&str, &str); 14] = [
 
 #[allow(clippy::too_many_arguments)]
 fn cmd_ps(all: bool, quiet: bool, no_trunc: bool, latest: bool, last: Option<usize>, size: bool, filter: Vec<String>, fmt: Option<String>) -> Result<i32> {
+    let filter = filters::ContainerFilter::compile(filters::Filters::from_cli(&filter)?)?;
     let mut list: Vec<Container> = container::list_all()?
         .into_iter()
         .filter(|c| !crate::managed::is_internal(c))
         .filter(|c| all || latest || last.is_some() || c.running() || c.state.status == "restarting")
-        .filter(|c| container_matches(c, &filter))
+        .filter(|c| filter.matches(c))
         .collect();
     if latest {
         list.truncate(1);
@@ -1262,9 +1353,9 @@ fn cmd_ps(all: bool, quiet: bool, no_trunc: bool, latest: bool, last: Option<usi
 }
 
 fn image_rows(all_tags: bool, no_trunc: bool, digests: bool, repo: Option<&str>, filters: &[String]) -> Result<Vec<Value>> {
+    let filter = filters::ImageFilter::compile(filters::Filters::from_cli(filters)?)?;
     let mut rows = Vec::new();
-    let dangling_only = filters.iter().any(|f| f == "dangling=true");
-    for img in image::list()?.into_iter().filter(|i| i.listed()) {
+    for img in image::list()?.into_iter().filter(|i| i.listed() && filter.matches(i)) {
         let id = if no_trunc { img.display_id().to_string() } else { img.short_id().to_string() };
         let created = img.created_nanos();
         let size = util::human_size(img.meta.size);
@@ -1280,7 +1371,7 @@ fn image_rows(all_tags: bool, no_trunc: bool, digests: bool, repo: Option<&str>,
             entries.push(("<none>".into(), "<none>".into()));
         }
         for (r, t) in entries {
-            if dangling_only && r != "<none>" {
+            if filter.has_reference() && !filter.reference_match(&format!("{}:{}", r, t)) {
                 continue;
             }
             if let Some(want) = repo {
@@ -2063,18 +2154,11 @@ fn cmd_network(cmd: NetworkCmd) -> Result<i32> {
             Ok(0)
         }
         NetworkCmd::Ls { quiet, format: fmt, filter, no_trunc } => {
+            let filter = filters::NetworkFilter::compile(filters::Filters::from_cli(&filter)?)?;
+            let used: HashSet<String> = container::list_all()?.into_iter().flat_map(|c| c.network_names()).collect();
             let rows: Vec<Value> = network::list()?
                 .into_iter()
-                .filter(|n| filter.iter().all(|f| {
-                    let (k, v) = f.split_once('=').unwrap_or((f, ""));
-                    match k {
-                        "name" => util::filter_regex_match(v, &n.name),
-                        "driver" => n.driver == v,
-                        "id" => n.id.starts_with(v),
-                        "label" => n.labels.contains_key(v.split('=').next().unwrap_or(v)),
-                        _ => true,
-                    }
-                }))
+                .filter(|n| filter.matches(n, &used))
                 .map(|n| json!({
                     "ID": if no_trunc { n.id.clone() } else { n.id[..12].to_string() },
                     "Name": n.name, "Driver": n.driver, "Scope": n.scope(), "IPv6": "false", "Internal": n.internal.to_string(),
@@ -2132,15 +2216,7 @@ fn cmd_network(cmd: NetworkCmd) -> Result<i32> {
             Ok(0)
         }
         NetworkCmd::Prune { filter, .. } => {
-            let pf = ops::PruneFilter::from_args(&filter)?;
-            let used: Vec<String> = container::list_all()?.into_iter().flat_map(|c| c.network_names()).collect();
-            let mut removed = Vec::new();
-            for n in network::list()? {
-                if n.is_user_defined() && n.name != "host" && n.name != "none" && !used.contains(&n.name) && pf.matches(&n.labels, n.created) {
-                    network::remove(&n.name)?;
-                    removed.push(n.name);
-                }
-            }
+            let removed = ops::prune_networks(&prune_filter(&filter)?)?;
             if !removed.is_empty() {
                 println!("Deleted Networks:\n{}", removed.join("\n"));
             }
@@ -2158,17 +2234,10 @@ fn cmd_volume(cmd: VolumeCmd) -> Result<i32> {
             Ok(0)
         }
         VolumeCmd::Ls { quiet, format: fmt, filter } => {
+            let filter = filters::VolumeFilter::compile(filters::Filters::from_cli(&filter)?)?;
             let rows: Vec<Value> = ops::list_volumes()
                 .into_iter()
-                .filter(|v| filter.iter().all(|f| {
-                    let (k, val) = f.split_once('=').unwrap_or((f, ""));
-                    match k {
-                        "name" => util::filter_regex_match(val, &v.name),
-                        "dangling" => (val == "true") == ops::volume_in_use(&v.name).is_none(),
-                        "label" => v.labels.contains_key(val.split('=').next().unwrap_or(val)),
-                        _ => true,
-                    }
-                }))
+                .filter(|v| filter.matches(v, |n| ops::volume_in_use(n).is_some()))
                 .map(|v| json!({"Driver": v.driver, "Name": v.name, "Mountpoint": ops::volume_mountpoint(&v), "Scope": "local", "Labels": v.labels.iter().map(|(k, x)| format!("{}={}", k, x)).collect::<Vec<_>>().join(",")}))
                 .collect();
             if quiet {
@@ -2211,16 +2280,7 @@ fn cmd_volume(cmd: VolumeCmd) -> Result<i32> {
             Ok(code)
         }
         VolumeCmd::Prune { all, filter, .. } => {
-            let pf = ops::PruneFilter::from_args(&filter)?;
-            let mut freed = 0;
-            let mut removed = Vec::new();
-            for v in ops::list_volumes() {
-                if (all || v.anonymous) && pf.labels_match(&v.labels) && ops::volume_in_use(&v.name).is_none() {
-                    freed += util::dir_size(&ops::volumes_root().join(&v.name));
-                    ops::remove_volume(&v.name, false)?;
-                    removed.push(v.name);
-                }
-            }
+            let (removed, freed) = ops::prune_volumes(all, &prune_filter(&filter)?)?;
             if !removed.is_empty() {
                 println!("Deleted Volumes:\n{}\n", removed.join("\n"));
             }
@@ -2230,57 +2290,32 @@ fn cmd_volume(cmd: VolumeCmd) -> Result<i32> {
     }
 }
 
-fn prune_containers(pf: &ops::PruneFilter) -> Result<(Vec<String>, u64)> {
-    let mut removed = Vec::new();
-    let mut freed = 0;
-    for c in container::list_all()? {
-        if !c.running() && c.state.status != "restarting" && pf.matches(&c.spec.labels, c.created) {
-            freed += util::dir_size(&c.upper());
-            ops::remove(&c, false, false)?;
-            removed.push(c.id);
-        }
-    }
-    Ok((removed, freed))
+fn prune_filter(args: &[String]) -> Result<filters::PruneFilter> {
+    filters::PruneFilter::compile(filters::Filters::from_cli(args)?, &[])
 }
 
-fn prune_images(all: bool, pf: &ops::PruneFilter) -> Result<(Vec<String>, u64)> {
-    let used: Vec<String> = container::list_all()?.into_iter().map(|c| c.spec.image_id).collect();
-    let mut removed = Vec::new();
-    for img in image::list()? {
-        if used.contains(&img.id) || !pf.matches(&img.config.config.labels.clone().unwrap_or_default(), img.created_nanos()) {
-            continue;
-        }
-        if all || img.dangling() {
-            for t in &img.tags {
-                removed.push(format!("untagged: {}", t));
-            }
-            image::delete(&img.id)?;
-            removed.push(format!("deleted: {}", img.id));
-        }
-    }
-    let freed = image::gc_layers()?;
-    Ok((removed, freed))
+fn image_prune_lines(report: &[ops::ImagePruned]) -> Vec<String> {
+    report
+        .iter()
+        .map(|e| match e {
+            ops::ImagePruned::Untagged(t) => format!("untagged: {}", t),
+            ops::ImagePruned::Deleted(id) => format!("deleted: {}", id),
+        })
+        .collect()
 }
 
 fn cmd_system(cmd: SystemCmd) -> Result<i32> {
     match cmd {
         SystemCmd::Prune { all, volumes, filter, .. } => {
-            let pf = ops::PruneFilter::from_args(&filter)?;
-            let (c, f1) = prune_containers(&pf)?;
+            let pf = prune_filter(&filter)?;
+            let (c, f1) = ops::prune_containers(&pf)?;
             if !c.is_empty() {
                 println!("Deleted Containers:\n{}\n", c.join("\n"));
             }
-            let mut f3 = 0;
-            if volumes {
-                for v in ops::list_volumes() {
-                    if v.anonymous && pf.labels_match(&v.labels) && ops::volume_in_use(&v.name).is_none() {
-                        f3 += util::dir_size(&ops::volumes_root().join(&v.name));
-                        ops::remove_volume(&v.name, false)?;
-                    }
-                }
-            }
+            let f3 = if volumes { ops::prune_volumes(false, &pf)?.1 } else { 0 };
             cmd_network(NetworkCmd::Prune { force: true, filter: filter.clone() })?;
-            let (i, f2) = prune_images(all, &pf)?;
+            let (i, f2) = ops::prune_images(all, &pf)?;
+            let i = image_prune_lines(&i);
             if !i.is_empty() {
                 println!("Deleted Images:\n{}\n", i.join("\n"));
             }
@@ -2368,11 +2403,7 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
         }
         Cmd::Inspect { format, kind, names, size } => cmd_inspect(names, format, kind, size),
         Cmd::Search { limit, filter, no_trunc, format: fmt, term } => {
-            let mut filters: std::collections::HashMap<String, Vec<String>> = Default::default();
-            for f in &filter {
-                let (k, v) = f.split_once('=').ok_or_else(|| client_err(format!("bad format of filter (expected name=value): {}", f)))?;
-                filters.entry(k.to_string()).or_default().push(v.to_string());
-            }
+            let filters = filters::Filters::from_cli(&filter)?;
             let rows: Vec<Value> = crate::registry::search_filtered(&term, limit, &filters)?
                 .iter()
                 .map(|r| {
@@ -2508,7 +2539,7 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
         Cmd::Events { since, until, filter, format } => {
             let since = since.as_deref().and_then(crate::events::parse_time);
             let until = until.as_deref().and_then(crate::events::parse_time);
-            let f = crate::events::Filter::parse(&filter);
+            let f = crate::events::Filter::new(filters::Filters::from_cli(&filter)?)?;
             let tpl = match format.as_deref() {
                 Some("json") | Some("{{json .}}") => None,
                 Some(t) => Some(format::Template::new(t)?),
@@ -2560,7 +2591,7 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
         Cmd::Volume(v) => cmd_volume(v),
         Cmd::System(s) => cmd_system(s),
         Cmd::ContainerPrune { filter, .. } => {
-            let (c, freed) = prune_containers(&ops::PruneFilter::from_args(&filter)?)?;
+            let (c, freed) = ops::prune_containers(&prune_filter(&filter)?)?;
             if !c.is_empty() {
                 println!("Deleted Containers:\n{}\n", c.join("\n"));
             }
@@ -2568,7 +2599,8 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
             Ok(0)
         }
         Cmd::ImagePrune { all, filter, .. } => {
-            let (i, freed) = prune_images(all, &ops::PruneFilter::from_args(&filter)?)?;
+            let (i, freed) = ops::prune_images(all, &prune_filter(&filter)?)?;
+            let i = image_prune_lines(&i);
             if !i.is_empty() {
                 println!("Deleted Images:\n{}\n", i.join("\n"));
             }
@@ -2593,6 +2625,42 @@ mod tests {
             }
             _ => panic!("not run"),
         }
+    }
+
+    #[test]
+    fn capabilities_are_normalized_like_the_docker_cli() {
+        let v = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(effective_caps(&v(&["net_admin", "CAP_SYS_TIME"]), &v(&["chown"])), (v(&["CAP_NET_ADMIN", "CAP_SYS_TIME"]), v(&["CAP_CHOWN"])));
+        assert_eq!(effective_caps(&v(&["all", "kill"]), &v(&[])), (v(&["ALL", "CAP_KILL"]), v(&[])));
+        assert_eq!(effective_caps(&v(&["chown"]), &v(&["CHOWN", "kill"])), (v(&["CAP_CHOWN"]), v(&["CAP_CHOWN", "CAP_KILL"])));
+        assert_eq!(effective_caps(&v(&["cap_kill", "KILL"]), &v(&[])), (v(&["CAP_KILL"]), v(&[])));
+    }
+
+    #[test]
+    fn device_options() {
+        assert_eq!(parse_weight_device("/dev/sda:200").unwrap(), json!({"Path": "/dev/sda", "Weight": 200}));
+        assert_eq!(parse_weight_device("/dev/sda:5").unwrap_err().to_string(), "invalid weight for device: /dev/sda:5");
+        assert_eq!(parse_weight_device("sda:200").unwrap_err().to_string(), "bad format for device path: sda:200");
+        assert_eq!(parse_throttle_device("/dev/sda:1mb", true).unwrap(), json!({"Path": "/dev/sda", "Rate": 1048576}));
+        assert_eq!(parse_throttle_device("/dev/sda:1000", false).unwrap(), json!({"Path": "/dev/sda", "Rate": 1000}));
+        assert!(parse_throttle_device("/dev/sda:1mb", false).is_err());
+        assert_eq!(validate_device_cgroup_rule("c 1:3 rwm").unwrap(), "c 1:3 rwm");
+        assert_eq!(validate_device_cgroup_rule("a *:* m").unwrap(), "a *:* m");
+        assert_eq!(validate_device_cgroup_rule("x 1:3 r").unwrap_err().to_string(), "invalid device cgroup format 'x 1:3 r'");
+    }
+
+    #[test]
+    fn run_flags_only_the_api_used_to_accept() {
+        let cli = Cli::try_parse_from(["fdock", "create", "--cpuset-mems", "0", "--blkio-weight", "300", "--annotation", "a=b", "--link-local-ip", "169.254.1.1", "--oom-kill-disable", "--cap-add", "net_admin", "alpine"]).unwrap();
+        let Cmd::Create(a) = cli.cmd else { panic!("not create") };
+        let o = create_opts(&a).unwrap();
+        assert_eq!(o.spec.cpuset_mems, "0");
+        assert_eq!(o.spec.blkio_weight, 300);
+        assert_eq!(o.spec.annotations.get("a").map(String::as_str), Some("b"));
+        assert_eq!(o.spec.link_local_ips, ["169.254.1.1"]);
+        assert_eq!(o.spec.cap_add, ["CAP_NET_ADMIN"]);
+        assert_eq!(o.oom_kill_disable, Some(true));
+        assert_eq!(ops::create_warnings(&o), ["Your kernel does not support OomKillDisable. OomKillDisable discarded."]);
     }
 
     #[test]

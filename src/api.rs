@@ -1,4 +1,5 @@
-use crate::cli::{self, CreateArgs};
+use crate::cli;
+use crate::filters::{self, Filters};
 use crate::container::{self, Container};
 use crate::exec::{self, ExecIo, ExecOpts};
 use crate::image;
@@ -12,7 +13,7 @@ use crate::shim;
 use crate::util;
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::io::{AsRawFd, FromRawFd, IntoRawFd};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -57,6 +58,9 @@ fn not_found(msg: impl Into<String>) -> anyhow::Error {
 fn status_of(e: &anyhow::Error) -> u16 {
     if let Some(h) = e.downcast_ref::<HttpError>() {
         return h.0;
+    }
+    if e.downcast_ref::<crate::errdefs::InvalidParameter>().is_some() {
+        return 400;
     }
     if let Some(h) = e.downcast_ref::<crate::swarm::SwarmError>() {
         return h.0;
@@ -513,9 +517,7 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
         ("GET", ["events"]) => {
             let since = req.q("since").and_then(crate::events::parse_time);
             let until = req.q("until").and_then(crate::events::parse_time);
-            let filters = parse_filters(req.q("filters"));
-            let flat: Vec<String> = filters.iter().flat_map(|(k, vs)| vs.iter().map(move |v| format!("{}={}", k, v))).collect();
-            let f = crate::events::Filter::parse(&flat);
+            let f = crate::events::Filter::new(Filters::from_query(req.q("filters"))?)?;
             conn.start_stream("application/json")?;
             let fd = conn.stream.as_raw_fd();
             let follow = until.map(|u| u > util::now_nanos()).unwrap_or(true);
@@ -578,12 +580,12 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
         }
         ("GET", ["containers", "json"]) => {
             let all = req.qbool("all");
-            let filters = parse_filters(req.q("filters"));
+            let filter = filters::ContainerFilter::compile(Filters::from_query(req.q("filters"))?)?;
             let list: Vec<Value> = container::list_all()?
                 .iter()
                 .filter(|c| !crate::managed::is_internal(c))
                 .filter(|c| all || c.running() || c.state.status == "restarting")
-                .filter(|c| filters_match_container(c, &filters))
+                .filter(|c| filter.matches(c))
                 .map(|c| {
                     let mut v = container_summary(c);
                     if req.qbool("size") {
@@ -597,31 +599,11 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
         }
         ("POST", ["containers", "create"]) => {
             let body = conn.body_json(req)?;
-            let c = create_from_api(req.q("name"), &body, req.q("platform"))?;
-            let mut warnings = Vec::new();
-            let hc = &body["HostConfig"];
-            if hc["MemorySwappiness"].as_i64().is_some_and(|v| v >= 0) {
-                warnings.push("Your kernel does not support memory swappiness capabilities or the cgroup is not mounted. Memory swappiness discarded.");
-            }
-            if hc["OomKillDisable"].as_bool() == Some(true) {
-                warnings.push("Your kernel does not support OomKillDisable. OomKillDisable discarded.");
-            }
-            if hc["Links"].as_array().is_some_and(|l| !l.is_empty()) && matches!(hc["NetworkMode"].as_str().unwrap_or(""), "" | "default" | "bridge") {
-                warnings.push("Links on the default bridge network are deprecated and will be removed in a future release. Use a custom network instead.");
-            }
+            let (c, warnings) = create_from_api(req.q("name"), &body, req.q("platform"))?;
             conn.json(201, &json!({"Id": c.id, "Warnings": warnings}))?;
         }
         ("POST", ["containers", "prune"]) => {
-            let pf = ops::PruneFilter::from_map(&parse_filters(req.q("filters")));
-            let mut deleted = Vec::new();
-            let mut freed = 0;
-            for c in container::list_all()? {
-                if !c.running() && c.state.status != "restarting" && pf.matches(&c.spec.labels, c.created) {
-                    freed += util::dir_size(&c.upper());
-                    ops::remove(&c, false, false)?;
-                    deleted.push(c.id);
-                }
-            }
+            let (deleted, freed) = ops::prune_containers(&filters::PruneFilter::compile(Filters::from_query(req.q("filters"))?, &[])?)?;
             conn.json(200, &json!({"ContainersDeleted": deleted, "SpaceReclaimed": freed}))?;
         }
         ("GET", ["containers", id, "json"]) => {
@@ -908,27 +890,21 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
         ("GET", ["images", "search"]) => {
             let term = req.q("term").unwrap_or_default().to_string();
             let limit = req.q("limit").and_then(|l| l.parse().ok()).filter(|l: &usize| *l > 0).unwrap_or(25);
-            conn.json(200, &Value::Array(crate::registry::search_filtered(&term, limit, &parse_filters(req.q("filters")))?))?;
+            conn.json(200, &Value::Array(crate::registry::search_filtered(&term, limit, &Filters::from_query(req.q("filters"))?)?))?;
         }
         ("GET", ["images", "json"]) => {
-            let filters = parse_filters(req.q("filters"));
-            let dangling = filters.get("dangling").map(|v| v.iter().any(|x| x == "true")).unwrap_or(false);
-            let refs = filters.get("reference").cloned().unwrap_or_default();
+            let filter = filters::ImageFilter::compile(Filters::from_query(req.q("filters"))?)?;
             let list: Vec<Value> = image::list()?
                 .iter()
-                .filter(|i| i.listed())
-                .filter(|i| !dangling || i.dangling())
-                .filter(|i| refs.is_empty() || refs.iter().any(|r| i.tags.iter().any(|t| ref_match(r, t))))
-                .filter(|i| ops::PruneFilter::from_map(&filters).labels_match(&i.config.config.labels.clone().unwrap_or_default()))
-                .filter(|i| image_time_filter(&filters, "before", i, |a, b| a < b) && image_time_filter(&filters, "since", i, |a, b| a > b))
+                .filter(|i| i.listed() && filter.matches(i))
                 .map(|i| {
                     let mut v = image_summary(i);
                     if req.qbool("manifests") {
                         v["Manifests"] = json!(manifest_summaries(i));
                     }
-                    if !refs.is_empty() {
-                        v["RepoTags"] = json!(i.tags.iter().filter(|t| refs.iter().any(|r| ref_match(r, t))).collect::<Vec<_>>());
-                        v["RepoDigests"] = json!(i.meta.repo_digests.iter().filter(|d| refs.iter().any(|r| ref_match(r, d.split('@').next().unwrap_or_default()))).collect::<Vec<_>>());
+                    if filter.has_reference() {
+                        v["RepoTags"] = json!(i.tags.iter().filter(|t| filter.reference_match(t)).collect::<Vec<_>>());
+                        v["RepoDigests"] = json!(i.meta.repo_digests.iter().filter(|d| filter.reference_match(d.split('@').next().unwrap_or_default())).collect::<Vec<_>>());
                     }
                     v
                 })
@@ -959,19 +935,16 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
             return Ok(Next::Close);
         }
         ("POST", ["images", "prune"]) => {
-            let filters = parse_filters(req.q("filters"));
-            let all = filters.get("dangling").map(|v| v.iter().any(|x| x == "false")).unwrap_or(false);
-            let pf = ops::PruneFilter::from_map(&filters);
-            let used: Vec<String> = container::list_all()?.into_iter().map(|c| c.spec.image_id).collect();
-            let mut deleted = Vec::new();
-            for img in image::list()? {
-                let labels = img.config.config.labels.clone().unwrap_or_default();
-                if !used.contains(&img.id) && (all || img.dangling()) && pf.matches(&labels, img.created_nanos()) {
-                    image::delete(&img.id)?;
-                    deleted.push(json!({"Deleted": img.id}));
-                }
-            }
-            let freed = image::gc_layers()?;
+            let pf = filters::PruneFilter::compile(Filters::from_query(req.q("filters"))?, &["dangling"])?;
+            let all = pf.filters().bool_value("dangling")? == Some(false);
+            let (report, freed) = ops::prune_images(all, &pf)?;
+            let deleted: Vec<Value> = report
+                .iter()
+                .map(|e| match e {
+                    ops::ImagePruned::Untagged(t) => json!({"Untagged": t}),
+                    ops::ImagePruned::Deleted(id) => json!({"Deleted": id}),
+                })
+                .collect();
             conn.json(200, &json!({"ImagesDeleted": deleted, "SpaceReclaimed": freed}))?;
         }
         ("POST", ["build"]) => {
@@ -1089,23 +1062,11 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
             }
         }
         ("GET", ["networks"]) => {
-            let f = parse_filters(req.q("filters"));
-            let used: Vec<String> = container::list_all()?.into_iter().flat_map(|c| c.network_names()).collect();
-            let any = |k: &str, pred: &dyn Fn(&str) -> bool| f.get(k).map(|vs| vs.is_empty() || vs.iter().any(|v| pred(v))).unwrap_or(true);
+            let filter = filters::NetworkFilter::compile(Filters::from_query(req.q("filters"))?)?;
+            let used: HashSet<String> = container::list_all()?.into_iter().flat_map(|c| c.network_names()).collect();
             let list: Vec<Value> = network::list()?
                 .iter()
-                .filter(|n| {
-                    any("driver", &|v| n.driver == v)
-                        && any("id", &|v| n.id.starts_with(v))
-                        && any("name", &|v| util::filter_regex_match(v, &n.name))
-                        && any("scope", &|v| n.scope() == v)
-                        && any("type", &|v| (v == "custom") == (n.is_user_defined() && n.name != "host" && n.name != "none"))
-                        && any("dangling", &|v| (v == "true" || v == "1") == (n.is_user_defined() && n.name != "host" && n.name != "none" && !used.contains(&n.name)))
-                        && f.get("label").map(|ls| ls.iter().all(|l| match l.split_once('=') {
-                            Some((k, v)) => n.labels.get(k).map(|x| x == v).unwrap_or(false),
-                            None => n.labels.contains_key(l),
-                        })).unwrap_or(true)
-                })
+                .filter(|n| filter.matches(n, &used))
                 .map(inspect::network)
                 .collect();
             conn.json(200, &Value::Array(list))?;
@@ -1137,15 +1098,7 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
             conn.json(201, &json!({"Id": n.id, "Warning": ""}))?;
         }
         ("POST", ["networks", "prune"]) => {
-            let pf = ops::PruneFilter::from_map(&parse_filters(req.q("filters")));
-            let used: Vec<String> = container::list_all()?.into_iter().flat_map(|c| c.network_names()).collect();
-            let mut deleted = Vec::new();
-            for n in network::list()? {
-                if n.is_user_defined() && n.name != "host" && n.name != "none" && !used.contains(&n.name) && pf.matches(&n.labels, n.created) {
-                    network::remove(&n.name)?;
-                    deleted.push(n.name);
-                }
-            }
+            let deleted = ops::prune_networks(&filters::PruneFilter::compile(Filters::from_query(req.q("filters"))?, &[])?)?;
             conn.json(200, &json!({"NetworksDeleted": deleted}))?;
         }
         ("GET", ["networks", id]) => {
@@ -1180,19 +1133,10 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
             conn.empty(200)?;
         }
         ("GET", ["volumes"]) => {
-            let filters = parse_filters(req.q("filters"));
-            let ok = |key: &str, pred: &dyn Fn(&str) -> bool| filters.get(key).map(|vs| vs.iter().any(|v| pred(v))).unwrap_or(true);
+            let filter = filters::VolumeFilter::compile(Filters::from_query(req.q("filters"))?)?;
             let list: Vec<Value> = ops::list_volumes()
                 .iter()
-                .filter(|v| {
-                    ok("name", &|f| util::filter_regex_match(f, &v.name))
-                        && ok("driver", &|f| v.driver == f)
-                        && ok("dangling", &|f| (f == "true" || f == "1") == ops::volume_in_use(&v.name).is_none())
-                        && ok("label", &|f| match f.split_once('=') {
-                            Some((k, val)) => v.labels.get(k).map(|x| x == val).unwrap_or(false),
-                            None => v.labels.contains_key(f),
-                        })
-                })
+                .filter(|v| filter.matches(v, |n| ops::volume_in_use(n).is_some()))
                 .map(inspect::volume)
                 .collect();
             conn.json(200, &json!({"Volumes": list, "Warnings": []}))?;
@@ -1206,19 +1150,9 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
             conn.json(201, &inspect::volume(&v))?;
         }
         ("POST", ["volumes", "prune"]) => {
-            let filters = parse_filters(req.q("filters"));
-            let all = filters.get("all").map(|v| v.iter().any(|x| x == "true" || x == "1")).unwrap_or(false);
-            let pf = ops::PruneFilter::from_map(&filters);
-            let label_ok = |v: &ops::VolumeMeta| pf.labels_match(&v.labels);
-            let mut deleted = Vec::new();
-            let mut freed = 0;
-            for v in ops::list_volumes() {
-                if (v.anonymous || all) && label_ok(&v) && ops::volume_in_use(&v.name).is_none() {
-                    freed += util::dir_size(&ops::volumes_root().join(&v.name));
-                    ops::remove_volume(&v.name, false)?;
-                    deleted.push(v.name);
-                }
-            }
+            let pf = filters::PruneFilter::compile(Filters::from_query(req.q("filters"))?, &["all"])?;
+            let all = pf.filters().bool_value("all")?.unwrap_or(false);
+            let (deleted, freed) = ops::prune_volumes(all, &pf)?;
             conn.json(200, &json!({"VolumesDeleted": deleted, "SpaceReclaimed": freed}))?;
         }
         ("GET", ["volumes", name]) => {
@@ -1235,59 +1169,6 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
         }
     }
     Ok(Next::KeepAlive)
-}
-
-fn parse_filters(f: Option<&str>) -> HashMap<String, Vec<String>> {
-    let mut out = HashMap::new();
-    let v: Value = match f.and_then(|s| serde_json::from_str(s).ok()) {
-        Some(v) => v,
-        None => return out,
-    };
-    if let Some(o) = v.as_object() {
-        for (k, val) in o {
-            let list: Vec<String> = match val {
-                Value::Array(a) => a.iter().filter_map(|x| x.as_str().map(String::from)).collect(),
-                Value::Object(m) => m.iter().filter(|(_, b)| b.as_bool().unwrap_or(false)).map(|(k2, _)| k2.clone()).collect(),
-                _ => vec![],
-            };
-            out.insert(k.clone(), list);
-        }
-    }
-    out
-}
-
-fn filters_match_container(c: &Container, f: &HashMap<String, Vec<String>>) -> bool {
-    let flat: Vec<String> = f.iter().flat_map(|(k, vs)| vs.iter().map(move |v| format!("{}={}", k, v))).collect();
-    let mut by_key: HashMap<&str, Vec<&String>> = HashMap::new();
-    for item in &flat {
-        by_key.entry(item.split('=').next().unwrap_or_default()).or_default().push(item);
-    }
-    by_key.iter().all(|(key, alts)| {
-        let matches = |a: &&String| {
-            let (k, v) = a.split_once('=').unwrap_or((a, ""));
-            match k {
-                "status" => c.state.status == v || (v == "paused" && c.state.paused),
-                "name" => util::filter_regex_match(v, &c.name) || util::filter_regex_match(v, &format!("/{}", c.name)),
-                "id" => c.id.starts_with(v),
-                "label" => match v.split_once('=') {
-                    Some((lk, lv)) => c.spec.labels.get(lk).map(|x| x == lv).unwrap_or(false),
-                    None => c.spec.labels.contains_key(v),
-                },
-                "ancestor" => c.spec.image == v || c.spec.image_id.contains(v),
-                "network" => c.on_network(v),
-                "exited" => c.state.exit_code.to_string() == v,
-                "volume" => c.spec.mounts.iter().any(|m| m.name == v || m.destination == v),
-                "before" => container::find(v).is_ok_and(|r| c.created < r.created),
-                "since" => container::find(v).is_ok_and(|r| c.created > r.created),
-                _ => true,
-            }
-        };
-        if *key == "label" {
-            alts.iter().all(matches)
-        } else {
-            alts.iter().any(matches)
-        }
-    })
 }
 
 fn container_summary(c: &Container) -> Value {
@@ -1348,16 +1229,6 @@ pub fn df_images() -> Result<(Vec<Value>, u64)> {
         })
         .collect();
     Ok((out, layers_size))
-}
-
-fn image_time_filter(filters: &HashMap<String, Vec<String>>, key: &str, i: &image::Image, keep: fn(i128, i128) -> bool) -> bool {
-    filters.get(key).map(|refs| {
-        refs.iter().all(|r| image::resolve(r).ok().flatten().and_then(|id| image::load(&id).ok()).is_some_and(|base| keep(i.created_nanos(), base.created_nanos())))
-    }).unwrap_or(true)
-}
-
-fn ref_match(pattern: &str, tag: &str) -> bool {
-    crate::build::glob_match(pattern, tag) || crate::build::glob_match(&format!("{}:*", pattern), tag)
 }
 
 fn blob_size(digest: &str) -> Option<u64> {
@@ -1462,20 +1333,12 @@ fn strs(v: &Value) -> Vec<String> {
     }
 }
 
-fn create_from_api(name: Option<&str>, b: &Value, platform: Option<&str>) -> Result<Container> {
-    {
-        let lc = &b["HostConfig"]["LogConfig"];
-        let opts: BTreeMap<String, String> = lc["Config"].as_object().map(|o| o.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string())).collect()).unwrap_or_default();
-        crate::logdrivers::validate(lc["Type"].as_str().filter(|t| !t.is_empty()).unwrap_or("json-file"), &opts).map_err(|e| anyhow::Error::new(HttpError(400, e.to_string())))?;
-    }
+/// Translates a `POST /containers/create` body into a create request. Checks
+/// that apply to the CLI as well live in `ops::validate_create`.
+fn create_from_api(name: Option<&str>, b: &Value, platform: Option<&str>) -> Result<(Container, Vec<&'static str>)> {
     let image = b["Image"].as_str().ok_or_else(|| anyhow::Error::new(HttpError(400, "Config cannot be empty in order to create a container".into())))?;
-    if image::resolve(image)?.is_none() {
-        let r = Reference::parse(image)?;
-        return Err(not_found(format!("No such image: {}", r.familiar_string())));
-    }
     let hc = &b["HostConfig"];
-    let a = CreateArgs { args: vec![image.to_string()], pull: "never".into(), ..Default::default() };
-    let mut o: CreateOpts = cli::create_opts(&a)?;
+    let mut o = CreateOpts::for_image(image);
     o.name = name.filter(|n| !n.is_empty()).map(String::from);
     o.platform = platform.map(String::from);
     if !b["Cmd"].is_null() {
@@ -1486,16 +1349,7 @@ fn create_from_api(name: Option<&str>, b: &Value, platform: Option<&str>) -> Res
     }
     o.env = strs(&b["Env"]);
     o.workdir = b["WorkingDir"].as_str().filter(|s| !s.is_empty()).map(String::from);
-    if let Some(w) = o.workdir.as_deref().filter(|w| !w.starts_with('/')) {
-        return Err(anyhow::Error::new(HttpError(400, format!("the working directory '{}' is invalid, it needs to be an absolute path", w))));
-    }
-    if let Some(rt) = hc["Runtime"].as_str().filter(|r| !matches!(*r, "" | "runc" | "io.containerd.runc.v2" | "fdock")) {
-        return Err(anyhow::Error::new(HttpError(400, format!("unknown or invalid runtime name: {}", rt))));
-    }
-    let publishes = hc["PortBindings"].as_object().is_some_and(|p| !p.is_empty()) || hc["PublishAllPorts"].as_bool().unwrap_or(false);
-    if publishes && hc["NetworkMode"].as_str().is_some_and(|n| n.starts_with("container:")) {
-        return Err(anyhow::Error::new(HttpError(400, "conflicting options: port publishing and the container type network mode".into())));
-    }
+    o.runtime = hc["Runtime"].as_str().unwrap_or_default().to_string();
     o.user = b["User"].as_str().filter(|s| !s.is_empty()).map(String::from);
     o.volumes = strs(&hc["Binds"]);
     if let Some(vols) = b["Volumes"].as_object() {
@@ -1599,9 +1453,6 @@ fn create_from_api(name: Option<&str>, b: &Value, platform: Option<&str>) -> Res
     s.publish_all = hc["PublishAllPorts"].as_bool().unwrap_or(false);
     s.auto_remove = hc["AutoRemove"].as_bool().unwrap_or(false);
     s.restart_policy = hc["RestartPolicy"]["Name"].as_str().filter(|x| !x.is_empty()).unwrap_or("no").to_string();
-    if !["no", "always", "unless-stopped", "on-failure"].contains(&s.restart_policy.as_str()) {
-        return Err(anyhow::Error::new(HttpError(400, format!("invalid restart policy: unknown policy '{}'; use one of 'no', 'always', 'on-failure', or 'unless-stopped'", s.restart_policy))));
-    }
     s.restart_max = hc["RestartPolicy"]["MaximumRetryCount"].as_i64().unwrap_or(0);
     s.memory = hc["Memory"].as_i64().unwrap_or(0);
     s.memory_swap = hc["MemorySwap"].as_i64().unwrap_or(0);
@@ -1614,21 +1465,10 @@ fn create_from_api(name: Option<&str>, b: &Value, platform: Option<&str>) -> Res
     s.cpuset_mems = hc["CpusetMems"].as_str().unwrap_or_default().to_string();
     s.cgroup_parent = hc["CgroupParent"].as_str().unwrap_or_default().to_string();
     s.cgroupns_mode = hc["CgroupnsMode"].as_str().unwrap_or_default().to_string();
-    if !s.cpuset_mems.is_empty() {
-        let available = crate::cgroup::available_mems();
-        let have = util::parse_cpu_list(&available);
-        if util::parse_cpu_list(&s.cpuset_mems).iter().any(|n| !have.contains(n)) {
-            return Err(anyhow::Error::new(HttpError(400, format!("Requested memory nodes are not available - requested {}, available: {}", s.cpuset_mems, available))));
-        }
-    }
     if hc["CpuRealtimePeriod"].as_i64().unwrap_or(0) != 0 || hc["CpuRealtimeRuntime"].as_i64().unwrap_or(0) != 0 {
         return Err(anyhow::Error::new(HttpError(400, "kernel does not support CPU real-time scheduler".into())));
     }
-    let blkio_weight = hc["BlkioWeight"].as_u64().unwrap_or(0);
-    if blkio_weight != 0 && !(10..=1000).contains(&blkio_weight) {
-        return Err(anyhow::Error::new(HttpError(400, "Range of blkio weight is from 10 to 1000".into())));
-    }
-    s.blkio_weight = blkio_weight as u16;
+    s.blkio_weight = u16::try_from(hc["BlkioWeight"].as_u64().unwrap_or(0)).unwrap_or(u16::MAX);
     let list = |k: &str| hc[k].as_array().cloned().unwrap_or_default();
     s.blkio_weight_device = list("BlkioWeightDevice");
     s.blkio_read_bps = list("BlkioDeviceReadBps");
@@ -1639,9 +1479,6 @@ fn create_from_api(name: Option<&str>, b: &Value, platform: Option<&str>) -> Res
     s.device_requests = list("DeviceRequests");
     if let Some(a) = hc["Annotations"].as_object() {
         s.annotations = a.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string())).collect();
-    }
-    if hc["OomKillDisable"].as_bool().is_some() {
-        s.oom_kill_disable = Some(false);
     }
     s.pids_limit = hc["PidsLimit"].as_i64().unwrap_or(0);
     s.oom_score_adj = hc["OomScoreAdj"].as_i64().unwrap_or(0);
@@ -1679,11 +1516,11 @@ fn create_from_api(name: Option<&str>, b: &Value, platform: Option<&str>) -> Res
     if let Some(d) = hc["Devices"].as_array() {
         s.devices = d.iter().map(|x| format!("{}:{}", x["PathOnHost"].as_str().unwrap_or_default(), x["PathInContainer"].as_str().unwrap_or_default())).collect();
     }
-    if s.restart_policy != "no" && s.auto_remove {
-        bail!("conflicting options: cannot specify both --restart and --rm");
-    }
+    o.oom_kill_disable = hc["OomKillDisable"].as_bool();
+    o.memory_swappiness = hc["MemorySwappiness"].as_i64();
+    let warnings = ops::create_warnings(&o);
     let mut sink = io::sink();
-    ops::create(o, &mut sink)
+    Ok((ops::create(o, &mut sink)?, warnings))
 }
 
 fn peer_gone(fd: i32) -> bool {
@@ -2390,7 +2227,7 @@ fn distribution(name: &str) -> Result<Value> {
 fn swarm_route(conn: &mut Conn, req: &Request, m: &str, sv: &[&str]) -> Result<Next> {
     use crate::swarm;
     let version = req.q("version").and_then(|v| v.parse::<u64>().ok());
-    let filters = parse_filters(req.q("filters"));
+    let filters = Filters::from_query(req.q("filters"))?.to_hash_map();
     let kind_of = |k: &str| if k == "secrets" { "secrets" } else { "configs" };
     match (m, sv) {
         ("GET", ["swarm"]) => conn.json(200, &swarm::inspect()?)?,

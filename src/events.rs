@@ -1,6 +1,6 @@
 use crate::util;
+use anyhow::Result;
 use serde_json::{json, Map, Value};
-use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Seek, SeekFrom, Write};
 use std::path::PathBuf;
@@ -53,36 +53,40 @@ pub fn container(action: &str, c: &crate::container::Container, extra: &[(&str, 
     emit("container", action, &c.id, &attrs);
 }
 
+/// Event filters (`docker events --filter`, `GET /events?filters=`).
 pub struct Filter {
-    pub map: HashMap<String, Vec<String>>,
+    f: crate::filters::Filters,
 }
 
+/// Keys moby accepts for events; `config`, `daemon`, `node`, `plugin`, `scope`,
+/// `secret` and `service` select event types fdock records no events for.
+pub const KEYS: [&str; 14] = ["config", "container", "daemon", "event", "image", "label", "network", "node", "plugin", "scope", "secret", "service", "type", "volume"];
+
 impl Filter {
-    pub fn parse(list: &[String]) -> Filter {
-        let mut map: HashMap<String, Vec<String>> = HashMap::new();
-        for f in list {
-            let (k, v) = f.split_once('=').unwrap_or((f, ""));
-            map.entry(k.to_string()).or_default().push(v.to_string());
-        }
-        Filter { map }
+    pub fn new(f: crate::filters::Filters) -> Result<Filter> {
+        f.validate(&KEYS)?;
+        Ok(Filter { f })
     }
 
     pub fn matches(&self, ev: &Value) -> bool {
-        self.map.iter().all(|(k, vals)| {
-            vals.iter().any(|v| match k.as_str() {
-                "type" => ev["Type"] == *v,
-                "event" => ev["Action"].as_str().map(|a| a == v || a.starts_with(&format!("{}:", v))).unwrap_or(false),
-                "container" => ev["Type"] == "container" && (ev["Actor"]["ID"].as_str().map(|i| i.starts_with(v.as_str())).unwrap_or(false) || ev["Actor"]["Attributes"]["name"] == *v),
-                "image" => ev["Actor"]["Attributes"]["image"] == *v || (ev["Type"] == "image" && ev["Actor"]["ID"] == *v),
-                "network" => ev["Type"] == "network" && (ev["Actor"]["ID"] == *v || ev["Actor"]["Attributes"]["name"] == *v),
-                "volume" => ev["Type"] == "volume" && ev["Actor"]["ID"] == *v,
-                "label" => match v.split_once('=') {
-                    Some((lk, lv)) => ev["Actor"]["Attributes"][lk] == *lv,
-                    None => !ev["Actor"]["Attributes"][v.as_str()].is_null(),
-                },
-                _ => true,
-            })
-        })
+        let attrs = &ev["Actor"]["Attributes"];
+        let id = ev["Actor"]["ID"].as_str().unwrap_or_default();
+        let ty = ev["Type"].as_str().unwrap_or_default();
+        // Every label must match; for any other key one of its values must.
+        let label_ok = |l: &str| match l.split_once('=') {
+            Some((k, v)) => attrs[k] == *v,
+            None => !attrs[l].is_null(),
+        };
+        let one = |key: &str, v: &str| match key {
+            "type" => ty == v,
+            "event" => ev["Action"].as_str().is_some_and(|a| a == v || a.starts_with(&format!("{}:", v))),
+            "container" => ty == "container" && (id.starts_with(v) || attrs["name"] == *v),
+            "image" => attrs["image"] == *v || (ty == "image" && id == v),
+            "network" => ty == "network" && (id == v || attrs["name"] == *v),
+            "volume" => ty == "volume" && id == v,
+            _ => true,
+        };
+        self.f.values("label").iter().all(|l| label_ok(l)) && self.f.keys().filter(|k| *k != "label").all(|k| self.f.any(k, |v| one(k, v)))
     }
 }
 
@@ -177,13 +181,20 @@ pub fn human(ev: &Value) -> String {
 mod tests {
     use super::*;
 
+    fn f(args: &[String]) -> Filter {
+        Filter::new(crate::filters::Filters::from_cli(args).unwrap()).unwrap()
+    }
+
     #[test]
     fn filters() {
         let ev = json!({"Type": "container", "Action": "health_status: healthy", "Actor": {"ID": "abcdef", "Attributes": {"name": "web", "image": "alpine", "app": "x"}}});
-        assert!(Filter::parse(&["event=health_status".into()]).matches(&ev));
-        assert!(Filter::parse(&["container=web".into(), "type=container".into()]).matches(&ev));
-        assert!(Filter::parse(&["label=app=x".into()]).matches(&ev));
-        assert!(!Filter::parse(&["image=busybox".into()]).matches(&ev));
-        assert!(Filter::parse(&["event=start".into(), "event=health_status".into()]).matches(&ev));
+        assert!(f(&["event=health_status".into()]).matches(&ev));
+        assert!(f(&["container=web".into(), "type=container".into()]).matches(&ev));
+        assert!(f(&["label=app=x".into()]).matches(&ev));
+        assert!(!f(&["image=busybox".into()]).matches(&ev));
+        assert!(f(&["event=start".into(), "event=health_status".into()]).matches(&ev));
+        assert!(f(&["label=app=x".into(), "label=name=web".into()]).matches(&ev));
+        assert!(!f(&["label=app=x".into(), "label=app=y".into()]).matches(&ev));
+        assert_eq!(Filter::new(crate::filters::Filters::from_cli(&["bogus=1".into()]).unwrap()).err().unwrap().to_string(), "invalid filter 'bogus'");
     }
 }

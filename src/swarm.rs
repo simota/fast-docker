@@ -1914,6 +1914,7 @@ fn start_task(svc: &Value, task: &Value, state: &Value) -> Result<Container> {
         user: cs["User"].as_str().filter(|s| !s.is_empty()).map(String::from),
         pull: "missing".into(),
         platform: None,
+        ..Default::default()
     };
     let mut sink = std::io::sink();
     let c = ops::create(opts, &mut sink)?;

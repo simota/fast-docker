@@ -1,5 +1,6 @@
 use crate::cgroup;
 use crate::container::{self, Container, Mount, PortBinding, Spec};
+use crate::errdefs::invalid_parameter;
 use crate::image::{self, PullOutput};
 use crate::network;
 use crate::shim;
@@ -28,6 +29,72 @@ pub struct CreateOpts {
     pub user: Option<String>,
     pub pull: String,
     pub platform: Option<String>,
+    /// Requested OCI runtime; only validated, fdock always runs containers itself.
+    pub runtime: String,
+    /// `OomKillDisable` / `MemorySwappiness` as requested. Neither is supported
+    /// on cgroup v2: both are discarded with a warning, like Docker does.
+    pub oom_kill_disable: Option<bool>,
+    pub memory_swappiness: Option<i64>,
+}
+
+impl CreateOpts {
+    /// A request for `image` with nothing else set; the image is not pulled.
+    pub fn for_image(image: &str) -> CreateOpts {
+        CreateOpts { spec: Spec { image: image.to_string(), ..Default::default() }, pull: "never".into(), ..Default::default() }
+    }
+}
+
+/// Warnings for a create request, returned by the API and printed by the CLI.
+pub fn create_warnings(opts: &CreateOpts) -> Vec<&'static str> {
+    let mut w = Vec::new();
+    if opts.memory_swappiness.is_some_and(|v| v >= 0) {
+        w.push("Your kernel does not support memory swappiness capabilities or the cgroup is not mounted. Memory swappiness discarded.");
+    }
+    if opts.oom_kill_disable == Some(true) {
+        w.push("Your kernel does not support OomKillDisable. OomKillDisable discarded.");
+    }
+    if !opts.spec.links.is_empty() && matches!(opts.spec.network.as_str(), "" | "default" | network::DEFAULT_NETWORK) {
+        w.push("Links on the default bridge network are deprecated and will be removed in a future release. Use a custom network instead.");
+    }
+    w
+}
+
+pub const RESTART_POLICIES: [&str; 4] = ["no", "always", "unless-stopped", "on-failure"];
+
+/// The daemon-side checks of a create request, applied to `fdock create/run`
+/// and `POST /containers/create` alike (moby's `verifyContainerSettings`).
+/// Every failure is an invalid parameter (HTTP 400).
+pub fn validate_create(opts: &CreateOpts) -> Result<()> {
+    let s = &opts.spec;
+    let driver = if s.log_driver.is_empty() { "json-file" } else { s.log_driver.as_str() };
+    crate::logdrivers::validate(driver, &s.log_opts).map_err(|e| invalid_parameter(format!("{:#}", e)))?;
+    if let Some(w) = opts.workdir.as_deref().filter(|w| !w.is_empty() && !w.starts_with('/')) {
+        return Err(invalid_parameter(format!("the working directory '{}' is invalid, it needs to be an absolute path", w)));
+    }
+    if !matches!(opts.runtime.as_str(), "" | "runc" | "io.containerd.runc.v2" | "fdock") {
+        return Err(invalid_parameter(format!("unknown or invalid runtime name: {}", opts.runtime)));
+    }
+    if (!opts.publish.is_empty() || s.publish_all) && s.network.starts_with("container:") {
+        return Err(invalid_parameter("conflicting options: port publishing and the container type network mode"));
+    }
+    let policy = if s.restart_policy.is_empty() { "no" } else { s.restart_policy.as_str() };
+    if !RESTART_POLICIES.contains(&policy) {
+        return Err(invalid_parameter(format!("invalid restart policy: unknown policy '{}'; use one of 'no', 'always', 'on-failure', or 'unless-stopped'", policy)));
+    }
+    if s.auto_remove && policy != "no" {
+        return Err(invalid_parameter("conflicting options: cannot specify both --restart and --rm"));
+    }
+    if !s.cpuset_mems.is_empty() {
+        let available = cgroup::available_mems();
+        let have = util::parse_cpu_list(&available);
+        if util::parse_cpu_list(&s.cpuset_mems).iter().any(|n| !have.contains(n)) {
+            return Err(invalid_parameter(format!("Requested memory nodes are not available - requested {}, available: {}", s.cpuset_mems, available)));
+        }
+    }
+    if s.blkio_weight != 0 && !(10..=1000).contains(&s.blkio_weight) {
+        return Err(invalid_parameter("Range of blkio weight is from 10 to 1000"));
+    }
+    Ok(())
 }
 
 pub fn ensure_image(name: &str, pull: &str, platform: Option<&str>, err: &mut dyn Write) -> Result<String> {
@@ -36,7 +103,8 @@ pub fn ensure_image(name: &str, pull: &str, platform: Option<&str>, err: &mut dy
             return Ok(id);
         }
         if pull == "never" {
-            bail!("No such image: {}", name);
+            let shown = crate::reference::Reference::parse(name).map(|r| r.familiar_string()).unwrap_or_else(|_| name.to_string());
+            bail!("No such image: {}", shown);
         }
         let r = crate::reference::Reference::parse(name)?;
         writeln!(err, "Unable to find image '{}' locally", r.familiar_string())?;
@@ -203,8 +271,7 @@ pub fn parse_tmpfs(spec: &str) -> Mount {
 }
 
 pub fn create(opts: CreateOpts, err: &mut dyn Write) -> Result<Container> {
-    let driver = if opts.spec.log_driver.is_empty() { "json-file" } else { opts.spec.log_driver.as_str() };
-    crate::logdrivers::validate(driver, &opts.spec.log_opts)?;
+    validate_create(&opts)?;
     let image_id = ensure_image(&opts.spec.image, &opts.pull, opts.platform.as_deref(), err)?;
     let img = image::load(&image_id)?;
     let ic = &img.config.config;
@@ -227,6 +294,7 @@ pub fn create(opts: CreateOpts, err: &mut dyn Write) -> Result<Container> {
     }
     let mut spec = opts.spec.clone();
     spec.image_id = image_id.clone();
+    spec.oom_kill_disable = opts.oom_kill_disable.map(|_| false);
     let entrypoint_overridden = opts.entrypoint.is_some();
     spec.entrypoint = match opts.entrypoint {
         Some(e) if e.len() == 1 && e[0].is_empty() => vec![],
@@ -929,45 +997,110 @@ pub fn remove_volume(name: &str, force: bool) -> Result<()> {
     Ok(())
 }
 
-#[derive(Default)]
-pub struct PruneFilter {
-    labels: Vec<String>,
-    not_labels: Vec<String>,
-    until: Option<i128>,
+/// Removes stopped containers selected by `pf`; returns their IDs and the bytes freed.
+pub fn prune_containers(pf: &crate::filters::PruneFilter) -> Result<(Vec<String>, u64)> {
+    let mut removed = Vec::new();
+    let mut freed = 0;
+    for c in container::list_all()? {
+        if !c.running() && c.state.status != "restarting" && pf.matches(&c.spec.labels, c.created) {
+            freed += util::dir_size(&c.upper());
+            remove(&c, false, false)?;
+            removed.push(c.id);
+        }
+    }
+    Ok((removed, freed))
 }
 
-impl PruneFilter {
-    pub fn from_map(filters: &std::collections::HashMap<String, Vec<String>>) -> PruneFilter {
-        PruneFilter {
-            labels: filters.get("label").cloned().unwrap_or_default(),
-            not_labels: filters.get("label!").cloned().unwrap_or_default(),
-            until: filters.get("until").and_then(|v| v.first()).and_then(|u| crate::events::parse_time(u)),
+/// One entry of an image prune report, as in moby's `ImageDeleteResponseItem`.
+pub enum ImagePruned {
+    Untagged(String),
+    Deleted(String),
+}
+
+/// Removes images no container uses: dangling ones, or every unused one with `all`.
+pub fn prune_images(all: bool, pf: &crate::filters::PruneFilter) -> Result<(Vec<ImagePruned>, u64)> {
+    let used: Vec<String> = container::list_all()?.into_iter().map(|c| c.spec.image_id).collect();
+    let mut out = Vec::new();
+    for img in image::list()? {
+        let labels = img.config.config.labels.clone().unwrap_or_default();
+        if used.contains(&img.id) || !(all || img.dangling()) || !pf.matches(&labels, img.created_nanos()) {
+            continue;
+        }
+        out.extend(img.tags.iter().map(|t| ImagePruned::Untagged(t.clone())));
+        image::delete(&img.id)?;
+        out.push(ImagePruned::Deleted(img.id.clone()));
+    }
+    Ok((out, image::gc_layers()?))
+}
+
+/// Removes user-defined networks no container is attached to.
+pub fn prune_networks(pf: &crate::filters::PruneFilter) -> Result<Vec<String>> {
+    let used: Vec<String> = container::list_all()?.into_iter().flat_map(|c| c.network_names()).collect();
+    let mut removed = Vec::new();
+    for n in network::list()? {
+        if crate::filters::network_is_custom(&n) && !used.contains(&n.name) && pf.matches(&n.labels, n.created) {
+            network::remove(&n.name)?;
+            removed.push(n.name);
         }
     }
+    Ok(removed)
+}
 
-    pub fn from_args(args: &[String]) -> Result<PruneFilter> {
-        let mut m: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
-        for a in args {
-            let (k, v) = a.split_once('=').ok_or_else(|| anyhow!("bad format of filter (expected name=value)"))?;
-            if !matches!(k, "label" | "label!" | "until") {
-                bail!("invalid filter '{}'", k);
-            }
-            m.entry(k.to_string()).or_default().push(v.to_string());
+/// Removes unused volumes: anonymous ones, or named ones too with `all`.
+pub fn prune_volumes(all: bool, pf: &crate::filters::PruneFilter) -> Result<(Vec<String>, u64)> {
+    let mut removed = Vec::new();
+    let mut freed = 0;
+    for v in list_volumes() {
+        if (all || v.anonymous) && pf.labels_match(&v.labels) && volume_in_use(&v.name).is_none() {
+            freed += util::dir_size(&volumes_root().join(&v.name));
+            remove_volume(&v.name, false)?;
+            removed.push(v.name);
         }
-        Ok(PruneFilter::from_map(&m))
+    }
+    Ok((removed, freed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rejects(f: impl FnOnce(&mut CreateOpts)) -> String {
+        let mut o = CreateOpts::for_image("alpine");
+        f(&mut o);
+        let e = validate_create(&o).unwrap_err();
+        assert!(e.downcast_ref::<crate::errdefs::InvalidParameter>().is_some(), "{} is not an invalid-parameter error", e);
+        e.to_string()
     }
 
-    pub fn labels_match(&self, labels: &BTreeMap<String, String>) -> bool {
-        self.labels.iter().all(|l| match l.split_once('=') {
-            Some((k, val)) => labels.get(k).is_some_and(|x| x == val),
-            None => labels.contains_key(l),
-        }) && self.not_labels.iter().all(|l| match l.split_once('=') {
-            Some((k, val)) => labels.get(k).is_none_or(|x| x != val),
-            None => !labels.contains_key(l),
-        })
+    #[test]
+    fn create_requests_are_validated_like_the_daemon() {
+        assert!(validate_create(&CreateOpts::for_image("alpine")).is_ok());
+        assert_eq!(rejects(|o| o.workdir = Some("rel".into())), "the working directory 'rel' is invalid, it needs to be an absolute path");
+        assert_eq!(rejects(|o| o.runtime = "kata".into()), "unknown or invalid runtime name: kata");
+        assert_eq!(rejects(|o| o.spec.restart_policy = "sometimes".into()), "invalid restart policy: unknown policy 'sometimes'; use one of 'no', 'always', 'on-failure', or 'unless-stopped'");
+        assert_eq!(
+            rejects(|o| {
+                o.spec.restart_policy = "always".into();
+                o.spec.auto_remove = true;
+            }),
+            "conflicting options: cannot specify both --restart and --rm"
+        );
+        assert_eq!(
+            rejects(|o| {
+                o.publish = vec!["80".into()];
+                o.spec.network = "container:web".into();
+            }),
+            "conflicting options: port publishing and the container type network mode"
+        );
+        assert_eq!(rejects(|o| o.spec.blkio_weight = 5), "Range of blkio weight is from 10 to 1000");
+        assert_eq!(rejects(|o| o.spec.log_driver = "bogus".into()), "error looking up logging plugin bogus: plugin \"bogus\" not found");
     }
 
-    pub fn matches(&self, labels: &BTreeMap<String, String>, created: i128) -> bool {
-        self.labels_match(labels) && self.until.is_none_or(|u| created < u)
+    #[test]
+    fn auto_remove_without_restart_is_fine() {
+        let mut o = CreateOpts::for_image("alpine");
+        o.spec.auto_remove = true;
+        o.spec.restart_policy = "no".into();
+        assert!(validate_create(&o).is_ok());
     }
 }
