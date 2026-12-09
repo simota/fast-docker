@@ -431,11 +431,10 @@ pub fn create(opts: CreateOpts, err: &mut dyn Write) -> Result<Container> {
     if spec.restart_policy.is_empty() {
         spec.restart_policy = "no".into();
     }
-    let c = Container { id, name, created: util::now_nanos(), spec, state: Default::default() };
-    c.save()?;
+    let mut c = Container { id, name, created: util::now_nanos(), spec, ..Default::default() };
+    c.create()?;
     c.update_state(|s| s.status = "created".into())?;
     crate::events::container("create", &c, &[]);
-    let mut c = c;
     c.state.status = "created".into();
     Ok(c)
 }
@@ -447,7 +446,7 @@ pub fn start_detached(c: &Container) -> Result<i32> {
 pub fn start_with_clients(c: &Container, wait_clients: usize) -> Result<i32> {
     let r = start_full(c, wait_clients, None);
     if r.is_err() && c.spec.auto_remove {
-        let _ = remove(&Container::load(&c.id).unwrap_or_else(|_| c.clone()), true, true);
+        let _ = remove(c, true, true);
     }
     r
 }
@@ -460,6 +459,7 @@ pub fn start_from_checkpoint(c: &Container, name: &str, dir: Option<&str>) -> Re
 }
 
 fn start_full(c: &Container, wait_clients: usize, restore: Option<&std::path::Path>) -> Result<i32> {
+    let c = c.current()?;
     if c.running() {
         return Ok(c.state.pid);
     }
@@ -483,23 +483,31 @@ fn wait_until(deadline: Duration, mut f: impl FnMut() -> bool) -> bool {
     f()
 }
 
-pub fn wait_stopped(id: &str, timeout: Duration) -> Option<Container> {
+pub fn wait_stopped(id: &str, timeout: Duration) -> Result<Option<Container>> {
     let mut last = None;
+    let mut error = None;
     let ok = wait_until(timeout, || match Container::load(id) {
         Ok(c) => {
             let done = c.state.status != "running" && c.state.status != "restarting";
             last = Some(c);
             done
         }
-        Err(_) => {
+        Err(e) if e.downcast_ref::<std::io::Error>().is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound) => {
             last = None;
             true
         }
+        Err(e) => {
+            error = Some(e);
+            true
+        }
     });
+    if let Some(error) = error {
+        return Err(error);
+    }
     if ok {
-        last
+        Ok(last)
     } else {
-        None
+        Ok(None)
     }
 }
 
@@ -546,7 +554,7 @@ pub fn signal_number(s: &str) -> Result<i32> {
 
 pub fn restart(c: &Container, timeout: Option<i64>, signal: Option<&str>) -> Result<()> {
     stop(c, timeout, signal)?;
-    let c = Container::load(&c.id)?;
+    let c = c.current()?;
     start_detached(&c)?;
     crate::events::container("restart", &c, &[]);
     Ok(())
@@ -558,7 +566,7 @@ pub fn stop(c: &Container, timeout: Option<i64>, signal: Option<&str>) -> Result
     }
     if c.state.status == "restarting" {
         c.update_state(|s| s.stopping = true)?;
-        wait_stopped(&c.id, Duration::from_secs(70));
+        wait_stopped(&c.id, Duration::from_secs(70))?;
         return Ok(());
     }
     c.update_state(|s| {
@@ -581,7 +589,7 @@ pub fn stop(c: &Container, timeout: Option<i64>, signal: Option<&str>) -> Result
         unsafe { libc::kill(c.state.pid, libc::SIGKILL) };
         crate::events::container("kill", c, &[("signal", &libc::SIGKILL.to_string())]);
     }
-    let stopped = wait_stopped(&c.id, Duration::from_secs(10)).ok_or_else(|| anyhow!("timed out waiting for container {} to stop", c.id))?;
+    let stopped = wait_stopped(&c.id, Duration::from_secs(10))?.ok_or_else(|| anyhow!("timed out waiting for container {} to stop", c.id))?;
     crate::events::container("stop", c, &[]);
     crate::events::container("die", c, &[("exitCode", &stopped.state.exit_code.to_string())]);
     Ok(())
@@ -602,50 +610,51 @@ pub struct Update {
 }
 
 pub fn update(c: &Container, u: &Update) -> Result<()> {
-    let mut cur = Container::load(&c.id)?;
-    let s = &mut cur.spec;
-    if let Some(v) = u.memory {
-        s.memory = v;
-    }
-    if let Some(v) = u.memory_swap {
-        s.memory_swap = v;
-    }
-    if let Some(v) = u.memory_reservation {
-        s.memory_reservation = v;
-    }
-    if let Some(v) = u.nano_cpus {
-        s.nano_cpus = v;
-    }
-    if let Some(v) = u.cpu_shares {
-        s.cpu_shares = v;
-    }
-    if let Some(v) = u.cpu_quota {
-        s.cpu_quota = v;
-    }
-    if let Some(v) = u.cpu_period {
-        s.cpu_period = v;
-    }
-    if let Some(v) = &u.cpuset_cpus {
-        s.cpuset_cpus = v.clone();
-    }
-    if let Some(v) = u.pids_limit {
-        s.pids_limit = v;
-    }
-    if let Some(r) = &u.restart {
-        let (name, max) = r.split_once(':').unwrap_or((r, "0"));
-        if !["no", "always", "unless-stopped", "on-failure"].contains(&name) {
-bail!("invalid restart policy: unknown policy '{}'; use one of 'no', 'always', 'on-failure', or 'unless-stopped'", name);
+    let cur = c.update_config(|cur| {
+        let s = &mut cur.spec;
+        if let Some(v) = u.memory {
+            s.memory = v;
         }
-        if s.auto_remove && name != "no" {
-            bail!("Restart policy cannot be updated because AutoRemove is enabled for the container");
+        if let Some(v) = u.memory_swap {
+            s.memory_swap = v;
         }
-        s.restart_policy = name.into();
-        s.restart_max = max.parse().unwrap_or(0);
-    }
-    if cur.running() {
-        cgroup::apply(&cgroup::path_for(&cur.id), &cur.spec)?;
-    }
-    cur.save()?;
+        if let Some(v) = u.memory_reservation {
+            s.memory_reservation = v;
+        }
+        if let Some(v) = u.nano_cpus {
+            s.nano_cpus = v;
+        }
+        if let Some(v) = u.cpu_shares {
+            s.cpu_shares = v;
+        }
+        if let Some(v) = u.cpu_quota {
+            s.cpu_quota = v;
+        }
+        if let Some(v) = u.cpu_period {
+            s.cpu_period = v;
+        }
+        if let Some(v) = &u.cpuset_cpus {
+            s.cpuset_cpus = v.clone();
+        }
+        if let Some(v) = u.pids_limit {
+            s.pids_limit = v;
+        }
+        if let Some(r) = &u.restart {
+            let (name, max) = r.split_once(':').unwrap_or((r, "0"));
+            if !["no", "always", "unless-stopped", "on-failure"].contains(&name) {
+                bail!("invalid restart policy: unknown policy '{}'; use one of 'no', 'always', 'on-failure', or 'unless-stopped'", name);
+            }
+            if s.auto_remove && name != "no" {
+                bail!("Restart policy cannot be updated because AutoRemove is enabled for the container");
+            }
+            s.restart_policy = name.into();
+            s.restart_max = max.parse().unwrap_or(0);
+        }
+        if cur.running() {
+            cgroup::apply(&cgroup::path_for(&cur.id), &cur.spec)?;
+        }
+        Ok(())
+    })?;
     crate::events::container("update", &cur, &[]);
     Ok(())
 }
@@ -665,19 +674,21 @@ pub fn pause(c: &Container, frozen: bool) -> Result<()> {
 
 pub fn rename(c: &Container, new_name: &str) -> Result<()> {
     let new_name = new_name.trim_start_matches('/');
-    if new_name == c.name {
-        bail!("Renaming a container with the same name as its current name");
-    }
     container::validate_name(new_name).map_err(|e| anyhow!("Error when allocating new name: {}", e))?;
     let _l = util::lock_file(&container::containers_root().join(".names.lock"))?;
-    if let Some(holder) = container::name_holder(new_name)? {
-        let holder = holder.id;
-        bail!("Error when allocating new name: Conflict. The container name \"/{}\" is already in use by container \"{}\". You have to remove (or rename) that container to be able to reuse that name.", new_name, holder);
-    }
-    let old = c.name.clone();
-    let mut c = c.clone();
-    c.name = new_name.to_string();
-    c.save()?;
+    let mut old = String::new();
+    let c = c.update_config(|current| {
+        if new_name == current.name {
+            bail!("Renaming a container with the same name as its current name");
+        }
+        if let Some(holder) = container::name_holder(new_name)? {
+            let holder = holder.id;
+            bail!("Error when allocating new name: Conflict. The container name \"/{}\" is already in use by container \"{}\". You have to remove (or rename) that container to be able to reuse that name.", new_name, holder);
+        }
+        old = current.name.clone();
+        current.name = new_name.to_string();
+        Ok(())
+    })?;
     crate::events::container("rename", &c, &[("oldName", &format!("/{}", old))]);
     Ok(())
 }
@@ -698,7 +709,7 @@ pub fn kill(c: &Container, signal: &str) -> Result<()> {
     }
     crate::events::container("kill", c, &[("signal", &sig.to_string())]);
     if sig == libc::SIGKILL {
-        wait_stopped(&c.id, Duration::from_secs(10));
+        wait_stopped(&c.id, Duration::from_secs(10))?;
     }
     Ok(())
 }
@@ -722,25 +733,49 @@ pub fn restore_after_boot() {
     if fs::read_to_string(&marker).map(|s| s.trim() == current).unwrap_or(false) {
         return;
     }
-    let _ = util::write_atomic(&marker, current.as_bytes());
-    for c in container::list_all().unwrap_or_default() {
-        let wanted = match c.spec.restart_policy.as_str() {
-            "always" => c.state.started_at > 0,
-            "unless-stopped" => c.state.started_at > 0 && !c.state.stopping,
-            _ => false,
-        };
-        let _ = c.update_state(|s| {
-            if s.status == "running" || s.status == "restarting" {
-                s.status = "exited".into();
-                s.pid = 0;
-            }
-        });
-        if wanted {
-            if let Ok(fresh) = Container::load(&c.id) {
-                let _ = start_detached(&fresh);
+    let containers = match container::list_all() {
+        Ok(containers) => containers,
+        Err(e) => {
+            eprintln!("cannot restore containers after boot: {:#}", e);
+            return;
+        }
+    };
+    let mut restart = Vec::new();
+    for c in containers {
+        match prepare_after_boot(&c) {
+            Ok(Some(c)) => restart.push(c),
+            Ok(None) => {},
+            Err(e) => {
+                eprintln!("cannot restore container {} after boot: {:#}", c.id, e);
+                return;
             }
         }
     }
+    if let Err(e) = util::write_atomic(&marker, current.as_bytes()) {
+        eprintln!("cannot record boot recovery: {:#}", e);
+        return;
+    }
+    for c in restart {
+        if let Err(e) = start_detached(&c) {
+            eprintln!("cannot restart container {} after boot: {:#}", c.id, e);
+        }
+    }
+}
+
+fn prepare_after_boot(c: &Container) -> Result<Option<Container>> {
+    let c = c.current()?;
+    let wanted = match c.spec.restart_policy.as_str() {
+        "always" => c.state.started_at > 0,
+        "unless-stopped" => c.state.started_at > 0 && !c.state.stopping,
+        _ => false,
+    };
+    c.update_state(|s| {
+        if s.status == "running" || s.status == "restarting" {
+            s.status = "exited".into();
+            s.pid = 0;
+        }
+    })?;
+    Ok(wanted.then_some(c))
 }
 
 pub fn exits_dir() -> PathBuf {
@@ -757,12 +792,24 @@ pub fn recorded_exit(id: &str) -> Option<i32> {
 }
 
 pub fn remove_files(c: &Container) -> Result<()> {
-    cgroup::remove(&c.id);
-    network::release_all(c);
-    if c.spec.auto_remove {
-        remove_anonymous_volumes(c);
-    }
-    container::remove_dir(c)
+    remove_files_with_volumes(c, false)
+}
+
+fn remove_files_with_volumes(c: &Container, volumes: bool) -> Result<()> {
+    container::remove_with(c, |current| {
+        if current.running() || current.state.status == "restarting" {
+            bail!(
+                "cannot remove container \"{}\": container is running: stop the container before removing or force remove",
+                current.name
+            );
+        }
+        cgroup::remove(&current.id);
+        network::release_all(current);
+        if volumes || current.spec.auto_remove {
+            remove_anonymous_volumes(current);
+        }
+        Ok(())
+    })
 }
 
 fn remove_anonymous_volumes(c: &Container) {
@@ -800,30 +847,28 @@ pub fn remove(c: &Container, force: bool, volumes: bool) -> Result<()> {
             unsafe { libc::kill(c.state.pid, libc::SIGKILL) };
             crate::events::container("kill", c, &[("signal", &libc::SIGKILL.to_string())]);
         }
-        wait_stopped(&c.id, Duration::from_secs(10));
+        wait_stopped(&c.id, Duration::from_secs(10))?;
     }
     wait_monitor_exit(c);
-    if volumes {
-        remove_anonymous_volumes(c);
-    }
-    remove_files(c)?;
+    remove_files_with_volumes(c, volumes)?;
     crate::events::container("destroy", c, &[]);
     Ok(())
 }
 
-pub fn wait_exit(c: &Container) -> i32 {
+pub fn wait_exit(c: &Container) -> Result<i32> {
     loop {
-        match Container::load(&c.id) {
+        match c.current() {
             Ok(cur) => {
                 if cur.state.status != "running" && cur.state.status != "restarting" && cur.state.status != "created" {
-                    return cur.state.exit_code;
+                    return Ok(cur.state.exit_code);
                 }
                 if cur.state.status == "created" && cur.state.started_at == 0 && !cur.is_alive() {
                     std::thread::sleep(Duration::from_millis(50));
                     continue;
                 }
             }
-            Err(_) => return c.state.exit_code,
+            Err(e) if e.downcast_ref::<crate::errdefs::ContainerLookupError>().is_some() => return Ok(c.state.exit_code),
+            Err(e) => return Err(e),
         }
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -887,8 +932,14 @@ pub fn unmount_plugin_volumes(c: &Container) {
             let d = volume_driver_of(&m.name);
             if d != "local" {
                 let _ = crate::plugins::volume_unmount(&d, &m.name, &c.id);
-            } else if !container::list_live().unwrap_or_default().iter().any(|o| o.id != c.id && o.running() && o.spec.mounts.iter().any(|x| x.kind == "volume" && x.name == m.name)) {
-                let _ = unmount_local_volume(&m.name);
+            } else {
+                match container::list_live() {
+                    Ok(live) if !live.iter().any(|o| o.id != c.id && o.running() && o.spec.mounts.iter().any(|x| x.kind == "volume" && x.name == m.name)) => {
+                        let _ = unmount_local_volume(&m.name);
+                    }
+                    Ok(_) => {}
+                    Err(e) => eprintln!("cannot check users of volume {} before unmount: {:#}", m.name, e),
+                }
             }
         }
     }
@@ -967,17 +1018,16 @@ fn local_volume_metas() -> Vec<VolumeMeta> {
 /// Names of the volumes any container (running or not) mounts: one load of
 /// every container, for checking many volumes (`volume_in_use` per volume
 /// loads every container per volume).
-pub fn volumes_in_use() -> std::collections::HashSet<String> {
-    container::list_all()
-        .unwrap_or_default()
+pub fn volumes_in_use() -> Result<std::collections::HashSet<String>> {
+    Ok(container::list_all()?
         .iter()
         .flat_map(|c| c.spec.mounts.iter().filter(|m| m.kind == "volume").map(|m| m.name.clone()))
-        .collect()
+        .collect())
 }
 
 /// The newest container (running or not) that mounts volume `name`.
-pub fn volume_in_use(name: &str) -> Option<String> {
-    container::volume_users(name).unwrap_or_default().into_iter().next().map(|c| c.id)
+pub fn volume_in_use(name: &str) -> Result<Option<String>> {
+    Ok(container::volume_users(name)?.into_iter().next().map(|c| c.id))
 }
 
 pub fn remove_volume(name: &str, force: bool) -> Result<()> {
@@ -991,7 +1041,7 @@ pub fn remove_volume(name: &str, force: bool) -> Result<()> {
         },
     };
     if !force {
-        if let Some(id) = volume_in_use(name) {
+        if let Some(id) = volume_in_use(name)? {
             bail!("remove {}: volume is in use - [{}]", name, id);
         }
     }
@@ -1058,10 +1108,14 @@ pub fn prune_networks(pf: &crate::filters::PruneFilter) -> Result<Vec<String>> {
 pub fn prune_volumes(all: bool, pf: &crate::filters::PruneFilter) -> Result<(Vec<String>, u64)> {
     let mut removed = Vec::new();
     let mut freed = 0;
-    let used = std::cell::OnceCell::new();
-    for v in list_volumes() {
+    let candidates: Vec<_> = list_volumes().into_iter().filter(|v| (all || v.anonymous) && pf.labels_match(&v.labels)).collect();
+    if candidates.is_empty() {
+        return Ok((removed, freed));
+    }
+    let used = volumes_in_use()?;
+    for v in candidates {
         // remove_volume re-checks that the volume is unused right before removing it.
-        if (all || v.anonymous) && pf.labels_match(&v.labels) && !used.get_or_init(volumes_in_use).contains(&v.name) {
+        if !used.contains(&v.name) {
             freed += util::dir_size(&volumes_root().join(&v.name));
             remove_volume(&v.name, false)?;
             removed.push(v.name);
@@ -1073,6 +1127,124 @@ pub fn prune_volumes(all: bool, pf: &crate::filters::PruneFilter) -> Result<(Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Each child runs exactly one case. FDOCK_ROOT never changes underneath
+    // the other tests in the parent test process.
+    fn isolated_store_case(test: &str, body: impl FnOnce()) {
+        if std::env::var("FDOCK_OPS_STORE_TEST").as_deref() == Ok(test) {
+            body();
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("fdock-ops-store-{}", util::random_id()));
+        fs::create_dir_all(&root).unwrap();
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test, "--nocapture"])
+            .env("FDOCK_OPS_STORE_TEST", test)
+            .env("FDOCK_ROOT", &root)
+            .output().unwrap();
+        fs::remove_dir_all(&root).unwrap();
+        assert!(result.status.success(), "child case failed: {}\n{}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
+    }
+
+    #[test]
+    fn stale_failed_start_cannot_remove_a_replacement_or_its_volume() {
+        isolated_store_case("ops::tests::stale_failed_start_cannot_remove_a_replacement_or_its_volume", || {
+            let mut old = Container { id: format!("{:064x}", 1), name: "old".into(), created: 1, ..Default::default() };
+            old.spec.auto_remove = true;
+            old.spec.mounts.push(Mount { kind: "volume".into(), name: "protected".into(), options: vec!["anonymous".into()], ..Default::default() });
+            old.create().unwrap();
+            container::remove_dir(&old).unwrap();
+            let mut replacement = old.clone();
+            replacement.name = "replacement".into();
+            replacement.create().unwrap();
+            replacement.update_state(|s| s.status = "created".into()).unwrap();
+            let payload = volumes_root().join("protected/_data/keep");
+            fs::create_dir_all(payload.parent().unwrap()).unwrap();
+            fs::write(&payload, b"replacement data").unwrap();
+            let config = replacement.dir().join("config.json");
+            let before = fs::read(&config).unwrap();
+
+            // The stale handle fails before a shim is started. Auto-remove
+            // cleanup must retain that handle, not reload the replacement.
+            assert!(start_with_clients(&old, 0).is_err());
+            assert_eq!(fs::read(&config).unwrap(), before);
+            assert_eq!(fs::read(&payload).unwrap(), b"replacement data");
+            assert_eq!(Container::load(&old.id).unwrap().incarnation, replacement.incarnation);
+        });
+    }
+
+    #[test]
+    fn waits_report_corrupt_state_without_claiming_success() {
+        isolated_store_case("ops::tests::waits_report_corrupt_state_without_claiming_success", || {
+            let mut c = Container { id: format!("{:064x}", 2), name: "waiter".into(), created: 1, ..Default::default() };
+            c.create().unwrap();
+            let state = c.dir().join("state.json");
+            fs::write(&state, b"{broken").unwrap();
+            assert!(wait_exit(&c).is_err());
+            assert!(wait_stopped(&c.id, Duration::ZERO).is_err());
+            assert_eq!(fs::read(&state).unwrap(), b"{broken");
+            util::write_json(&state, &container::State { status: "exited".into(), exit_code: 17, ..Default::default() }).unwrap();
+            assert_eq!(wait_exit(&c).unwrap(), 17);
+            assert_eq!(wait_stopped(&c.id, Duration::ZERO).unwrap().unwrap().state.exit_code, 17);
+        });
+    }
+
+    #[test]
+    fn removal_rechecks_latest_running_state_before_cleanup() {
+        isolated_store_case("ops::tests::removal_rechecks_latest_running_state_before_cleanup", || {
+            let mut c = Container { id: format!("{:064x}", 3), name: "became-running".into(), created: 1, ..Default::default() };
+            c.spec.mounts.push(Mount { kind: "volume".into(), name: "protected".into(), options: vec!["anonymous".into()], ..Default::default() });
+            c.create().unwrap();
+            let payload = volumes_root().join("protected/_data/keep");
+            fs::create_dir_all(payload.parent().unwrap()).unwrap();
+            fs::write(&payload, b"live container data").unwrap();
+            let config = fs::read(c.dir().join("config.json")).unwrap();
+            let pid = unsafe { libc::getpid() };
+            let pid_start = util::process_start_time(pid).unwrap();
+            for status in ["running", "restarting"] {
+                c.update_state(|s| {
+                    s.status = status.into();
+                    s.pid = pid;
+                    s.pid_start = pid_start;
+                }).unwrap();
+                let state = fs::read(c.dir().join("state.json")).unwrap();
+                let error = remove(&c, false, true).unwrap_err();
+                assert!(error.to_string().contains("container is running"), "{error:#}");
+                assert_eq!(fs::read(c.dir().join("config.json")).unwrap(), config);
+                assert_eq!(fs::read(c.dir().join("state.json")).unwrap(), state);
+                assert_eq!(fs::read(&payload).unwrap(), b"live container data");
+            }
+            c.update_state(|s| { s.status = "exited".into(); s.pid = 0; }).unwrap();
+            remove(&c, false, true).unwrap();
+            assert!(!c.dir().exists());
+            assert!(!payload.exists());
+        });
+    }
+
+    #[test]
+    fn boot_recovery_does_not_adopt_recreated_containers() {
+        isolated_store_case("ops::tests::boot_recovery_does_not_adopt_recreated_containers", || {
+            let mut old = Container { id: format!("{:064x}", 4), name: "boot-old".into(), created: 1, ..Default::default() };
+            old.spec.restart_policy = "always".into();
+            old.create().unwrap();
+            old.update_state(|s| { s.status = "exited".into(); s.started_at = 1; }).unwrap();
+            assert!(prepare_after_boot(&old).unwrap().is_some());
+            container::remove_dir(&old).unwrap();
+            let mut replacement = old.clone();
+            replacement.name = "boot-replacement".into();
+            replacement.create().unwrap();
+            replacement.update_state(|s| s.status = "created".into()).unwrap();
+            let config = fs::read(replacement.dir().join("config.json")).unwrap();
+            let state = fs::read(replacement.dir().join("state.json")).unwrap();
+            assert!(prepare_after_boot(&old).is_err());
+            assert_eq!(fs::read(replacement.dir().join("config.json")).unwrap(), config);
+            assert_eq!(fs::read(replacement.dir().join("state.json")).unwrap(), state);
+            assert!(prepare_after_boot(&replacement).unwrap().is_none());
+            fs::write(replacement.dir().join("state.json"), b"{broken").unwrap();
+            assert!(prepare_after_boot(&replacement).is_err());
+            assert_eq!(fs::read(replacement.dir().join("state.json")).unwrap(), b"{broken");
+        });
+    }
 
     fn rejects(f: impl FnOnce(&mut CreateOpts)) -> String {
         let mut o = CreateOpts::for_image("alpine");

@@ -1,0 +1,95 @@
+{
+  "status": "Integration environment limited; full E2E and public Engine API listener unverified",
+  "passed": [
+    {
+      "check": "cargo test --locked with workspace TMPDIR",
+      "result": "104 passed; 0 failed; 2 pre-existing benchmark tests ignored"
+    },
+    {
+      "check": "cargo clippy --locked --all-targets -- -D warnings",
+      "result": "passed"
+    },
+    {
+      "check": "cargo build --locked",
+      "result": "passed"
+    },
+    {
+      "check": "official Rust 1.100.1 toolchain and crates",
+      "result": "downloaded, toolchain SHA-256 verified, compiled without dependency changes"
+    },
+    {
+      "check": "unshare --user --map-root-user metadata CLI",
+      "result": "empty image import and host-network container create passed"
+    },
+    {
+      "check": "Existing Compose CLI and in-process Engine API",
+      "result": "Empty image import, compose create, CLI inspect created/project label, compose ps --all, compose down, and empty CLI ps all passed under unshare --user --map-root-user; no FDOCK_ROOTLESS override needed",
+      "evidence": "/workspace/scratch/9acebd07f337/validation/compose-internal-api-probe.json"
+    },
+    {
+      "check": "cargo build --locked --release",
+      "result": "passed; production release profile unchanged",
+      "evidence": "/workspace/scratch/9acebd07f337/validation/baseline-release-build.json",
+      "binary_sha256": "a591cebbbdbfa5d81531d799b83ea23348256aa6d987d0a9617b85cc29a24b5a"
+    }
+  ],
+  "blockers": [
+    {
+      "check": "cgroup2 delegation",
+      "operation": "mkdir child cgroup on a private cgroup2 mount",
+      "result": "Permission denied; reading controllers succeeds"
+    },
+    {
+      "check": "network bridge setup",
+      "operation": "ip link in private user+network namespace",
+      "result": "Cannot open netlink socket: Operation not permitted"
+    },
+    {
+      "check": "standard rootfs import",
+      "operation": "official Alpine minirootfs import in single-ID namespace",
+      "result": "unmapped archive gid=42 rejected with Invalid argument"
+    },
+    {
+      "check": "standard runtime with single-ID fixture",
+      "operation": "fdock run --network host",
+      "result": "devpts gid=5 is unmapped and rejected with Invalid argument"
+    },
+    {
+      "check": "mapped gid=5 runtime",
+      "operation": "fdock run --user 0:5 --network host",
+      "result": "read-only sys bind rejected with Operation not permitted"
+    },
+    {
+      "check": "rootless privileged smoke in private namespace",
+      "operation": "fdock run --privileged --user 0:5 --network host",
+      "result": "setgroups denied after unprivileged gid mapping"
+    },
+    {
+      "check": "public Engine API Unix listener",
+      "operation": "fdock system service --socket <workspace>/api.sock",
+      "result": "listen: Operation not permitted"
+    },
+    {
+      "check": "macOS VM E2E",
+      "operation": "not run",
+      "result": "host is Linux, no macOS Virtualization.framework environment"
+    }
+  ],
+  "not_changed": [
+    "repository sources",
+    "tests/assertions",
+    "system packages",
+    "host mounts",
+    "host network",
+    "remote repository"
+  ],
+  "preserved_requirements": [
+    "normal multi-UID image ownership",
+    "cgroup behavior",
+    "real bridge networking",
+    "live shim lifecycle",
+    "public CLI/API parity",
+    "macOS behavior"
+  ],
+  "next_step": "Use normal CLI metadata process concurrency and internal UnixStream::pair API routing for available checks; run full runtime/network/public-listener gates later in an authorized Linux environment with delegated cgroup v2, allowed netlink and Unix socket binding, and proper UID/GID mapping."
+}

@@ -59,8 +59,15 @@ def main() -> int:
             if a != b:
                 diffs += 1
                 print(f"DIFF {' '.join(path + extra)}\n  base: {a}\n  cand: {b}")
-        rc, out, _ = run(cand, path + ["--help"], env)
-        for s in subcommands(out.decode()):
+        rc, out, err = run(cand, path + ["--help"], env)
+        if rc != 0:
+            print(f"Cannot enumerate help for {' '.join(path) or 'fdock'}: exit {rc}: {err.decode(errors='replace')}")
+            return 1
+        commands = subcommands(out.decode())
+        if not path and not commands:
+            print("Cannot enumerate fdock commands: the top-level help contains no subcommands")
+            return 1
+        for s in commands:
             todo.append(path + [s])
     print(f"{len(seen)} command paths, {checked} invocations, {diffs} differences")
     return 1 if diffs else 0

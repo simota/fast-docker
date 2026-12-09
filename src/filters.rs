@@ -350,6 +350,10 @@ impl VolumeFilter {
         Ok(VolumeFilter { dangling: f.bool_value("dangling")?, f })
     }
 
+    pub fn needs_used(&self) -> bool {
+        self.dangling.is_some()
+    }
+
     /// `in_use` tells whether a container references the volume.
     pub fn matches(&self, v: &VolumeMeta, in_use: impl Fn(&str) -> bool) -> bool {
         let f = &self.f;

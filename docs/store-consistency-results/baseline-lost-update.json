@@ -1,0 +1,16 @@
+{
+  "binary": "/workspace/scratch/9acebd07f337/validation/baseline/target/debug/fdock",
+  "binary_sha256": "0f76cfbe4491c414a87382e3d1021870940099e27e6d79ed5de2dd737a0e8852",
+  "api_test_binary": "/workspace/scratch/9acebd07f337/validation/baseline/target/debug/build/fdock/e669311f8f124634/out/fdock-e669311f8f124634",
+  "api_test_binary_sha256": "764128904629846db256aaa60d4fce101d0dd495f729e9831c6850d835047b64",
+  "http_transport": "inherited socketpairs / production HTTP handler",
+  "running_containers_exercised": false,
+  "rounds": 30,
+  "cases_requested": [
+    "updates"
+  ],
+  "results": {},
+  "complete": false,
+  "error": "Traceback (most recent call last):\n  File \"/workspace/scratch/9acebd07f337/fast-docker/tests/compat/store_consistency.py\", line 400, in main\n    report[\"results\"][case] = getattr(suite, case)()\n                              ^^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/scratch/9acebd07f337/fast-docker/tests/compat/store_consistency.py\", line 174, in updates\n    require(actual == expected, f\"round {i}: successful updates lost: {actual} != {expected}\")\n  File \"/workspace/scratch/9acebd07f337/fast-docker/tests/compat/store_consistency.py\", line 39, in require\n    raise AssertionError(message)\nAssertionError: round 0: successful updates lost: {'memory': 16777216, 'cpu_shares': 512, 'pids_limit': 128, 'memory_swap': 0, 'cpu_quota': 0, 'cpu_period': 100000, 'restart_policy': 'on-failure', 'restart_max': 3} != {'memory': 16777216, 'cpu_shares': 512, 'pids_limit': 128, 'memory_swap': 33554432, 'cpu_quota': 200000, 'cpu_period': 100000, 'restart_policy': 'on-failure', 'restart_max': 3}\n",
+  "server_log": "\nrunning 1 test\n"
+}

@@ -4,7 +4,7 @@
 Runs WORKERS threads that drive the candidate fdock through run -d, stop,
 start, kill, rm -f and run --rm on short-lived containers, next to FLAPPING
 containers with --restart always that cycle through running and restarting,
-while a checker takes each container's lock (the lock every state writer
+while a checker takes each container's lock (the stable lock every current state writer
 holds) and requires: state.json status running/restarting => .idx/r/<id>.
 After the workload stops, `ps` from the candidate (live index) and the
 baseline (scans every container) must list the same containers.
@@ -85,7 +85,7 @@ def main() -> int:
                     ids = []
                 for cid in ids:
                     try:
-                        lk = os.open(os.path.join(cdir, cid, ".lock"), os.O_RDONLY)
+                        lk = os.open(os.path.join(cdir, ".locks", cid), os.O_RDONLY)
                     except FileNotFoundError:
                         continue
                     try:

@@ -446,10 +446,10 @@ pub fn image(img: &Image) -> Value {
     v
 }
 
-pub fn network(n: &Network) -> Value {
+pub fn network(n: &Network) -> anyhow::Result<Value> {
     let mut containers = Map::new();
     // endpoints() is empty unless the container is running.
-    for c in crate::container::list_live().unwrap_or_default() {
+    for c in crate::container::list_live()? {
         for e in c.endpoints().into_iter().filter(|e| e.network == n.name) {
             containers.insert(c.id.clone(), json!({
                 "Name": c.name,
@@ -497,7 +497,7 @@ pub fn network(n: &Network) -> Value {
         let total = 1u64 << (32 - u32::from(len.min(32)));
         v["Status"] = json!({"IPAM": {"Subnets": {n.subnet.clone(): {"IPsInUse": in_use, "DynamicIPsAvailable": total.saturating_sub(in_use)}}}});
     }
-    v
+    Ok(v)
 }
 
 pub fn volume(v: &crate::ops::VolumeMeta) -> Value {

@@ -1,0 +1,25 @@
+{
+  "command": [
+    "cargo",
+    "build",
+    "--locked",
+    "--release"
+  ],
+  "cwd": "/workspace/scratch/9acebd07f337/validation/baseline",
+  "exit_code": 0,
+  "elapsed_seconds": 307.127,
+  "log": "/workspace/scratch/9acebd07f337/validation/baseline-release-build.log",
+  "source_manifest": "/workspace/scratch/9acebd07f337/validation/baseline-source-sha256.json",
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "binary": "/workspace/scratch/9acebd07f337/validation/baseline/target/release/fdock",
+  "binary_sha256": "a591cebbbdbfa5d81531d799b83ea23348256aa6d987d0a9617b85cc29a24b5a",
+  "binary_bytes": 12095072,
+  "base_commit": "a7f6a574e27992c98f0550dcaec8919660f08f48",
+  "source_manifest_sha256": "00d27f60e5df789146fc8eee5ea7e4de7fefd8d79b11a16be7f7b9562b398841",
+  "build_input_count": 57,
+  "version_smoke": {
+    "command": "unshare --user --map-root-user <baseline-release-fdock> --version",
+    "exit_code": 0,
+    "output": "fdock 0.1.0"
+  }
+}

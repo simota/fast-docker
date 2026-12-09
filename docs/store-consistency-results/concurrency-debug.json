@@ -1,0 +1,66 @@
+{
+  "binary": "/workspace/scratch/9acebd07f337/fast-docker/target/debug/fdock",
+  "binary_sha256": "8e89f822211b5496ae65c0da35a6c6f478dc82254ae17d1ab63980f9e7ab9d34",
+  "api_test_binary": "/workspace/scratch/9acebd07f337/fast-docker/target/debug/build/fdock/e669311f8f124634/out/fdock-e669311f8f124634",
+  "api_test_binary_sha256": "d9bc0148fa67284869c097e5c04d1fb4600094b81ad66ceaaba464683e8129e8",
+  "http_transport": "inherited socketpairs / production HTTP handler",
+  "running_containers_exercised": false,
+  "rounds": 30,
+  "cases_requested": [
+    "updates",
+    "creates",
+    "deletes",
+    "errors",
+    "network_metadata",
+    "compose",
+    "indexes"
+  ],
+  "results": {
+    "updates": {
+      "rounds": 30,
+      "successful_updates_checked": 240
+    },
+    "creates": {
+      "rounds": 30,
+      "contenders_per_name": 8
+    },
+    "deletes": {
+      "rounds": 30,
+      "update_responses": {
+        "200": 2,
+        "404": 28
+      }
+    },
+    "errors": {
+      "faults": [
+        "corrupt state",
+        "corruption during streamed wait",
+        "non-directory volume index",
+        "corrupt in-use config",
+        "invalid v1/a1/r1 markers"
+      ],
+      "volume_payload_preserved": true,
+      "failed_boot_recovery_not_committed": true
+    },
+    "network_metadata": {
+      "rounds": 30,
+      "same_network_contenders": 8,
+      "kernel_endpoints_exercised": false
+    },
+    "compose": {
+      "created_updated_removed": 2,
+      "transport": "production Compose in-process Engine API"
+    },
+    "indexes": {
+      "records_checked": 1,
+      "lookup_forms": [
+        "name",
+        "full ID",
+        "12-character prefix"
+      ],
+      "label_and_live_checked": true
+    }
+  },
+  "complete": true,
+  "server_log": "\nrunning 1 test\n"
+}

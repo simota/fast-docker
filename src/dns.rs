@@ -1,7 +1,9 @@
 use crate::container;
 use crate::util::{self, cstr};
+use anyhow::Result;
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, UdpSocket};
+use std::path::Path;
 use std::time::Duration;
 
 pub const RESOLVER: &str = "127.0.0.11";
@@ -74,12 +76,11 @@ struct Peer {
     primary: String,
 }
 
-fn own_networks(self_id: &str, initial: &[String]) -> Vec<String> {
-    let current: Vec<String> = container::Container::load(self_id)
-        .map(|c| c.state.endpoints.iter().map(|e| e.network.clone()).collect())
-        .unwrap_or_default();
+fn own_networks(root: &Path, self_id: &str, initial: &[String]) -> Result<Vec<String>> {
+    let c = container::Container::load_in(root, self_id)?;
+    let current: Vec<String> = c.state.endpoints.iter().map(|e| e.network.clone()).collect();
     let list = if current.is_empty() { initial.to_vec() } else { current };
-    list.into_iter().filter(|n| n != crate::network::DEFAULT_NETWORK).collect()
+    Ok(list.into_iter().filter(|n| n != crate::network::DEFAULT_NETWORK).collect())
 }
 
 /// Containers that were running with network endpoints when the store had
@@ -98,12 +99,18 @@ const PEERS_MAX_AGE: Duration = Duration::from_secs(1);
 /// Same answer as checking `running()` on every stored container: a
 /// container leaves "running" only through a state write (which changes the
 /// generation) or by its process dying, which `is_alive` re-checks per query.
-fn peers(networks: &[String]) -> Vec<Peer> {
+fn peers(root: &Path, networks: &[String]) -> Result<Vec<Peer>> {
     let generation = container::store_generation();
     let mut cache = PEERS.lock().unwrap_or_else(|e| e.into_inner());
+    peers_with_cache(root, networks, generation, &mut cache)
+}
+
+fn peers_with_cache(root: &Path, networks: &[String], generation: String, cache: &mut Option<PeerCache>) -> Result<Vec<Peer>> {
     let fresh = cache.as_ref().is_some_and(|c| c.generation == generation && c.loaded.elapsed() < PEERS_MAX_AGE);
     if !fresh {
-        let running = container::list_live().unwrap_or_default().into_iter().filter(|c| c.running() && !c.state.endpoints.is_empty()).collect();
+        // Failed refreshes must not publish an empty, apparently valid cache.
+        // Its old generation/age remains stale, so the next query retries.
+        let running = container::list_live_in(root)?.into_iter().filter(|c| c.running() && !c.state.endpoints.is_empty()).collect();
         *cache = Some(PeerCache { generation, loaded: std::time::Instant::now(), running });
     }
     let mut out = Vec::new();
@@ -125,7 +132,7 @@ fn peers(networks: &[String]) -> Vec<Peer> {
             });
         }
     }
-    out
+    Ok(out)
 }
 
 fn ptr_target(name: &str) -> Option<IpAddr> {
@@ -139,13 +146,16 @@ fn ptr_target(name: &str) -> Option<IpAddr> {
     None
 }
 
-fn local_answer(q: &Question, me: &Me, search: &[String]) -> Option<Vec<(u16, Vec<u8>)>> {
-    let networks = own_networks(&me.id, &me.initial);
-    let all = peers(&networks);
+type Answers = Vec<(u16, Vec<u8>)>;
+
+fn local_answer(q: &Question, me: &Me, search: &[String]) -> Result<Option<Answers>> {
+    let root = container::containers_root();
+    let networks = own_networks(&root, &me.id, &me.initial)?;
+    let all = peers(&root, &networks)?;
     if q.qtype == 12 {
-        let ip = ptr_target(&q.name)?;
-        let p = all.iter().find(|p| p.v4.map(IpAddr::V4) == Some(ip))?;
-        return Some(vec![(12, encode_name(&p.primary))]);
+        let Some(ip) = ptr_target(&q.name) else { return Ok(None) };
+        let Some(p) = all.iter().find(|p| p.v4.map(IpAddr::V4) == Some(ip)) else { return Ok(None) };
+        return Ok(Some(vec![(12, encode_name(&p.primary))]));
     }
     let mut candidates = vec![q.name.clone()];
     for s in search {
@@ -159,14 +169,14 @@ fn local_answer(q: &Question, me: &Me, search: &[String]) -> Option<Vec<(u16, Ve
         }
     }
     if let Some(vip) = candidates.iter().find_map(|c| crate::swarm::vip_lookup(c, &networks)) {
-        return Some(if matches!(q.qtype, 1 | 255) { vec![(1, vip.octets().to_vec())] } else { vec![] });
+        return Ok(Some(if matches!(q.qtype, 1 | 255) { vec![(1, vip.octets().to_vec())] } else { vec![] }));
     }
     if let Some(ips) = candidates.iter().find_map(|c| crate::swarm::task_lookup(c, &networks)) {
-        return Some(if matches!(q.qtype, 1 | 255) { ips.iter().map(|ip| (1, ip.octets().to_vec())).collect() } else { vec![] });
+        return Ok(Some(if matches!(q.qtype, 1 | 255) { ips.iter().map(|ip| (1, ip.octets().to_vec())).collect() } else { vec![] }));
     }
     let hits: Vec<&Peer> = all.iter().filter(|p| candidates.iter().any(|c| p.names.contains(c))).collect();
     if hits.is_empty() {
-        return None;
+        return Ok(None);
     }
     let mut answers = Vec::new();
     for p in hits {
@@ -184,7 +194,7 @@ fn local_answer(q: &Question, me: &Me, search: &[String]) -> Option<Vec<(u16, Ve
             _ => {}
         }
     }
-    Some(answers)
+    Ok(Some(answers))
 }
 
 fn forward_udp(query: &[u8], upstreams: &[SocketAddr]) -> Option<Vec<u8>> {
@@ -211,14 +221,18 @@ pub struct Me {
 }
 
 fn answer(query: &[u8], me: &Me, search: &[String], upstreams: &[SocketAddr]) -> Option<Vec<u8>> {
+    answer_with(query, |q| local_answer(q, me, search), || forward_udp(query, upstreams))
+}
+
+/// Shared by UDP and TCP: inability to read local records is SERVFAIL, not
+/// evidence that a name is absent and may be sent to an upstream resolver.
+fn answer_with(query: &[u8], local: impl FnOnce(&Question) -> Result<Option<Answers>>, forward: impl FnOnce() -> Option<Vec<u8>>) -> Option<Vec<u8>> {
     let q = parse_question(query)?;
-    if let Some(ans) = local_answer(&q, me, search) {
-        return Some(reply(query, &q, 0, &ans));
-    }
-    match forward_udp(query, upstreams) {
-        Some(r) => Some(r),
-        None => Some(reply(query, &q, 2, &[])),
-    }
+    Some(match local(&q) {
+        Ok(Some(ans)) => reply(query, &q, 0, &ans),
+        Ok(None) => forward().unwrap_or_else(|| reply(query, &q, 2, &[])),
+        Err(_) => reply(query, &q, 2, &[]),
+    })
 }
 
 pub fn upstreams_from(resolv: &str) -> Vec<SocketAddr> {
@@ -272,13 +286,7 @@ pub fn spawn(pid: i32, me: Me, search: Vec<String>, upstreams: Vec<SocketAddr>) 
                         if conn.read_exact(&mut q).is_err() {
                             break;
                         }
-                        let resp = match parse_question(&q) {
-                            Some(qq) => match local_answer(&qq, &n3, &s3) {
-                                Some(a) => reply(&q, &qq, 0, &a),
-                                None => forward_tcp(&q, &u3).unwrap_or_else(|| reply(&q, &qq, 2, &[])),
-                            },
-                            None => break,
-                        };
+                        let Some(resp) = answer_with(&q, |qq| local_answer(qq, &n3, &s3), || forward_tcp(&q, &u3)) else { break };
                         let mut out = (resp.len() as u16).to_be_bytes().to_vec();
                         out.extend_from_slice(&resp);
                         if conn.write_all(&out).is_err() {
@@ -338,6 +346,148 @@ fn forward_tcp(query: &[u8], upstreams: &[SocketAddr]) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct DnsStore(std::path::PathBuf);
+
+    impl DnsStore {
+        fn new() -> Self {
+            let root = std::env::temp_dir().join(format!("fdock-dns-store-{}", util::random_id()));
+            std::fs::create_dir(&root).unwrap();
+            Self(root)
+        }
+
+        fn container(&self, id: char, name: &str, running: bool) -> container::Container {
+            let mut c = container::Container {
+                id: id.to_string().repeat(64), name: name.into(), created: 1,
+                spec: container::Spec { network: "private".into(), ..Default::default() },
+                ..Default::default()
+            };
+            c.create_in(&self.0).unwrap();
+            if running {
+                c.update_state_in(&self.0, |state| {
+                    state.status = "running".into();
+                    state.pid = std::process::id() as i32;
+                    state.pid_start = util::process_start_time(state.pid).unwrap();
+                    state.endpoints = vec![container::EndpointState {
+                        network: "private".into(), ip: "10.0.0.7".into(), aliases: vec!["service".into()],
+                        ..Default::default()
+                    }];
+                }).unwrap();
+            }
+            c
+        }
+    }
+
+    impl Drop for DnsStore {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn question(name: &str, qtype: u16) -> Vec<u8> {
+        let mut query = vec![0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0];
+        query.extend_from_slice(&encode_name(name));
+        query.extend_from_slice(&qtype.to_be_bytes());
+        query.extend_from_slice(&1u16.to_be_bytes());
+        query
+    }
+
+    #[test]
+    fn initial_networks_require_readable_committed_container() {
+        let store = DnsStore::new();
+        let c = store.container('a', "caller", false);
+        let initial = vec![crate::network::DEFAULT_NETWORK.into(), "private".into()];
+        assert_eq!(own_networks(&store.0, &c.id, &initial).unwrap(), vec!["private"]);
+        c.update_state_in(&store.0, |state| {
+            state.endpoints = vec![container::EndpointState { network: "connected".into(), ..Default::default() }];
+        }).unwrap();
+        assert_eq!(own_networks(&store.0, &c.id, &initial).unwrap(), vec!["connected"]);
+        std::fs::write(store.0.join(&c.id).join("state.json"), b"{corrupt state").unwrap();
+        assert!(own_networks(&store.0, &c.id, &initial).is_err());
+        assert!(own_networks(&store.0, &"b".repeat(64), &initial).is_err());
+    }
+
+    #[test]
+    fn failed_peer_refresh_is_not_cached_as_empty_and_retries_after_repair() {
+        for expired in [false, true] {
+            let store = DnsStore::new();
+            let peer = store.container('b', "web", true);
+            let networks = vec!["private".into()];
+            let mut cache = None;
+            let found = peers_with_cache(&store.0, &networks, "before".into(), &mut cache).unwrap();
+            assert_eq!(found.len(), 1);
+            assert!(found[0].names.contains(&"web".into()));
+            assert!(found[0].names.contains(&"service".into()));
+            assert_eq!(found[0].v4, Some(Ipv4Addr::new(10, 0, 0, 7)));
+            if expired {
+                cache.as_mut().unwrap().loaded = std::time::Instant::now() - PEERS_MAX_AGE;
+            }
+            let loaded = cache.as_ref().unwrap().loaded;
+            let generation = if expired { "before" } else { "after" };
+            let path = store.0.join(&peer.id).join("state.json");
+            let state = std::fs::read(&path).unwrap();
+            std::fs::write(&path, b"{corrupt peer state").unwrap();
+            for _ in 0..2 {
+                assert!(peers_with_cache(&store.0, &networks, generation.into(), &mut cache).is_err());
+                let old = cache.as_ref().unwrap();
+                assert_eq!(old.generation, "before");
+                assert_eq!(old.loaded, loaded);
+                assert_eq!(old.running.len(), 1);
+            }
+            let mut empty = None;
+            assert!(peers_with_cache(&store.0, &networks, generation.into(), &mut empty).is_err());
+            assert!(empty.is_none());
+            std::fs::write(&path, state).unwrap();
+            let found = peers_with_cache(&store.0, &networks, generation.into(), &mut cache).unwrap();
+            assert_eq!(found.len(), 1);
+            assert_eq!(cache.as_ref().unwrap().generation, generation);
+        }
+    }
+
+    #[test]
+    fn own_and_peer_store_failures_return_servfail_without_forwarding() {
+        let store = DnsStore::new();
+        let own = store.container('a', "caller", false);
+        let peer = store.container('b', "web", true);
+        let networks = vec!["private".into()];
+        let query = question("web", 1);
+        let own_state = store.0.join(&own.id).join("state.json");
+        std::fs::write(&own_state, b"{corrupt own state").unwrap();
+        let own_response = answer_with(&query,
+            |_| own_networks(&store.0, &own.id, &networks).map(|_| None),
+            || panic!("own-store failure was forwarded upstream")).unwrap();
+        std::fs::remove_file(own_state).unwrap();
+        std::fs::write(store.0.join(&peer.id).join("state.json"), b"{corrupt peer state").unwrap();
+        let mut cache = None;
+        let peer_response = answer_with(&query,
+            |_| peers_with_cache(&store.0, &networks, "generation".into(), &mut cache).map(|_| None),
+            || panic!("peer-store failure was forwarded upstream")).unwrap();
+        for response in [own_response, peer_response] {
+            assert_eq!(&response[..2], &query[..2]);
+            assert_eq!(response[3] & 0x0f, 2);
+            assert_eq!(&response[6..8], &[0, 0]);
+            assert_eq!(&response[12..], &query[12..]);
+        }
+        assert!(cache.is_none());
+    }
+
+    #[test]
+    fn successful_local_absent_and_forwarded_answers_keep_their_meaning() {
+        let query = question("web", 1);
+        let local = answer_with(&query, |_| Ok(Some(vec![(1, vec![10, 0, 0, 7])])),
+            || panic!("local answer was forwarded")).unwrap();
+        assert_eq!(local[3] & 0x0f, 0);
+        assert_eq!(&local[local.len() - 4..], &[10, 0, 0, 7]);
+        let empty = answer_with(&question("web", 28), |_| Ok(Some(vec![])),
+            || panic!("local NOERROR with no AAAA answer was forwarded")).unwrap();
+        assert_eq!(empty[3] & 0x0f, 0);
+        assert_eq!(&empty[6..8], &[0, 0]);
+        let forwarded = vec![1, 2, 3, 4];
+        assert_eq!(answer_with(&query, |_| Ok(None), || Some(forwarded.clone())), Some(forwarded));
+        assert_eq!(answer_with(&query, |_| Ok(None), || None).unwrap()[3] & 0x0f, 2);
+        assert!(answer_with(&[], |_| panic!("malformed question was resolved"),
+            || panic!("malformed question was forwarded")).is_none());
+    }
 
     #[test]
     fn parse_and_reply() {

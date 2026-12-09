@@ -1,0 +1,15 @@
+{
+  "io_result": "Permission denied reading own unreaped child /proc/<pid>/io; both true and Python fixture read probes exit 0",
+  "stat_wait4_result": {
+    "stat": "6 (true) Z 5 1 1 0 -1 4227084 158 0 0 0 0 0 0 0 20 0 1 0 179675 0 0 18446744073709551615 0 0 0 0 0 0 0 0 0 1 0 0 17 5 0 0 0 0 0 0 0 0 0 0 0 0 0\n",
+    "rusage": {
+      "ru_utime": 0.004566,
+      "ru_stime": 0.0,
+      "ru_minflt": 158,
+      "ru_majflt": 0,
+      "ru_inblock": 0,
+      "ru_oublock": 0
+    },
+    "returncode": 0
+  }
+}
