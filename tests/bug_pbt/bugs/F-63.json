@@ -1,0 +1,32 @@
+{
+  "id": "F-63",
+  "commits": [
+    "6d56ba9"
+  ],
+  "introduced": "087c167",
+  "source": "commit message ('a directory deleted or moved away still reaches the sync'); hunk of 6d56ba9 in src/watch.rs (Trigger::matches)",
+  "title": "with an include list, the deletion or move-away of a directory was filtered out of the sync",
+  "contract": "Under an include rule a deleted or moved-away path still reaches the sync (unless ignore names it); an existing file is routed iff the rule selects it, an existing directory always",
+  "status": "pbt",
+  "tests": [
+    "watch::bug_pbt_g8::f63_prop_removed_paths_are_never_filtered_out",
+    "watch::bug_pbt_g8::f65_prop_inotify_watch_keeps_the_container_in_step"
+  ],
+  "examples": [
+    "watch::bug_pbt_g8::f63_example_moved_away_directory_reaches_the_sync"
+  ],
+  "mutants": [
+    {
+      "name": "f63_nonexistent_counts_as_file",
+      "kind": "revert",
+      "test": "watch::bug_pbt_g8::f63_prop_removed_paths_are_never_filtered_out",
+      "edits": [
+        {
+          "file": "src/watch.rs",
+          "old": "if fs::symlink_metadata(p).map(|m| !m.is_dir()).unwrap_or(false) && !inc.excluded(&rel_s) {",
+          "new": "if !p.is_dir() && !inc.excluded(&rel_s) {"
+        }
+      ]
+    }
+  ]
+}

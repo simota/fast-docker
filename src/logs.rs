@@ -386,8 +386,40 @@ impl Drop for SnapshotReservation {
 pub fn read(
     path: &PathBuf,
     opts: &ReadOpts,
+    alive: impl FnMut() -> bool,
+    sink: impl FnMut(&Entry, &[u8]) -> bool,
+) -> Result<()> {
+    read_opening(path, opts, alive, sink, |p: &Path| fs::File::open(p))
+}
+
+/// The follow loop's rotation check: the file now at `path` when it is
+/// another inode than the one being followed (`ino`, then updated).
+/// Rotation can happen again between the path stat and the open, so the
+/// inode recorded is the opened file's own, never the stat's. `open` is
+/// `File::open` (a parameter so tests can interleave rotations with it).
+fn reopen_rotated(path: &Path, ino: &mut u64, open: &mut impl FnMut(&Path) -> io::Result<fs::File>) -> Option<fs::File> {
+    use std::os::unix::fs::MetadataExt;
+    let md = fs::metadata(path).ok()?;
+    if md.ino() == *ino {
+        return None;
+    }
+    let f = open(path).ok()?;
+    // Follow the opened inode without rewinding the current one.
+    let opened = f.metadata().ok()?;
+    if opened.ino() == *ino {
+        return None;
+    }
+    *ino = opened.ino();
+    Some(f)
+}
+
+/// [`read`] with the follow loop's reopen done by `open`.
+fn read_opening(
+    path: &PathBuf,
+    opts: &ReadOpts,
     mut alive: impl FnMut() -> bool,
     mut sink: impl FnMut(&Entry, &[u8]) -> bool,
+    mut open: impl FnMut(&Path) -> io::Result<fs::File>,
 ) -> Result<()> {
     use std::os::unix::fs::MetadataExt;
     let mut old: Vec<PathBuf> = (1..100).map(|i| rotated(path, i)).take_while(|p| p.exists()).collect();
@@ -395,7 +427,7 @@ pub fn read(
     let needed = opts.tail.map(|n| n.saturating_add(1).min(old.len() + 1)).unwrap_or(old.len() + 1);
     let needed = if opts.follow { needed.max(2) } else { needed };
     let Some(mut reservation) = SnapshotReservation::new(needed) else {
-        return read_buffered(path, opts, alive, sink);
+        return read_buffered(path, opts, alive, sink, open);
     };
     let mut history = VecDeque::new();
     let mut old_lines = 0;
@@ -411,7 +443,7 @@ pub fn read(
                 // limit, rather than silently omitting readable rotations.
                 drop(history);
                 drop(reservation);
-                return read_buffered(path, opts, alive, sink);
+                return read_buffered(path, opts, alive, sink, open);
             }
             Err(_) => continue,
         };
@@ -432,7 +464,7 @@ pub fn read(
         Err(e) if descriptor_exhausted(&e) => {
             drop(history);
             drop(reservation);
-            return read_buffered(path, opts, alive, sink);
+            return read_buffered(path, opts, alive, sink, open);
         }
         Err(_) if !had_old_lines => return Ok(()),
         Err(_) => fs::File::open("/dev/null")?,
@@ -535,21 +567,10 @@ pub fn read(
             }
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
-        if let Ok(md) = fs::metadata(path) {
-            if md.ino() != ino {
-                if let Ok(f) = fs::File::open(path) {
-                    // Rotation can happen again between the path stat and open.
-                    // Follow the opened inode without rewinding the current one.
-                    if let Ok(opened) = f.metadata() {
-                        if opened.ino() != ino {
-                            ino = opened.ino();
-                            reader = BufReader::new(f);
-                            partial.clear();
-                            continue;
-                        }
-                    }
-                }
-            }
+        if let Some(f) = reopen_rotated(path, &mut ino, &mut open) {
+            reader = BufReader::new(f);
+            partial.clear();
+            continue;
         }
         let pos = reader.stream_position()?;
         reader.seek(SeekFrom::Start(pos))?;
@@ -564,6 +585,7 @@ fn read_buffered(
     opts: &ReadOpts,
     mut alive: impl FnMut() -> bool,
     mut sink: impl FnMut(&Entry, &[u8]) -> bool,
+    mut open: impl FnMut(&Path) -> io::Result<fs::File>,
 ) -> Result<()> {
     use std::os::unix::fs::MetadataExt;
     let mut lines: Vec<String> = Vec::new();
@@ -648,21 +670,10 @@ fn read_buffered(
             }
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
-        if let Ok(md) = fs::metadata(path) {
-            if md.ino() != ino {
-                if let Ok(f) = fs::File::open(path) {
-                    // Rotation can happen again between the path stat and open.
-                    // Follow the opened inode without rewinding the current one.
-                    if let Ok(opened) = f.metadata() {
-                        if opened.ino() != ino {
-                            ino = opened.ino();
-                            reader = BufReader::new(f);
-                            partial.clear();
-                            continue;
-                        }
-                    }
-                }
-            }
+        if let Some(f) = reopen_rotated(path, &mut ino, &mut open) {
+            reader = BufReader::new(f);
+            partial.clear();
+            continue;
         }
         let pos = reader.stream_position()?;
         reader.seek(SeekFrom::Start(pos))?;
@@ -1446,3 +1457,7 @@ mod tests {
         }));
     }
 }
+
+#[cfg(test)]
+#[path = "bug_pbt/logs_g8.rs"]
+mod bug_pbt_g8;

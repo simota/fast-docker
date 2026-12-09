@@ -1,0 +1,31 @@
+{
+  "id": "C-21",
+  "commits": [
+    "cef2b45"
+  ],
+  "source": "commit message ('json-file entries keep the attrs selected by labels/env log options for logs --details'); hunks of cef2b45 in src/logs.rs and src/cli.rs (Cmd::Logs used to discard details)",
+  "title": "logs --details was accepted but ignored, and json-file records never stored the log-opt attrs",
+  "contract": "json-file records keep the attrs selected by labels/env log options; logs --details prints them as k=v pairs joined by ',' (sorted by key) and a space before the line (after the timestamp); without --details the line is unchanged",
+  "status": "pbt",
+  "tests": [
+    "logs::bug_pbt_g8::c21_prop_details_print_the_recorded_attrs"
+  ],
+  "examples": [
+    "logs::bug_pbt_g8::c21_example_details_print_label_attrs"
+  ],
+  "note": "Docker query-escapes attrs keys/values in --details (moby attrsByteSlice uses url.QueryEscape); fdock prints them raw. The ignored property logs::bug_pbt_g8::c21_prop_details_escape_attrs_like_docker keeps the counterexample; the adopted property uses keys/values that QueryEscape leaves unchanged.",
+  "mutants": [
+    {
+      "name": "c21_attrs_not_recorded",
+      "kind": "revert",
+      "test": "logs::bug_pbt_g8::c21_prop_details_print_the_recorded_attrs",
+      "edits": [
+        {
+          "file": "src/logs.rs",
+          "old": "                \"{{\\\"log\\\":{},\\\"stream\\\":\\\"{}\\\"{},\\\"time\\\":\\\"{}\\\"}}\\n\",\n                json_escape(line),\n                name,\n                self.attrs,\n",
+          "new": "                \"{{\\\"log\\\":{},\\\"stream\\\":\\\"{}\\\",\\\"time\\\":\\\"{}\\\"}}\\n\",\n                json_escape(line),\n                name,\n"
+        }
+      ]
+    }
+  ]
+}
