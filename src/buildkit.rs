@@ -229,6 +229,49 @@ fn buildkit_version() -> Vec<u8> {
     Writer::new().str(1, "github.com/moby/buildkit").str(2, BUILDKIT_VERSION).str(3, env!("CARGO_PKG_VERSION")).done()
 }
 
+/// A `moby.buildkit.v1.PruneRequest`: `filter` (1, each a comma-separated
+/// list of `key==value`, `key~=value` or bare `key` conditions, all of which
+/// must hold), `keepDuration` (3, nanoseconds of recent use to keep) and
+/// `reservedSpace`/`keepBytes` (4). `all` (2) selects nothing extra: no fdock
+/// cache record is ever in use.
+fn prune_request(req: &[u8]) -> Result<build::CachePrune> {
+    let mut f = crate::filters::Filters::default();
+    let mut all_of = Vec::new();
+    let mut keep_duration = 0i64;
+    let mut keep_bytes = 0u64;
+    let mut r = proto::Reader::new(req);
+    while let Some((field, v)) = r.next()? {
+        match field {
+            1 => {
+                for cond in v.string().split(',').map(str::trim).filter(|c| !c.is_empty()) {
+                    let (k, op, val) = ["!=", "==", "~=", "="].iter().find_map(|op| cond.split_once(op).map(|(k, v)| (k, *op, v))).unwrap_or((cond, "==", "true"));
+                    if op == "!=" {
+                        return Err(crate::errdefs::invalid_parameter(format!("unsupported prune filter {:?}", cond)));
+                    }
+                    let k = k.trim();
+                    match k {
+                        "until" => {}
+                        // Conditions in one expression all hold: keep them
+                        // apart from `Filters`, whose values of a key are
+                        // alternatives.
+                        "id" | "type" | "description" => all_of.push((k.to_string(), val.trim().to_string())),
+                        _ => f.add(k, val.trim()),
+                    }
+                }
+            }
+            3 => keep_duration = v.uint() as i64,
+            4 => keep_bytes = v.uint(),
+            _ => {}
+        }
+    }
+    let mut p = build::CachePrune::from_filters(&f, keep_bytes)?;
+    p.all_of = all_of;
+    if keep_duration > 0 {
+        p.until = Some(util::now_nanos() - keep_duration as i128);
+    }
+    Ok(p)
+}
+
 fn usage_records() -> Vec<(PathBuf, Vec<u8>)> {
     let mut out = Vec::new();
     let Ok(rd) = fs::read_dir(build::cache_dir()) else { return out };
@@ -358,12 +401,19 @@ fn dispatch(s: &mut Stream, path: &str) -> Result<()> {
                 Ok(w.done())
             }),
             "Prune" => {
-                s.recv()?;
+                let req = s.recv()?;
+                let selected: std::collections::HashSet<PathBuf> = build::select_cache(&prune_request(&req.unwrap_or_default())?).into_iter().map(|(p, _)| p).collect();
+                let mut removed = false;
                 for (p, r) in usage_records() {
-                    fs::remove_file(&p)?;
-                    s.send(&r)?;
+                    if selected.contains(&p) {
+                        fs::remove_file(&p)?;
+                        removed = true;
+                        s.send(&r)?;
+                    }
                 }
-                image::gc_layers()?;
+                if removed {
+                    image::gc_layers()?;
+                }
                 Ok(())
             }
             _ => Err(h2::Status { code: h2::UNIMPLEMENTED, message: format!("unknown method {}", path) }.into()),
@@ -1383,4 +1433,24 @@ pub fn serve_session(id: &str, r: Box<dyn Read + Send>, w: UnixStream) -> Result
     let res = h2::run_client(&conn, r);
     sessions().remove(id);
     res
+}
+
+#[cfg(test)]
+mod prune_request_tests {
+    use super::*;
+
+    #[test]
+    fn conditions_in_one_expression_all_hold() {
+        let req = Writer::new().str(1, "description~=compile,description~=release").done();
+        let p = prune_request(&req).unwrap();
+        let rec = |d: &str| serde_json::json!({"ID": "abc", "Type": "regular", "Description": d, "LastUsedAt": "2026-01-01T00:00:00Z"});
+        assert!(p.matches(&rec("compile release build")));
+        assert!(!p.matches(&rec("compile debug")));
+        assert!(!p.matches(&rec("release only")));
+        let req = Writer::new().str(1, "id~=ab,type==regular").done();
+        let p = prune_request(&req).unwrap();
+        assert!(p.matches(&rec("x")));
+        assert!(!prune_request(&Writer::new().str(1, "id~=zz").done()).unwrap().matches(&rec("x")));
+        assert!(prune_request(&Writer::new().str(1, "type!=regular").done()).is_err());
+    }
 }

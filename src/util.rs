@@ -162,6 +162,44 @@ pub fn human_size(bytes: u64) -> String {
     format!("{}{}", s, units[i])
 }
 
+/// Decimal size with `prec` significant digits, formatted like Go's
+/// `go-units.HumanSizeWithPrecision` (`%.*g`): the docker CLI prints summary
+/// sizes with 4 digits (`3.984MB`) and table cells with 3 (`3.98MB`).
+pub fn human_size_prec(bytes: u64, prec: usize) -> String {
+    let units = ["B", "kB", "MB", "GB", "TB", "PB", "EB"];
+    let mut v = bytes as f64;
+    let mut i = 0;
+    while v >= 1000.0 && i < units.len() - 1 {
+        v /= 1000.0;
+        i += 1;
+    }
+    format!("{}{}", go_g(v, prec.max(1)), units[i])
+}
+
+/// Go's `%.*g` for non-negative values: shortest of fixed and exponent form
+/// with `prec` significant digits and trailing zeros removed.
+fn go_g(v: f64, prec: usize) -> String {
+    if v == 0.0 {
+        return "0".into();
+    }
+    // Round to `prec` significant digits first: rounding can carry into a new
+    // decade (999.6 -> 1e+03 at 3 digits), which picks the exponent form.
+    let e = format!("{:.*e}", prec - 1, v);
+    let (mantissa, exp) = e.split_once('e').unwrap_or((&e, "0"));
+    let exp: i32 = exp.parse().unwrap_or(0);
+    if exp < -4 || exp >= prec as i32 {
+        let m = if mantissa.contains('.') { mantissa.trim_end_matches('0').trim_end_matches('.') } else { mantissa };
+        return format!("{}e{}{:02}", m, if exp < 0 { '-' } else { '+' }, exp.abs());
+    }
+    let decimals = (prec as i32 - 1 - exp).max(0) as usize;
+    let s = format!("{:.*}", decimals, v);
+    if s.contains('.') {
+        s.trim_end_matches('0').trim_end_matches('.').to_string()
+    } else {
+        s
+    }
+}
+
 pub fn human_bytes_binary(bytes: u64) -> String {
     let units = ["B", "KiB", "MiB", "GiB", "TiB"];
     let mut v = bytes as f64;
@@ -622,6 +660,20 @@ mod tests {
         assert_eq!(parse_bytes("1g").unwrap(), 1024 * 1024 * 1024);
         assert_eq!(parse_bytes("1024").unwrap(), 1024);
         assert_eq!(human_bytes_binary(1536 * 1024), "1.5MiB");
+    }
+
+    #[test]
+    fn go_precision_sizes() {
+        // Values observed from the docker CLI (`go-units`) for the same byte counts.
+        assert_eq!(human_size_prec(3_984_080, 4), "3.984MB");
+        assert_eq!(human_size_prec(3_984_080, 3), "3.98MB");
+        assert_eq!(human_size_prec(40_960, 4), "40.96kB");
+        assert_eq!(human_size_prec(16_384, 3), "16.4kB");
+        assert_eq!(human_size_prec(0, 4), "0B");
+        assert_eq!(human_size_prec(512, 3), "512B");
+        assert_eq!(human_size_prec(1_000_000, 4), "1MB");
+        assert_eq!(human_size_prec(999_600, 3), "1e+03kB");
+        assert_eq!(human_size_prec(123_456_789, 4), "123.5MB");
     }
 
     #[test]

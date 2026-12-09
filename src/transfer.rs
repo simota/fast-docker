@@ -99,14 +99,58 @@ pub fn init_only(root: &Path, rel: &Path) -> bool {
 }
 
 pub fn write_upper_tar<W: Write>(root: &Path, out: W) -> Result<W> {
-    write_tar(root, out, true, true, &[])
+    write_tar(root, out, true, true, &[], false)
 }
 
 pub fn write_tree_tar<W: Write>(root: &Path, out: W, overlay_whiteouts: bool) -> Result<W> {
-    write_tar(root, out, overlay_whiteouts, false, &[])
+    write_tar(root, out, overlay_whiteouts, false, &[], false)
 }
 
-fn write_tar<W: Write>(root: &Path, out: W, overlay_whiteouts: bool, skip_init: bool, ensure_files: &[&str]) -> Result<W> {
+/// The mount points inside a running container whose root is
+/// `/proc/PID/root`, relative to that root (from `/proc/PID/mountinfo`).
+/// Empty for any other path: a stopped container's merged rootfs has none.
+fn container_mount_points(root: &Path) -> std::collections::HashSet<PathBuf> {
+    let mut out = std::collections::HashSet::new();
+    let Ok(rest) = root.strip_prefix("/proc") else { return out };
+    let mut parts = rest.components();
+    let (Some(pid), Some(last), None) = (parts.next(), parts.next(), parts.next()) else { return out };
+    if last.as_os_str() != "root" {
+        return out;
+    }
+    let Ok(info) = fs::read_to_string(Path::new("/proc").join(pid.as_os_str()).join("mountinfo")) else { return out };
+    for line in info.lines() {
+        let Some(mp) = line.split(' ').nth(4) else { continue };
+        let rel = unescape_mountinfo(mp.trim_start_matches('/'));
+        if !rel.is_empty() {
+            out.insert(PathBuf::from(rel));
+        }
+    }
+    out
+}
+
+/// Undoes mountinfo's octal escapes (`\040` for space, ...).
+fn unescape_mountinfo(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'\\' && i + 3 < b.len() && b[i + 1..i + 4].iter().all(|c| (b'0'..=b'7').contains(c)) {
+            out.push((b[i + 1] - b'0') * 64 + (b[i + 2] - b'0') * 8 + (b[i + 3] - b'0'));
+            i += 4;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// `one_fs`: leave out what is mounted into a running container (its root
+/// being `/proc/PID/root`), as `export` must: mount points (`/proc`, `/sys`,
+/// `/dev`, volumes) become empty directories and bind-mounted files
+/// (`/etc/hosts`, ...) empty files, instead of being read through.
+fn write_tar<W: Write>(root: &Path, out: W, overlay_whiteouts: bool, skip_init: bool, ensure_files: &[&str], one_fs: bool) -> Result<W> {
+    let mounts = if one_fs { container_mount_points(root) } else { Default::default() };
     let mut b = tar::Builder::new(out);
     for p in ensure_files.iter().filter(|p| fs::symlink_metadata(root.join(p)).is_err()) {
         let mut h = tar::Header::new_gnu();
@@ -141,6 +185,13 @@ fn write_tar<W: Write>(root: &Path, out: W, overlay_whiteouts: bool, skip_init: 
             }
             let md = fs::symlink_metadata(&path)?;
             let ft = md.file_type();
+            if mounts.contains(&relp) {
+                if ft.is_dir() || ft.is_file() {
+                    let mut h = header_for(&md, if ft.is_dir() { tar::EntryType::Directory } else { tar::EntryType::Regular });
+                    b.append_data(&mut h, &relp, io::empty())?;
+                }
+                continue;
+            }
             if ft.is_char_device() && overlay_whiteouts && md.rdev() == 0 {
                 let mut h = header_for(&md, tar::EntryType::Regular);
                 h.set_mode(0o644);
@@ -319,10 +370,12 @@ fn split_container_path(s: &str) -> Option<(&str, &str)> {
     Some((c, p))
 }
 
-fn copy_into(src: &Path, dst: &Path) -> Result<()> {
+/// Copies `src` into `dst` (into it when it is a directory, as `name`;
+/// otherwise onto it). A symlink `src` is copied as a link.
+fn copy_into(src: &Path, name: &std::ffi::OsStr, dst: &Path) -> Result<()> {
     let md = fs::symlink_metadata(src).with_context(|| format!("Could not find the file {}", src.display()))?;
     let target = if dst.is_dir() {
-        dst.join(src.file_name().ok_or_else(|| anyhow!("invalid source path"))?)
+        dst.join(name)
     } else {
         if md.is_dir() && dst.exists() {
             bail!("cannot copy a directory to a file");
@@ -332,45 +385,89 @@ fn copy_into(src: &Path, dst: &Path) -> Result<()> {
     mounts::copy_tree(src, &target)
 }
 
-pub fn cp(src: &str, dst: &str) -> Result<()> {
+/// The final component of a `cp` path argument: what the copy is named. `None`
+/// for paths that name a directory's contents (`/`, `dir/.`, `..`).
+fn last_component(p: &str) -> Option<&str> {
+    let base = p.trim_end_matches('/').rsplit('/').next().unwrap_or_default();
+    (!base.is_empty() && base != "." && base != "..").then_some(base)
+}
+
+/// Resolves a path inside a container root the way `docker cp` does: every
+/// symlink on the way is followed within `root`, and so is the final
+/// component when `follow` (`-L`) is set; otherwise a final symlink is the
+/// object copied. Returns the path to read and the name the copy gets.
+fn resolve_in_root(root: &Path, p: &str, follow: bool) -> (PathBuf, std::ffi::OsString) {
+    match last_component(p) {
+        Some(base) if !follow => {
+            let parent = &p[..p.trim_end_matches('/').len() - base.len()];
+            (mounts::secure_join(root, parent).join(base), base.into())
+        }
+        Some(base) => (mounts::secure_join(root, p), base.into()),
+        None => {
+            let full = mounts::secure_join(root, p);
+            let name = full.file_name().map(|n| n.to_os_string()).unwrap_or_else(|| "/".into());
+            (full, name)
+        }
+    }
+}
+
+/// `docker cp`: between a container (`NAME:PATH`) and the host, or a tar
+/// stream (`-`). `follow` is `-L`: copy what a symlink source points to.
+pub fn cp_with(src: &str, dst: &str, follow: bool) -> Result<()> {
+    cp_with_input(src, dst, follow, None)
+}
+
+/// [`cp_with`] where a `-` source reads the tar stream from `input` (a file)
+/// instead of stdin, so one archive can be copied into several containers.
+pub fn cp_with_input(src: &str, dst: &str, follow: bool, input: Option<&Path>) -> Result<()> {
     match (split_container_path(src), split_container_path(dst)) {
         (Some((cname, cpath_s)), None) => {
             let c = container::find(cname)?;
-            let dst = dst.to_string();
+            // Absolute before `with_rootfs`, which may change directory.
+            let dst = if dst == "-" { PathBuf::from("-") } else { std::path::absolute(dst)? };
             let cpath_s = cpath_s.to_string();
             with_rootfs(&c, move |root| {
-                let p = mounts::secure_join(root, &cpath_s);
-                if dst == "-" {
-                    let parent = p.parent().unwrap_or(root).to_path_buf();
-                    let name = p.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+                let (p, name) = resolve_in_root(root, &cpath_s, follow);
+                if fs::symlink_metadata(&p).is_err() {
+                    bail!("Could not find the file {} in container {}", cpath_s, cname);
+                }
+                if dst == Path::new("-") {
                     let mut b = tar::Builder::new(io::stdout());
                     b.follow_symlinks(false);
-                    let md = fs::symlink_metadata(&p).with_context(|| format!("Could not find the file {} in container", cpath_s))?;
+                    let md = fs::symlink_metadata(&p)?;
                     if md.is_dir() {
                         b.append_dir_all(&name, &p)?;
                     } else {
-                        b.append_path_with_name(parent.join(&name), &name)?;
+                        b.append_path_with_name(&p, &name)?;
                     }
                     b.finish()?;
                     return Ok(());
                 }
-                if !p.exists() && fs::symlink_metadata(&p).is_err() {
-                    bail!("Could not find the file {} in container {}", cpath_s, cname);
-                }
-                copy_into(&p, Path::new(&dst))
+                copy_into(&p, &name, &dst)
             })
         }
         (None, Some((cname, cpath_s))) => {
             let c = container::find(cname)?;
-            let src = src.to_string();
+            // Resolve the host side before `with_rootfs`, which may change directory.
+            let input = input.map(Path::to_path_buf);
+            let source = if src == "-" {
+                None
+            } else {
+                let given = std::path::absolute(src)?;
+                let name = last_component(src).map(std::ffi::OsString::from).or_else(|| fs::canonicalize(&given).ok().and_then(|c| c.file_name().map(|n| n.to_os_string()))).ok_or_else(|| anyhow!("invalid source path {:?}", src))?;
+                let from = if follow { fs::canonicalize(&given).with_context(|| format!("Could not find the file {}", src))? } else { given };
+                Some((from, name))
+            };
             let cpath_s = cpath_s.to_string();
             with_rootfs(&c, move |root| {
                 let p = mounts::secure_join(root, &cpath_s);
-                if src == "-" {
-                    return image::unpack_tar(io::stdin(), &p);
+                match &source {
+                    None => match &input {
+                        Some(f) => image::unpack_tar(fs::File::open(f)?, &p),
+                        None => image::unpack_tar(io::stdin(), &p),
+                    },
+                    Some((from, name)) => copy_into(from, name, &p),
                 }
-                let s = std::path::absolute(&src)?;
-                copy_into(&s, &p)
             })
         }
         _ => bail!("copying between containers is not supported"),
@@ -466,13 +563,17 @@ pub fn commit(name: &str, repo: Option<&str>, author: Option<String>, message: O
 
 pub fn export(name: &str, output: Option<&str>) -> Result<()> {
     let c = container::find(name)?;
-    let out = output.map(String::from);
+    if output.is_none() && crate::tty::is_tty(1) {
+        bail!("cowardly refusing to save to a terminal. Use the -o flag or redirect");
+    }
+    // Absolute before `with_rootfs`, which may change directory.
+    let out = output.map(std::path::absolute).transpose()?;
     with_rootfs(&c, move |root| {
         let w: Box<dyn Write> = match &out {
             Some(p) => Box::new(fs::File::create(p)?),
             None => Box::new(io::stdout()),
         };
-        let mut w = write_tar(root, w, false, false, &EXPORT_INIT_FILES)?;
+        let mut w = write_tar(root, w, false, false, &EXPORT_INIT_FILES, true)?;
         w.flush()?;
         Ok(())
     })
@@ -1403,5 +1504,51 @@ mod tests {
         let mut single = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
         single.write_all(&small).unwrap();
         assert_eq!(w.finish().unwrap(), single.finish().unwrap());
+    }
+
+    #[test]
+    fn cp_path_components() {
+        assert_eq!(last_component("/etc/localtime"), Some("localtime"));
+        assert_eq!(last_component("dir/"), Some("dir"));
+        assert_eq!(last_component("/"), None);
+        assert_eq!(last_component("dir/."), None);
+        assert_eq!(last_component(".."), None);
+    }
+
+    #[test]
+    fn cp_copies_links_unless_following() {
+        let root = std::env::temp_dir().join(format!("fdock-cp-{}", util::random_id()));
+        fs::create_dir_all(root.join("etc")).unwrap();
+        fs::create_dir_all(root.join("usr/share")).unwrap();
+        fs::write(root.join("usr/share/UTC"), "tz").unwrap();
+        std::os::unix::fs::symlink("/usr/share/UTC", root.join("etc/localtime")).unwrap();
+        std::os::unix::fs::symlink("/usr/share", root.join("share")).unwrap();
+        // The link itself, under its own name.
+        let (p, name) = resolve_in_root(&root, "/etc/localtime", false);
+        assert_eq!((p, name.to_str().unwrap()), (root.join("etc/localtime"), "localtime"));
+        // `-L`: the target, still named like the link, resolved inside the root.
+        let (p, name) = resolve_in_root(&root, "/etc/localtime", true);
+        assert_eq!((p, name.to_str().unwrap()), (root.join("usr/share/UTC"), "localtime"));
+        // Links in parent directories are always followed.
+        let (p, _) = resolve_in_root(&root, "/share/UTC", false);
+        assert_eq!(p, root.join("usr/share/UTC"));
+        let out = root.join("out");
+        fs::create_dir_all(&out).unwrap();
+        let (p, name) = resolve_in_root(&root, "/etc/localtime", false);
+        copy_into(&p, &name, &out).unwrap();
+        assert_eq!(fs::read_link(out.join("localtime")).unwrap(), Path::new("/usr/share/UTC"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn mountinfo_paths() {
+        assert_eq!(unescape_mountinfo("data/my\\040dir"), "data/my dir");
+        assert_eq!(unescape_mountinfo("a\\134b"), "a\\b");
+        assert_eq!(unescape_mountinfo("trail\\04"), "trail\\04");
+        assert!(container_mount_points(Path::new("/var/lib/fdock/merged")).is_empty());
+        // This process: its own mounts, relative to "/", never "/" itself.
+        let me = container_mount_points(&Path::new("/proc").join(std::process::id().to_string()).join("root"));
+        assert!(me.contains(Path::new("proc")));
+        assert!(!me.contains(Path::new("")));
     }
 }

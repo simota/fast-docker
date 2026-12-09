@@ -688,7 +688,12 @@ pub fn cache_records() -> Vec<serde_json::Value> {
     for e in rd.flatten() {
         let Ok(cfg) = util::read_json::<ImageConfig>(&e.path()) else { continue };
         let name = e.file_name().to_string_lossy().to_string();
-        let modified = e.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos() as i128).unwrap_or(0);
+        let md = e.metadata().ok();
+        let nanos = |t: Option<std::time::SystemTime>| t.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos() as i128);
+        // mtime is refreshed on every cache hit; the birth time (where the
+        // filesystem keeps one) is the creation.
+        let modified = nanos(md.as_ref().and_then(|m| m.modified().ok())).unwrap_or(0);
+        let created = nanos(md.as_ref().and_then(|m| m.created().ok())).unwrap_or(modified);
         let last = cfg.history.last();
         let size = match (last, cfg.rootfs.diff_ids.last()) {
             (Some(h), Some(d)) if !h.empty_layer => image::layer_size(d),
@@ -701,12 +706,120 @@ pub fn cache_records() -> Vec<serde_json::Value> {
             "InUse": false,
             "Shared": false,
             "Size": size,
-            "CreatedAt": util::rfc3339(modified),
+            "CreatedAt": util::rfc3339(created),
             "LastUsedAt": util::rfc3339(modified),
             "UsageCount": 1,
         }));
     }
     out
+}
+
+/// What `builder prune`, `POST /build/prune` and `system prune` remove from
+/// the build cache.
+#[derive(Debug, Default)]
+pub struct CachePrune {
+    /// Only records last used before this time (`until` filter).
+    pub until: Option<i128>,
+    /// Only records whose ID starts with one of these (`id` filter).
+    pub ids: Vec<String>,
+    /// Only records whose type is one of these (`type` filter).
+    pub types: Vec<String>,
+    /// Only records whose description contains one of these (`description`).
+    pub descriptions: Vec<String>,
+    /// A filter no record can match (`inuse=true`, `shared=true`, `parent`):
+    /// fdock's cache records are never in use, shared or parented.
+    pub none: bool,
+    /// Keep this many bytes, deleting the least recently used records first.
+    pub keep_storage: u64,
+    /// `(key, value)` conditions that must all hold (BuildKit filter
+    /// expressions): `id` prefix, `type` equality, `description` substring.
+    pub all_of: Vec<(String, String)>,
+}
+
+/// Filter keys moby accepts for build cache pruning.
+pub const CACHE_PRUNE_KEYS: [&str; 8] = ["description", "id", "inuse", "parent", "private", "shared", "type", "until"];
+
+impl CachePrune {
+    pub fn from_filters(f: &crate::filters::Filters, keep_storage: u64) -> Result<CachePrune> {
+        f.validate(&CACHE_PRUNE_KEYS)?;
+        let until = f
+            .values("until")
+            .last()
+            .map(|u| crate::events::parse_time(u).ok_or_else(|| crate::errdefs::invalid_parameter(format!("invalid filter 'until={}'", u))))
+            .transpose()?;
+        let none = f.bool_value("inuse")? == Some(true) || f.bool_value("shared")? == Some(true) || f.bool_value("private")? == Some(false) || !f.values("parent").is_empty();
+        Ok(CachePrune { until, ids: f.values("id").to_vec(), types: f.values("type").to_vec(), descriptions: f.values("description").to_vec(), none, keep_storage, all_of: Vec::new() })
+    }
+
+    /// Whether a [`cache_records`] entry is selected by the filters (the
+    /// `keep_storage` budget aside).
+    pub fn matches(&self, r: &serde_json::Value) -> bool {
+        let id = r["ID"].as_str().unwrap_or_default();
+        self.selects(r, id, util::parse_rfc3339(r["LastUsedAt"].as_str().unwrap_or_default()).unwrap_or(0))
+    }
+
+    /// `name` is the record's full ID: [`cache_records`] shows 25 characters,
+    /// BuildKit clients all 64, and an `id` filter may be a prefix of either.
+    fn selects(&self, r: &serde_json::Value, name: &str, last_used: i128) -> bool {
+        let s = |k: &str| r[k].as_str().unwrap_or_default().to_string();
+        !self.none
+            && self.until.is_none_or(|u| last_used < u)
+            && (self.ids.is_empty() || self.ids.iter().any(|i| name.starts_with(i.as_str())))
+            && (self.types.is_empty() || self.types.contains(&s("Type")))
+            && (self.descriptions.is_empty() || self.descriptions.iter().any(|d| s("Description").contains(d.as_str())))
+            && self.all_of.iter().all(|(k, v)| match k.as_str() {
+                "id" => name.starts_with(v.as_str()),
+                "type" => s("Type") == *v,
+                "description" => s("Description").contains(v.as_str()),
+                _ => false,
+            })
+    }
+}
+
+/// The build cache records a prune removes, least recently used first: the
+/// record file and its [`cache_records`] entry. Stops once what remains fits
+/// in `keep_storage`.
+pub fn select_cache(p: &CachePrune) -> Vec<(PathBuf, serde_json::Value)> {
+    let mut entries: Vec<(PathBuf, String, serde_json::Value, i128, u64)> = Vec::new();
+    if let Ok(rd) = fs::read_dir(cache_dir()) {
+        let records: HashMap<String, serde_json::Value> = cache_records().into_iter().map(|r| (r["ID"].as_str().unwrap_or_default().to_string(), r)).collect();
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            let Some(r) = records.get(&name.chars().take(25).collect::<String>()) else { continue };
+            let used = util::parse_rfc3339(r["LastUsedAt"].as_str().unwrap_or_default()).unwrap_or(0);
+            let size = r["Size"].as_u64().unwrap_or(0);
+            entries.push((e.path(), name, r.clone(), used, size));
+        }
+    }
+    let mut total: u64 = entries.iter().map(|e| e.4).sum();
+    entries.sort_by(|a, b| a.3.cmp(&b.3).then_with(|| a.1.cmp(&b.1)));
+    let mut out = Vec::new();
+    for (path, name, r, used, size) in entries {
+        if p.keep_storage > 0 && total <= p.keep_storage {
+            break;
+        }
+        if p.selects(&r, &name, used) {
+            total = total.saturating_sub(size);
+            out.push((path, r));
+        }
+    }
+    out
+}
+
+/// Removes the selected build cache records and the layers only they
+/// referenced. Returns the removed record IDs (as [`cache_records`] reports
+/// them) and the bytes reclaimed.
+pub fn prune_cache(p: &CachePrune) -> Result<(Vec<String>, u64)> {
+    let mut deleted = Vec::new();
+    for (path, r) in select_cache(p) {
+        match fs::remove_file(&path) {
+            Ok(()) => deleted.push(r["ID"].as_str().unwrap_or_default().to_string()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e).with_context(|| format!("remove build cache record {}", path.display())),
+        }
+    }
+    let freed = if deleted.is_empty() { 0 } else { image::gc_layers()? };
+    Ok((deleted, freed))
 }
 
 fn config_id(cfg: &ImageConfig) -> Result<String> {
@@ -915,8 +1028,12 @@ impl Builder<'_> {
         if self.opts.no_cache {
             return None;
         }
-        let cfg: ImageConfig = util::read_json(&self.cache_dir.join(key)).ok()?;
+        let path = self.cache_dir.join(key);
+        let cfg: ImageConfig = util::read_json(&path).ok()?;
         if cfg.rootfs.diff_ids.iter().all(|d| image::layer_dir(d).exists() && image::recover_layer_blob(d).unwrap_or(false)) {
+            // The record's mtime is its last use: age and size-budget pruning
+            // must see a hit as recent.
+            let _ = fs::File::options().write(true).open(&path).and_then(|f| f.set_modified(std::time::SystemTime::now()));
             Some(cfg)
         } else {
             None
@@ -1759,5 +1876,25 @@ mod tests {
         assert!(ig.excluded("a.log"));
         assert!(!ig.excluded("keep.log"));
         assert!(!ig.excluded("src/main.rs"));
+    }
+
+    #[test]
+    fn cache_prune_filters() {
+        let rec = |id: &str, desc: &str| json!({"ID": id, "Type": "regular", "Description": desc, "LastUsedAt": "2026-01-01T00:00:00Z"});
+        let f = |args: &[&str]| CachePrune::from_filters(&crate::filters::Filters::from_cli(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>()).unwrap(), 0);
+        let r = rec("abc123", "RUN apk add curl");
+        assert!(f(&[]).unwrap().matches(&r));
+        assert!(f(&["id=abc"]).unwrap().matches(&r));
+        assert!(!f(&["id=bcd"]).unwrap().matches(&r));
+        assert!(f(&["description=apk"]).unwrap().matches(&r));
+        assert!(!f(&["type=internal"]).unwrap().matches(&r));
+        assert!(f(&["until=2026-06-01T00:00:00Z"]).unwrap().matches(&r));
+        assert!(!f(&["until=2025-06-01T00:00:00Z"]).unwrap().matches(&r));
+        // No fdock record is in use, shared or has a parent.
+        assert!(!f(&["inuse=true"]).unwrap().matches(&r));
+        assert!(f(&["inuse=false"]).unwrap().matches(&r));
+        assert!(!f(&["parent=x"]).unwrap().matches(&r));
+        assert_eq!(f(&["bogus=1"]).unwrap_err().to_string(), "invalid filter 'bogus'");
+        assert!(f(&["until=soon"]).is_err());
     }
 }

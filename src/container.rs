@@ -548,10 +548,6 @@ pub fn list_live_in(root: &Path) -> Result<Vec<Container>> {
 /// like [`list_all`]: the same containers as filtering `list_all` with
 /// `labels.get(k) == Some(v)` for each pair, loading only the containers the
 /// attribute index lists for the rarest pair.
-pub fn list_labeled(labels: &[(String, String)]) -> Result<Vec<Container>> {
-    list_labeled_in(&containers_root(), labels)
-}
-
 pub fn list_labeled_in(root: &Path, labels: &[(String, String)]) -> Result<Vec<Container>> {
     let has_all = |c: &Container| labels.iter().all(|(k, v)| c.spec.labels.get(k) == Some(v));
     if labels.is_empty() || !index::ensure_attrs(root)? {
