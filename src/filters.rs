@@ -122,6 +122,14 @@ fn label_present(labels: &BTreeMap<String, String>, filter: &str) -> bool {
     }
 }
 
+/// Combined `before` / `since` bounds: every reference is resolved and all must
+/// hold, so `before` keeps the earliest time and `since` the latest, whatever
+/// the order of the values.
+fn time_bounds(f: &Filters, created_of: &impl Fn(&str) -> Result<i128>) -> Result<(Option<i128>, Option<i128>)> {
+    let times = |key: &str| f.values(key).iter().map(|v| created_of(v)).collect::<Result<Vec<i128>>>();
+    Ok((times("before")?.into_iter().min(), times("since")?.into_iter().max()))
+}
+
 fn name_match(pattern: &str, name: &str) -> bool {
     pattern == name || crate::util::filter_regex_match(pattern, name)
 }
@@ -166,8 +174,7 @@ impl ContainerFilter {
         }
         let exited = f.values("exited").iter().map(|v| v.parse::<i32>().map_err(|_| invalid_parameter(format!("strconv.Atoi: parsing {:?}: invalid syntax", v)))).collect::<Result<_>>()?;
         let is_task = f.bool_value("is-task").map_err(|_| invalid_parameter(format!("invalid filter 'is-task={}'", f.values("is-task").join(","))))?;
-        let one = |key: &str| -> Result<Option<i128>> { f.values(key).last().map(|v| created_of(v)).transpose() };
-        let (before, since) = (one("before")?, one("since")?);
+        let (before, since) = time_bounds(&f, &created_of)?;
         let ancestors = f.values("ancestor").iter().map(|a| (a.clone(), image_id_of(a))).collect();
         Ok(ContainerFilter { before, since, ancestors, exited, is_task, f })
     }
@@ -235,8 +242,7 @@ impl ImageFilter {
     pub fn compile_with(f: Filters, created_of: impl Fn(&str) -> Result<i128>) -> Result<ImageFilter> {
         f.validate(&IMAGE_KEYS)?;
         let dangling = f.bool_value("dangling")?;
-        let one = |key: &str| -> Result<Option<i128>> { f.values(key).last().map(|v| created_of(v)).transpose() };
-        let (before, since) = (one("before")?, one("since")?);
+        let (before, since) = time_bounds(&f, &created_of)?;
         let until = f.values("until").last().map(|u| crate::events::parse_time(u).ok_or_else(|| invalid_parameter(format!("invalid filter 'until={}'", u)))).transpose()?;
         Ok(ImageFilter { dangling, before, since, until, f })
     }
@@ -514,6 +520,14 @@ mod tests {
         assert_eq!(pick(&["dangling=true"]), [1]);
         assert_eq!(pick(&["before=ref"]), [0]);
         assert_eq!(pick(&["since=ref"]), [2]);
+        let refs = |args: &[&str]| -> Vec<usize> {
+            let at = |r: &str| Ok(crate::util::parse_rfc3339(if r == "old" { "2020-06-01T00:00:00Z" } else { "2021-06-01T00:00:00Z" }).unwrap());
+            let f = ImageFilter::compile_with(cli(args), at).unwrap();
+            imgs.iter().enumerate().filter(|(_, i)| f.matches(i)).map(|(n, _)| n).collect()
+        };
+        assert_eq!(refs(&["before=old", "before=new"]), [0]);
+        assert_eq!(refs(&["before=new", "before=old"]), [0]);
+        assert_eq!(refs(&["since=new", "since=old"]), [2]);
         assert_eq!(ImageFilter::compile(cli(&["bogus=1"])).unwrap_err().to_string(), "invalid filter 'bogus'");
     }
 
