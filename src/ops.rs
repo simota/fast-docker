@@ -975,12 +975,9 @@ pub fn volumes_in_use() -> std::collections::HashSet<String> {
         .collect()
 }
 
+/// The newest container (running or not) that mounts volume `name`.
 pub fn volume_in_use(name: &str) -> Option<String> {
-    container::list_all()
-        .unwrap_or_default()
-        .into_iter()
-        .find(|c| c.spec.mounts.iter().any(|m| m.kind == "volume" && m.name == name))
-        .map(|c| c.id)
+    container::volume_users(name).unwrap_or_default().into_iter().next().map(|c| c.id)
 }
 
 pub fn remove_volume(name: &str, force: bool) -> Result<()> {

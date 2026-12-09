@@ -1340,7 +1340,7 @@ const PS_HEADERS: [(&str, &str); 14] = [
 fn cmd_ps(all: bool, quiet: bool, no_trunc: bool, latest: bool, last: Option<usize>, size: bool, filter: Vec<String>, fmt: Option<String>) -> Result<i32> {
     let filter = filters::ContainerFilter::compile(filters::Filters::from_cli(&filter)?)?;
     let every = all || latest || last.is_some();
-    let mut list: Vec<Container> = if every { container::list_all()? } else { container::list_active()? }
+    let mut list: Vec<Container> = filter.candidates(every)?
         .into_iter()
         .filter(|c| !crate::managed::is_internal(c))
         .filter(|c| every || c.running() || c.state.status == "restarting")
@@ -2177,7 +2177,7 @@ fn cmd_network(cmd: NetworkCmd) -> Result<i32> {
         }
         NetworkCmd::Ls { quiet, format: fmt, filter, no_trunc } => {
             let filter = filters::NetworkFilter::compile(filters::Filters::from_cli(&filter)?)?;
-            let used: HashSet<String> = container::list_all()?.into_iter().flat_map(|c| c.network_names()).collect();
+            let used: HashSet<String> = if filter.needs_used() { container::list_all()?.into_iter().flat_map(|c| c.network_names()).collect() } else { HashSet::new() };
             let rows: Vec<Value> = network::list()?
                 .into_iter()
                 .filter(|n| filter.matches(n, &used))

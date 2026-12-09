@@ -582,7 +582,7 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
         ("GET", ["containers", "json"]) => {
             let all = req.qbool("all");
             let filter = filters::ContainerFilter::compile(Filters::from_query(req.q("filters"))?)?;
-            let list: Vec<Value> = if all { container::list_all()? } else { container::list_active()? }
+            let list: Vec<Value> = filter.candidates(all)?
                 .iter()
                 .filter(|c| !crate::managed::is_internal(c))
                 .filter(|c| all || c.running() || c.state.status == "restarting")
@@ -1064,7 +1064,7 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
         }
         ("GET", ["networks"]) => {
             let filter = filters::NetworkFilter::compile(Filters::from_query(req.q("filters"))?)?;
-            let used: HashSet<String> = container::list_all()?.into_iter().flat_map(|c| c.network_names()).collect();
+            let used: HashSet<String> = if filter.needs_used() { container::list_all()?.into_iter().flat_map(|c| c.network_names()).collect() } else { HashSet::new() };
             let list: Vec<Value> = network::list()?
                 .iter()
                 .filter(|n| filter.matches(n, &used))

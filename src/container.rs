@@ -257,6 +257,7 @@ impl Container {
         fs::create_dir_all(&dir)?;
         crash_point(1)?;
         index::add(root, &self.name, &self.id)?;
+        index::add_attrs(root, self)?;
         crash_point(2)?;
         util::write_json(&dir.join("config.json"), self)?;
         bump_generation(root);
@@ -341,16 +342,30 @@ impl Container {
         self.state.status == "running" && self.is_alive()
     }
 
-    pub fn lock(&self) -> Result<util::FileLock> {
-        util::lock_file(&self.dir().join(".lock"))
+    /// The only writer of state.json (under the container lock). Keeps the
+    /// running index complete: the entry is added before a running or
+    /// restarting status is written, and removed only after another status
+    /// was written.
+    pub fn update_state(&self, f: impl FnOnce(&mut State)) -> Result<State> {
+        self.update_state_in(&containers_root(), f)
     }
 
-    pub fn update_state(&self, f: impl FnOnce(&mut State)) -> Result<State> {
-        let _l = self.lock()?;
-        let mut st: State = util::read_json(&self.dir().join("state.json")).unwrap_or_default();
+    pub fn update_state_in(&self, root: &Path, f: impl FnOnce(&mut State)) -> Result<State> {
+        let dir = root.join(&self.id);
+        let _l = util::lock_file(&dir.join(".lock"))?;
+        let mut st: State = util::read_json(&dir.join("state.json")).unwrap_or_default();
         f(&mut st);
-        util::write_json(&self.dir().join("state.json"), &st)?;
-        bump_generation(&containers_root());
+        let active = is_active(&st.status);
+        if active {
+            index::mark_running(root, &self.id)?;
+            crash_point(1)?;
+        }
+        util::write_json(&dir.join("state.json"), &st)?;
+        if !active {
+            crash_point(1)?;
+            index::unmark_running(root, &self.id);
+        }
+        bump_generation(root);
         Ok(st)
     }
 
@@ -425,6 +440,11 @@ pub fn list_active() -> Result<Vec<Container>> {
 }
 
 pub fn list_active_in(root: &Path) -> Result<Vec<Container>> {
+    if index::ensure_running(root) {
+        let mut out = load_many(&index::list(&index::running_dir(root)), |id| Container::load_in(root, id).ok().filter(|c| c.id == id));
+        out.sort_by_key(|c| std::cmp::Reverse(c.created));
+        return Ok(out);
+    }
     let mut out = load_many(&dir_entries(root), |n| {
         let st: State = util::read_json(&root.join(n).join("state.json")).ok()?;
         if st.status != "running" && st.status != "restarting" {
@@ -434,6 +454,48 @@ pub fn list_active_in(root: &Path) -> Result<Vec<Container>> {
     });
     out.sort_by_key(|c| std::cmp::Reverse(c.created));
     Ok(out)
+}
+
+/// Containers that have every label `k=v` in `labels` (non-empty), ordered
+/// like [`list_all`]: the same containers as filtering `list_all` with
+/// `labels.get(k) == Some(v)` for each pair, loading only the containers the
+/// attribute index lists for the rarest pair.
+pub fn list_labeled(labels: &[(String, String)]) -> Result<Vec<Container>> {
+    list_labeled_in(&containers_root(), labels)
+}
+
+pub fn list_labeled_in(root: &Path, labels: &[(String, String)]) -> Result<Vec<Container>> {
+    let has_all = |c: &Container| labels.iter().all(|(k, v)| c.spec.labels.get(k) == Some(v));
+    if labels.is_empty() || !index::ensure_attrs(root) {
+        return Ok(list_all_in(root)?.into_iter().filter(has_all).collect());
+    }
+    let candidates = labels.iter().map(|(k, v)| index::list(&index::attr_dir(root, index::LABEL, k, v))).min_by_key(Vec::len).unwrap_or_default();
+    let mut out = load_many(&candidates, |id| Container::load_in(root, id).ok().filter(|c| c.id == id && has_all(c)));
+    out.sort_by_key(|c| std::cmp::Reverse(c.created));
+    Ok(out)
+}
+
+/// Containers (running or not) that mount volume `name`, ordered like
+/// [`list_all`], loading only those the attribute index lists for it.
+pub fn volume_users(name: &str) -> Result<Vec<Container>> {
+    volume_users_in(&containers_root(), name)
+}
+
+pub fn volume_users_in(root: &Path, name: &str) -> Result<Vec<Container>> {
+    let uses = |c: &Container| c.spec.mounts.iter().any(|m| m.kind == "volume" && m.name == name);
+    if !index::ensure_attrs(root) {
+        return Ok(list_all_in(root)?.into_iter().filter(uses).collect());
+    }
+    let candidates = index::list(&index::attr_dir(root, index::VOLUME, name, ""));
+    let mut out = load_many(&candidates, |id| Container::load_in(root, id).ok().filter(|c| c.id == id && uses(c)));
+    out.sort_by_key(|c| std::cmp::Reverse(c.created));
+    Ok(out)
+}
+
+/// Statuses a container can show in `ps` without `--all` (after loading,
+/// which only ever turns them into "exited").
+fn is_active(status: &str) -> bool {
+    status == "running" || status == "restarting"
 }
 
 fn dir_entries(root: &Path) -> Vec<String> {
@@ -566,6 +628,8 @@ pub fn remove_dir_in(root: &Path, c: &Container) -> Result<()> {
     crate::image::remove_tree(&root.join(&c.id))?;
     crash_point(1)?;
     index::remove(root, &c.name, &c.id);
+    index::remove_attrs(root, c);
+    index::unmark_running(root, &c.id);
     bump_generation(root);
     Ok(())
 }
@@ -625,12 +689,26 @@ fn crash_point(_: u32) -> Result<()> {
 /// Lookup index under `<containers root>/.idx` (empty files):
 ///   `n/<name>/<id>`       every container by name
 ///   `p/<id[..SHARD]>/<id>` every container by the start of its ID
+///   `a/<attr_key(..)>/<id>` every container by each of its labels k=v and
+///                          by the name of each volume it mounts
+///   `r/<id>`               every container whose state.json status is
+///                          "running" or "restarting"
 ///   `v1`                   marker: all containers present when it was
-///                          written were indexed
+///                          written were indexed by name and ID
+///   `a1`                   marker: ... and by attribute (written by the
+///                          first attribute lookup of a store indexed by an
+///                          older version, which had no `a/`)
+///   `r1`                   marker: `r/` is complete (written by the first
+///                          `list_active` of such a store)
 ///
 /// Invariant (completeness): every container directory `<id>` whose
 /// config.json holds a path-safe name `n` has `n/<n>/<id>`, and if `id` is
-/// path-safe and at least SHARD bytes, `p/<id[..SHARD]>/<id>`. Entries may be
+/// path-safe and at least SHARD bytes, `p/<id[..SHARD]>/<id>`; once `a1`
+/// exists, also `a/<attr_key(..)>/<id>` for each of its labels and volume
+/// mounts (both never change after create); once `r1` exists, `r/<id>` for every container
+/// whose state.json says "running" or "restarting" (`update_state` adds it
+/// before writing such a status and removes it after writing another one,
+/// under the container lock). Entries may be
 /// stale (renamed or removed containers): readers load config.json and
 /// check. `save_in` adds entries before writing config.json, entries are
 /// removed only after the container directory is gone, and the marker is
@@ -643,6 +721,46 @@ pub mod index {
 
     pub const SHARD: usize = 3;
     const MARKER: &str = "v1";
+    const ATTR_MARKER: &str = "a1";
+    const RUNNING_MARKER: &str = "r1";
+
+    pub fn running_dir(root: &Path) -> PathBuf {
+        dir(root).join("r")
+    }
+
+    pub fn mark_running(root: &Path, id: &str) -> Result<()> {
+        if !path_safe(id) {
+            return Ok(());
+        }
+        touch(&running_dir(root), id)
+    }
+
+    /// Removes the entry (never the directory: concurrent markers rely on it
+    /// only through `touch`, which recreates it).
+    pub fn unmark_running(root: &Path, id: &str) {
+        if path_safe(id) {
+            let _ = fs::remove_file(running_dir(root).join(id));
+        }
+    }
+
+    /// Indexes every container whose state.json says "running" or
+    /// "restarting", once per store. False if that could not be completed
+    /// (callers then read every state.json).
+    pub fn ensure_running(root: &Path) -> bool {
+        if dir(root).join(RUNNING_MARKER).exists() {
+            return true;
+        }
+        for n in dir_entries(root) {
+            let Ok(st) = util::read_json::<State>(&root.join(&n).join("state.json")) else { continue };
+            if !is_active(&st.status) {
+                continue;
+            }
+            if !path_safe(&n) || mark_running(root, &n).is_err() {
+                return false;
+            }
+        }
+        fs::create_dir_all(dir(root)).is_ok() && util::write_atomic(&dir(root).join(RUNNING_MARKER), b"").is_ok()
+    }
 
     pub fn dir(root: &Path) -> PathBuf {
         root.join(".idx")
@@ -709,6 +827,72 @@ pub mod index {
         if let Some(sh) = shard(id) {
             untouch(&prefix_dir(root, sh), id);
         }
+    }
+
+    /// Attribute kinds in the attribute index.
+    pub const LABEL: u8 = b'l';
+    pub const VOLUME: u8 = b'v';
+
+    /// What a container is indexed by in `a/`: each label `k=v`, and the name
+    /// of each volume it mounts. Both are fixed when the container is created.
+    fn attrs(c: &Container) -> Vec<(u8, &str, &str)> {
+        let mut out: Vec<(u8, &str, &str)> = c.spec.labels.iter().map(|(k, v)| (LABEL, k.as_str(), v.as_str())).collect();
+        out.extend(c.spec.mounts.iter().filter(|m| m.kind == "volume").map(|m| (VOLUME, m.name.as_str(), "")));
+        out
+    }
+
+    /// Directory name for an attribute: a hash, so any key and value fit (an
+    /// unambiguous encoding of kind, key and value; collisions only add
+    /// candidates, which readers check).
+    pub fn attr_key(kind: u8, k: &str, v: &str) -> String {
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        h.update([kind]);
+        h.update((k.len() as u64).to_le_bytes());
+        h.update(k.as_bytes());
+        h.update(v.as_bytes());
+        hex::encode(&h.finalize()[..16])
+    }
+
+    pub fn attr_dir(root: &Path, kind: u8, k: &str, v: &str) -> PathBuf {
+        dir(root).join("a").join(attr_key(kind, k, v))
+    }
+
+    pub fn add_attrs(root: &Path, c: &Container) -> Result<()> {
+        if !path_safe(&c.id) {
+            return Ok(());
+        }
+        for (kind, k, v) in attrs(c) {
+            touch(&attr_dir(root, kind, k, v), &c.id)?;
+        }
+        Ok(())
+    }
+
+    pub fn remove_attrs(root: &Path, c: &Container) {
+        if !path_safe(&c.id) {
+            return;
+        }
+        for (kind, k, v) in attrs(c) {
+            untouch(&attr_dir(root, kind, k, v), &c.id);
+        }
+    }
+
+    /// Indexes every existing container by attribute once per store (after
+    /// [`ensure`]). False if that could not be completed (callers then scan).
+    pub fn ensure_attrs(root: &Path) -> bool {
+        if dir(root).join(ATTR_MARKER).exists() {
+            return true;
+        }
+        if !ensure(root) {
+            return false;
+        }
+        let Ok(all) = list_all_in(root) else { return false };
+        for c in &all {
+            if !path_safe(&c.id) || add_attrs(root, c).is_err() {
+                return false;
+            }
+        }
+        util::write_atomic(&dir(root).join(ATTR_MARKER), b"").is_ok()
     }
 
     /// Entry names of a directory (unvalidated).
@@ -832,6 +1016,20 @@ mod lookup_tests {
     enum Op {
         /// Old fdock (no index) creates a container; only before the index exists.
         Legacy { name: usize, prefix: usize, seed: u64 },
+        /// fdock with the name/ID index but no attribute index creates a
+        /// container; only before the first attribute lookup.
+        LegacyNoLabels { name: usize, prefix: usize, seed: u64 },
+        /// First label lookup (builds the attribute index if missing).
+        LabelLookup,
+        /// `update_state` writes one of `STATES`.
+        SetState { target: usize, kind: usize },
+        /// `update_state` crashes after its first step.
+        CrashState { target: usize, kind: usize },
+        /// A writer without the running index writes state.json; only
+        /// before the first `list_active`.
+        LegacyState { target: usize, kind: usize },
+        /// First `list_active` (builds the running index if missing).
+        ActiveLookup,
         Create { name: usize, prefix: usize, seed: u64 },
         /// A container named after another container's full ID (or a prefix of it).
         NameAsId { target: usize, len: usize, seed: u64 },
@@ -865,6 +1063,12 @@ mod lookup_tests {
             1 => any::<usize>().prop_map(|snapshot| Op::CrashRemove { snapshot }),
             1 => (0..4usize).prop_map(|kind| Op::Junk { kind }),
             1 => Just(Op::Lookup),
+            1 => (0..NAMES.len(), 0..ID_PREFIXES.len(), any::<u64>()).prop_map(|(name, prefix, seed)| Op::LegacyNoLabels { name, prefix, seed }),
+            1 => Just(Op::LabelLookup),
+            4 => (any::<usize>(), 0..STATES).prop_map(|(target, kind)| Op::SetState { target, kind }),
+            1 => (any::<usize>(), 0..STATES).prop_map(|(target, kind)| Op::CrashState { target, kind }),
+            1 => (any::<usize>(), 0..STATES).prop_map(|(target, kind)| Op::LegacyState { target, kind }),
+            1 => Just(Op::ActiveLookup),
         ]
     }
 
@@ -886,12 +1090,72 @@ mod lookup_tests {
         ids: Vec<String>,
         snapshots: Vec<Container>,
         indexed: bool,
+        labels_indexed: bool,
+        running_indexed: bool,
+    }
+
+    const STATES: usize = 7;
+
+    /// State kinds: running (live process), running with a dead process,
+    /// restarting with a live monitor, restarting without one, exited,
+    /// created, paused.
+    fn set_state(s: &mut State, kind: usize) {
+        let me = std::process::id() as i32;
+        let start = util::process_start_time(me).unwrap();
+        *s = State::default();
+        match kind {
+            0 | 6 => {
+                s.status = "running".into();
+                s.pid = me;
+                s.pid_start = start;
+                s.paused = kind == 6;
+            }
+            1 => s.status = "running".into(),
+            2 => {
+                s.status = "restarting".into();
+                s.monitor_pid = me;
+            }
+            3 => s.status = "restarting".into(),
+            4 => s.status = "exited".into(),
+            _ => s.status = "created".into(),
+        }
+    }
+
+    /// IDs of the containers `ps` (without --all) shows, in order.
+    fn shown(l: Vec<Container>) -> Vec<String> {
+        l.into_iter().filter(|c| c.running() || c.state.status == "restarting").map(|c| c.id).collect()
+    }
+
+    /// Label pairs the containers get (by creation order) and lookups use,
+    /// including pairs nobody has and keys/values containing '='.
+    const LABELS: &[(&str, &str)] = &[("p", "a"), ("p", "b"), ("o", "True"), ("o", "False"), ("a=b", "c"), ("a", "b=c"), ("p", "")];
+
+    fn label_queries() -> Vec<Vec<(String, String)>> {
+        let one = |k: &str, v: &str| (k.to_string(), v.to_string());
+        let mut q: Vec<Vec<(String, String)>> = LABELS.iter().map(|(k, v)| vec![one(k, v)]).collect();
+        q.push(vec![one("p", "zz")]);
+        q.push(vec![one("p", "a"), one("o", "True")]);
+        q.push(vec![one("o", "False"), one("p", "b"), one("a=b", "c")]);
+        q
     }
 
     impl World {
         fn container(&mut self, id: String, name: String) -> Container {
             self.clock += 1;
-            Container { id, name, created: self.clock, ..Default::default() }
+            let mut c = Container { id, name, created: self.clock, ..Default::default() };
+            let n = self.clock as usize;
+            for (i, (k, v)) in LABELS.iter().enumerate() {
+                if (n >> i) & 1 == 1 && !c.spec.labels.contains_key(*k) {
+                    c.spec.labels.insert(k.to_string(), v.to_string());
+                }
+            }
+            // Volume mounts; a bind mount named like a volume does not count.
+            for (i, (kind, name)) in [("volume", "v1"), ("volume", "v2"), ("bind", "v3")].iter().enumerate() {
+                if (n >> (LABELS.len() + i)) & 1 == 1 {
+                    c.spec.mounts.push(Mount { kind: kind.to_string(), name: name.to_string(), destination: format!("/m{}", i), ..Default::default() });
+                }
+            }
+            c
         }
         fn pick(&self, i: usize) -> Option<String> {
             (!self.ids.is_empty()).then(|| self.ids[i % self.ids.len()].clone())
@@ -916,6 +1180,49 @@ mod lookup_tests {
                 Op::Create { name, prefix, seed } => {
                     let c = self.container(hex_id(ID_PREFIXES[prefix], seed), NAMES[name].into());
                     self.save(c);
+                }
+                Op::LegacyNoLabels { name, prefix, seed } => {
+                    if !self.indexed || self.labels_indexed {
+                        return;
+                    }
+                    let c = self.container(hex_id(ID_PREFIXES[prefix], seed), NAMES[name].into());
+                    fs::create_dir_all(self.root.join(&c.id)).unwrap();
+                    index::add(&self.root, &c.name, &c.id).unwrap();
+                    util::write_json(&self.root.join(&c.id).join("config.json"), &c).unwrap();
+                    self.ids.push(c.id.clone());
+                    self.snapshots.push(c);
+                }
+                Op::SetState { target, kind } => {
+                    if let Some(c) = self.pick(target).and_then(|id| Container::load_in(&self.root, &id).ok()) {
+                        c.update_state_in(&self.root, |s| set_state(s, kind)).unwrap();
+                    }
+                }
+                Op::CrashState { target, kind } => {
+                    if let Some(c) = self.pick(target).and_then(|id| Container::load_in(&self.root, &id).ok()) {
+                        CRASH_AFTER.with(|x| x.set(Some(1)));
+                        assert!(c.update_state_in(&self.root, |s| set_state(s, kind)).is_err());
+                    }
+                }
+                Op::LegacyState { target, kind } => {
+                    if self.running_indexed {
+                        return;
+                    }
+                    if let Some(id) = self.pick(target) {
+                        if self.root.join(&id).is_dir() {
+                            let mut s = State::default();
+                            set_state(&mut s, kind);
+                            util::write_json(&self.root.join(&id).join("state.json"), &s).unwrap();
+                        }
+                    }
+                }
+                Op::ActiveLookup => {
+                    self.running_indexed = true;
+                    let _ = list_active_in(&self.root);
+                }
+                Op::LabelLookup => {
+                    self.indexed = true;
+                    self.labels_indexed = true;
+                    let _ = list_labeled_in(&self.root, &[("p".into(), "a".into())]);
                 }
                 Op::NameAsId { target, len, seed } => {
                     if let Some(t) = self.pick(target) {
@@ -1014,7 +1321,7 @@ mod lookup_tests {
         #[test]
         fn indexed_lookup_matches_full_scan(ops in proptest::collection::vec(op(), 1..40)) {
             let dir = std::env::temp_dir().join(format!("fdock-lookup-{}-{}", std::process::id(), util::random_id()));
-            let mut w = World { root: dir.join("containers"), clock: 1000, ids: Vec::new(), snapshots: Vec::new(), indexed: false };
+            let mut w = World { root: dir.join("containers"), clock: 1000, ids: Vec::new(), snapshots: Vec::new(), indexed: false, labels_indexed: false, running_indexed: false };
             fs::create_dir_all(&w.root).unwrap();
             for op in &ops {
                 w.apply(op);
@@ -1029,12 +1336,34 @@ mod lookup_tests {
                         prop_assert_eq!(holder, all.iter().find(|c| c.name == k).map(|c| c.id.clone()), "holder {:?} after {:?}", k, op);
                     }
                 }
+                if w.running_indexed {
+                    prop_assert_eq!(shown(list_active_in(&w.root).unwrap()), shown(list_all_in(&w.root).unwrap()), "active after {:?}", op);
+                }
+                if w.labels_indexed {
+                    let all = list_all_in(&w.root).unwrap();
+                    for q in label_queries() {
+                        let want: Vec<String> = all.iter().filter(|c| q.iter().all(|(k, v)| c.spec.labels.get(k) == Some(v))).map(|c| c.id.clone()).collect();
+                        let got: Vec<String> = list_labeled_in(&w.root, &q).unwrap().into_iter().map(|c| c.id).collect();
+                        prop_assert_eq!(got, want, "labels {:?} after {:?}", q, op);
+                    }
+                    for v in ["v1", "v2", "v3", "v4"] {
+                        let want: Vec<String> = all.iter().filter(|c| c.spec.mounts.iter().any(|m| m.kind == "volume" && m.name == v)).map(|c| c.id.clone()).collect();
+                        let got: Vec<String> = volume_users_in(&w.root, v).unwrap().into_iter().map(|c| c.id).collect();
+                        prop_assert_eq!(got, want, "volume {:?} after {:?}", v, op);
+                    }
+                }
             }
             w.indexed = true;
             let all = list_all_in(&w.root).unwrap();
             for k in w.keys() {
                 prop_assert_eq!(outcome(find_in(&w.root, &k)), outcome(find_among(&all, &k)), "key {:?} at end", k);
             }
+            for q in label_queries() {
+                let want: Vec<String> = all.iter().filter(|c| q.iter().all(|(k, v)| c.spec.labels.get(k) == Some(v))).map(|c| c.id.clone()).collect();
+                let got: Vec<String> = list_labeled_in(&w.root, &q).unwrap().into_iter().map(|c| c.id).collect();
+                prop_assert_eq!(got, want, "labels {:?} at end", q);
+            }
+            prop_assert_eq!(shown(list_active_in(&w.root).unwrap()), shown(all), "active at end");
             let _ = fs::remove_dir_all(&dir);
         }
     }
