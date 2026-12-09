@@ -258,7 +258,9 @@ impl Container {
         crash_point(1)?;
         index::add(root, &self.name, &self.id)?;
         crash_point(2)?;
-        util::write_json(&dir.join("config.json"), self)
+        util::write_json(&dir.join("config.json"), self)?;
+        bump_generation(root);
+        Ok(())
     }
 
     pub fn load(id: &str) -> Result<Container> {
@@ -348,6 +350,7 @@ impl Container {
         let mut st: State = util::read_json(&self.dir().join("state.json")).unwrap_or_default();
         f(&mut st);
         util::write_json(&self.dir().join("state.json"), &st)?;
+        bump_generation(&containers_root());
         Ok(st)
     }
 
@@ -563,7 +566,38 @@ pub fn remove_dir_in(root: &Path, c: &Container) -> Result<()> {
     crate::image::remove_tree(&root.join(&c.id))?;
     crash_point(1)?;
     index::remove(root, &c.name, &c.id);
+    bump_generation(root);
     Ok(())
+}
+
+const GENERATION: &str = ".gen";
+
+/// A token that changes after every write of any container's config.json or
+/// state.json and after every container removal (by this version of fdock).
+/// A reader that reads the token before reading containers and later sees
+/// the same token knows that none of those writes completed in between.
+/// Empty if no write happened yet.
+pub fn store_generation() -> String {
+    generation_in(&containers_root())
+}
+
+fn generation_in(root: &Path) -> String {
+    fs::read_to_string(root.join(GENERATION)).unwrap_or_default()
+}
+
+/// Called after each such write: overwrites the token in place with a new
+/// random one of the same length. (Replacing the file by rename costs a
+/// directory update in the large containers directory, ~0.5 ms each.) A
+/// reader racing with a write may see a mix of two tokens; that differs from
+/// the token it had, so it only causes one extra reload. Best effort: if the
+/// write fails, readers keep the previous token, so caches keyed on it rely
+/// on their own age limit.
+fn bump_generation(root: &Path) {
+    use std::os::unix::fs::FileExt;
+    let token = util::random_id();
+    if let Ok(f) = fs::OpenOptions::new().write(true).create(true).truncate(false).open(root.join(GENERATION)) {
+        let _ = f.write_all_at(&token.as_bytes()[..32], 0);
+    }
 }
 
 #[cfg(test)]
@@ -1045,6 +1079,26 @@ mod lookup_tests {
         let want = shown(list_all_in(&root).unwrap());
         assert!(want.len() > 350, "{}", want.len());
         assert_eq!(shown(list_active_in(&root).unwrap()), want);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn every_store_write_changes_the_generation() {
+        let dir = std::env::temp_dir().join(format!("fdock-gen-{}", util::random_id()));
+        let root = dir.join("containers");
+        let mut c = Container { id: hex_id("abc", 9), name: "web".into(), created: 1, ..Default::default() };
+        let g0 = generation_in(&root);
+        c.save_in(&root).unwrap();
+        let g1 = generation_in(&root);
+        assert!(!g1.is_empty() && g1 != g0);
+        c.name = "web2".into();
+        c.save_in(&root).unwrap();
+        let g2 = generation_in(&root);
+        assert_ne!(g2, g1);
+        remove_dir_in(&root, &c).unwrap();
+        assert_ne!(generation_in(&root), g2);
+        // The token file is not a container.
+        assert!(list_all_in(&root).unwrap().is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
 
