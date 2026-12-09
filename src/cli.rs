@@ -2257,9 +2257,10 @@ fn cmd_volume(cmd: VolumeCmd) -> Result<i32> {
         }
         VolumeCmd::Ls { quiet, format: fmt, filter } => {
             let filter = filters::VolumeFilter::compile(filters::Filters::from_cli(&filter)?)?;
+            let used = std::cell::OnceCell::new();
             let rows: Vec<Value> = ops::list_volumes()
                 .into_iter()
-                .filter(|v| filter.matches(v, |n| ops::volume_in_use(n).is_some()))
+                .filter(|v| filter.matches(v, |n| used.get_or_init(ops::volumes_in_use).contains(n)))
                 .map(|v| json!({"Driver": v.driver, "Name": v.name, "Mountpoint": ops::volume_mountpoint(&v), "Scope": "local", "Labels": v.labels.iter().map(|(k, x)| format!("{}={}", k, x)).collect::<Vec<_>>().join(",")}))
                 .collect();
             if quiet {
@@ -2348,6 +2349,7 @@ fn cmd_system(cmd: SystemCmd) -> Result<i32> {
             let (imgs, img_size) = crate::api::df_images()?;
             let cs = container::list_all()?;
             let vols = ops::list_volumes();
+            let used: std::collections::HashSet<&str> = cs.iter().flat_map(|c| c.spec.mounts.iter().filter(|m| m.kind == "volume").map(|m| m.name.as_str())).collect();
             let img_reclaim: u64 = imgs.iter().filter(|i| i["Containers"].as_u64() == Some(0)).map(|i| i["Size"].as_u64().unwrap_or(0).saturating_sub(i["SharedSize"].as_u64().unwrap_or(0))).sum();
             let c_size: u64 = cs.iter().map(|c| util::dir_size(&c.upper())).sum();
             let v_size: u64 = vols.iter().map(|v| util::dir_size(&ops::volumes_root().join(&v.name))).sum();
@@ -2355,7 +2357,7 @@ fn cmd_system(cmd: SystemCmd) -> Result<i32> {
                 vec!["TYPE".to_string(), "TOTAL".into(), "ACTIVE".into(), "SIZE".into(), "RECLAIMABLE".into()],
                 vec!["Images".into(), imgs.len().to_string(), imgs.iter().filter(|i| i["Containers"].as_u64().unwrap_or(0) > 0).count().to_string(), util::human_size(img_size), util::human_size(img_reclaim)],
                 vec!["Containers".into(), cs.len().to_string(), cs.iter().filter(|c| c.running()).count().to_string(), util::human_size(c_size), util::human_size(cs.iter().filter(|c| !c.running()).map(|c| util::dir_size(&c.upper())).sum())],
-                vec!["Local Volumes".into(), vols.len().to_string(), vols.iter().filter(|v| ops::volume_in_use(&v.name).is_some()).count().to_string(), util::human_size(v_size), util::human_size(vols.iter().filter(|v| ops::volume_in_use(&v.name).is_none()).map(|v| util::dir_size(&ops::volumes_root().join(&v.name))).sum())],
+                vec!["Local Volumes".into(), vols.len().to_string(), vols.iter().filter(|v| used.contains(v.name.as_str())).count().to_string(), util::human_size(v_size), util::human_size(vols.iter().filter(|v| !used.contains(v.name.as_str())).map(|v| util::dir_size(&ops::volumes_root().join(&v.name))).sum())],
                 vec!["Build Cache".into(), "0".into(), "0".into(), "0B".into(), "0B".into()],
             ];
             print!("{}", format::tabwrite(&rows));

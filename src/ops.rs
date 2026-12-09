@@ -887,7 +887,7 @@ pub fn unmount_plugin_volumes(c: &Container) {
             let d = volume_driver_of(&m.name);
             if d != "local" {
                 let _ = crate::plugins::volume_unmount(&d, &m.name, &c.id);
-            } else if !container::list_all().unwrap_or_default().iter().any(|o| o.id != c.id && o.running() && o.spec.mounts.iter().any(|x| x.kind == "volume" && x.name == m.name)) {
+            } else if !container::list_active().unwrap_or_default().iter().any(|o| o.id != c.id && o.running() && o.spec.mounts.iter().any(|x| x.kind == "volume" && x.name == m.name)) {
                 let _ = unmount_local_volume(&m.name);
             }
         }
@@ -962,6 +962,17 @@ fn local_volume_metas() -> Vec<VolumeMeta> {
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
     out
+}
+
+/// Names of the volumes any container (running or not) mounts: one load of
+/// every container, for checking many volumes (`volume_in_use` per volume
+/// loads every container per volume).
+pub fn volumes_in_use() -> std::collections::HashSet<String> {
+    container::list_all()
+        .unwrap_or_default()
+        .iter()
+        .flat_map(|c| c.spec.mounts.iter().filter(|m| m.kind == "volume").map(|m| m.name.clone()))
+        .collect()
 }
 
 pub fn volume_in_use(name: &str) -> Option<String> {
@@ -1050,8 +1061,10 @@ pub fn prune_networks(pf: &crate::filters::PruneFilter) -> Result<Vec<String>> {
 pub fn prune_volumes(all: bool, pf: &crate::filters::PruneFilter) -> Result<(Vec<String>, u64)> {
     let mut removed = Vec::new();
     let mut freed = 0;
+    let used = std::cell::OnceCell::new();
     for v in list_volumes() {
-        if (all || v.anonymous) && pf.labels_match(&v.labels) && volume_in_use(&v.name).is_none() {
+        // remove_volume re-checks that the volume is unused right before removing it.
+        if (all || v.anonymous) && pf.labels_match(&v.labels) && !used.get_or_init(volumes_in_use).contains(&v.name) {
             freed += util::dir_size(&volumes_root().join(&v.name));
             remove_volume(&v.name, false)?;
             removed.push(v.name);

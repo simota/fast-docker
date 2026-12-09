@@ -428,7 +428,7 @@ fn remove_network(n: Network) -> Result<()> {
     if crate::swarm::active() && crate::swarm::network_in_use(&n.id) {
         bail!("rpc error: code = FailedPrecondition desc = network {} is in use by service", n.id);
     }
-    for c in container::list_all()? {
+    for c in container::list_active()? {
         if c.running() && c.endpoints().iter().any(|e| e.network == n.name) {
             bail!("error while removing network: network {} has active endpoints (name:\"{}\" id:\"{}\")", n.name, c.name, &c.id[..12]);
         }

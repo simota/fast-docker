@@ -448,7 +448,8 @@ pub fn image(img: &Image) -> Value {
 
 pub fn network(n: &Network) -> Value {
     let mut containers = Map::new();
-    for c in crate::container::list_all().unwrap_or_default() {
+    // endpoints() is empty unless the container is running.
+    for c in crate::container::list_active().unwrap_or_default() {
         for e in c.endpoints().into_iter().filter(|e| e.network == n.name) {
             containers.insert(c.id.clone(), json!({
                 "Name": c.name,
