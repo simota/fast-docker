@@ -1,0 +1,29 @@
+{
+ "id": "A-21",
+ "commits": [
+  "08a175a"
+ ],
+ "source": "commit message of 08a175a (differences found against dockerd 29.10.1 by tests/compat/diff.py); docs/bug-pbt/inventory/A.md",
+ "title": "Exec start of an unstartable command failed with an HTTP error and left ExitCode null",
+ "contract": "An attached exec whose process cannot start is upgraded (101), its error is streamed, and exec inspect shows Running=false, ExitCode 126/127",
+ "status": "pbt",
+ "tests": [
+  "api::a21_prop_failed_exec_start_streams_error_and_records_exit_code"
+ ],
+ "examples": [],
+ "mutants": [
+  {
+   "name": "a21_http_error_before_upgrade",
+   "kind": "revert",
+   "test": "api::a21_prop_failed_exec_start_streams_error_and_records_exit_code",
+   "edits": [
+    {
+     "file": "src/api.rs",
+     "old": "    let p = match exec::spawn(&c, &opts, if detach { ExecIo::Inherit } else { ExecIo::Pipes }) {\n        Ok(p) => p,\n        Err(e) if !detach && runtime::exit_code_of(&e) != 125 => {\n            if let Some(x) = st.execs.lock().unwrap().get_mut(id) {\n                x.running = false;\n                x.exit_code = Some(runtime::exit_code_of(&e));\n            }\n            conn.upgrade(req, if opts.tty { \"application/vnd.docker.raw-stream\" } else { \"application/vnd.docker.multiplexed-stream\" })?;\n            let line = format!(\"{}\\r\\n\", runtime::error_message(&e));\n            let data = if opts.tty { line.into_bytes() } else { crate::shim::frame(1, line.as_bytes()) };\n            conn.stream.write_all(&data)?;\n            return Ok(());\n        }\n        Err(e) => return Err(e),\n    };",
+     "new": "    let p = exec::spawn(&c, &opts, if detach { ExecIo::Inherit } else { ExecIo::Pipes })?;"
+    }
+   ],
+   "system": true
+  }
+ ]
+}

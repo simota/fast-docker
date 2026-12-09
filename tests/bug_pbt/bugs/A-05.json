@@ -1,0 +1,58 @@
+{
+ "id": "A-05",
+ "commits": [
+  "08a175a"
+ ],
+ "source": "commit message of 08a175a (differences found against dockerd 29.10.1 by tests/compat/diff.py); docs/bug-pbt/inventory/A.md",
+ "title": "Connections were closed without announcing Connection: close (EPIPE for pooling clients)",
+ "contract": "A response after which the server closes carries Connection: close (RFC 9112 9.6); any other response leaves the connection usable for the next request",
+ "status": "pbt",
+ "tests": [
+  "api::bug_pbt::a05_prop_connections_close_only_when_announced",
+  "api::a05_prop_connections_close_only_when_announced"
+ ],
+ "examples": [
+  "api::bug_pbt::a05_example_events_stream_announces_close"
+ ],
+ "mutants": [
+  {
+   "name": "a05_stream_no_close_header",
+   "kind": "revert",
+   "test": "api::bug_pbt::a05_prop_connections_close_only_when_announced",
+   "edits": [
+    {
+     "file": "src/api.rs",
+     "old": "Transfer-Encoding: chunked\\r\\nConnection: close\\r\\n\\r\\n\",",
+     "new": "Transfer-Encoding: chunked\\r\\n\\r\\n\","
+    }
+   ]
+  },
+  {
+   "name": "a05_stats_once_closes",
+   "kind": "revert",
+   "test": "api::a05_prop_connections_close_only_when_announced",
+   "edits": [
+    {
+     "file": "src/api.rs",
+     "old": "            return Ok(if stream { Next::Close } else { Next::KeepAlive });",
+     "new": "            return Ok(Next::Close);"
+    }
+   ],
+   "system": true
+  },
+  {
+   "name": "a05_archive_closes",
+   "kind": "revert",
+   "test": "api::a05_prop_connections_close_only_when_announced",
+   "edits": [
+    {
+     "file": "src/api.rs",
+     "old": "            archive_get(conn, &c, &path, m == \"HEAD\")?;\n        }",
+     "new": "            archive_get(conn, &c, &path, m == \"HEAD\")?;\n            return Ok(Next::Close);\n        }"
+    }
+   ],
+   "system": true
+  }
+ ],
+ "note": "image save, the other route of the fix, now streams through start_stream, so a05_stream_no_close_header covers it"
+}

@@ -3,6 +3,7 @@
 //! `scripts/bug_pbt_system.sh` (root; mounts cgroup2 privately when needed).
 //! Each submodule covers the bugs named in its doc comment; see tests/bug_pbt/bugs.
 
+mod api;
 mod common;
 
 #[test]

@@ -1,0 +1,31 @@
+{
+ "id": "A-40",
+ "commits": [
+  "08a175a"
+ ],
+ "source": "commit message of 08a175a (differences found against dockerd 29.10.1 by tests/compat/diff.py); docs/bug-pbt/inventory/A.md",
+ "title": "Invalid container name message used the pre-29 wording",
+ "contract": "A rejected name gets 'invalid container name (<n>): only [a-zA-Z0-9][a-zA-Z0-9_.-] are allowed'; names of 2+ chars are valid iff ^[a-zA-Z0-9][a-zA-Z0-9_.-]+$",
+ "status": "pbt",
+ "tests": [
+  "container::bug_pbt_g2::a40_prop_invalid_name_message_matches_docker"
+ ],
+ "examples": [
+  "container::bug_pbt_g2::a40_example_space_in_name"
+ ],
+ "mutants": [
+  {
+   "name": "a40_old_message",
+   "kind": "revert",
+   "test": "container::bug_pbt_g2::a40_prop_invalid_name_message_matches_docker",
+   "edits": [
+    {
+     "file": "src/container.rs",
+     "old": "\"invalid container name ({}): only [a-zA-Z0-9][a-zA-Z0-9_.-] are allowed\",",
+     "new": "\"Invalid container name ({}), only [a-zA-Z0-9][a-zA-Z0-9_.-] are allowed\","
+    }
+   ]
+  }
+ ],
+ "note": "Observation, not asserted: Docker's pattern requires at least two characters, fdock accepts a single alphanumeric name."
+}

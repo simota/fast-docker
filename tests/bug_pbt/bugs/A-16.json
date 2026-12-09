@@ -1,0 +1,30 @@
+{
+ "id": "A-16",
+ "commits": [
+  "08a175a"
+ ],
+ "source": "commit message of 08a175a (differences found against dockerd 29.10.1 by tests/compat/diff.py); docs/bug-pbt/inventory/A.md",
+ "title": "top ignored ps_args and always returned a fixed table",
+ "contract": "top runs ps with ps_args: titles are the requested columns, one field per title (last keeps spaces), rows are the container's processes; no PID column -> error",
+ "status": "pbt",
+ "tests": [
+  "api::a16_prop_top_honours_ps_args"
+ ],
+ "examples": [],
+ "mutants": [
+  {
+   "name": "a16_ps_args_ignored",
+   "kind": "revert",
+   "test": "api::a16_prop_top_honours_ps_args",
+   "edits": [
+    {
+     "file": "src/api.rs",
+     "old": "            if let Some(args) = req.q(\"ps_args\").filter(|a| !a.trim().is_empty()) {\n                conn.json(200, &top_ps(&crate::cgroup::pids(&c.id), args)?)?;\n                return Ok(Next::KeepAlive);\n            }\n",
+     "new": ""
+    }
+   ],
+   "system": true
+  }
+ ],
+ "note": "Inventory marks it uncertain (commit message lists it as a feature); the CLI already sent ps_args and the API silently ignored it, so it is a bug under the inventory's rule. The original reproduction is the property's case with a custom -o list; no separate example."
+}

@@ -1,0 +1,42 @@
+{
+ "id": "A-19",
+ "commits": [
+  "08a175a"
+ ],
+ "source": "commit message of 08a175a (differences found against dockerd 29.10.1 by tests/compat/diff.py); docs/bug-pbt/inventory/A.md",
+ "title": "Exec on a paused container was accepted at create (API); the error named the ID, not the name",
+ "contract": "While paused, exec create (API 409) and CLI exec fail with 'Container <name> is paused, unpause the container before exec'",
+ "status": "pbt",
+ "tests": [
+  "api::a19_prop_exec_refused_while_paused"
+ ],
+ "examples": [],
+ "mutants": [
+  {
+   "name": "a19_no_paused_check_at_create",
+   "kind": "revert",
+   "test": "api::a19_prop_exec_refused_while_paused",
+   "edits": [
+    {
+     "file": "src/api.rs",
+     "old": "            if c.state.paused {\n                bail!(\"Container {} is paused, unpause the container before exec\", c.name);\n            }\n",
+     "new": ""
+    }
+   ],
+   "system": true
+  },
+  {
+   "name": "a19_message_names_id",
+   "kind": "revert",
+   "test": "api::a19_prop_exec_refused_while_paused",
+   "edits": [
+    {
+     "file": "src/exec.rs",
+     "old": "bail!(\"Container {} is paused, unpause the container before exec\", c.name);",
+     "new": "bail!(\"Container {} is paused, unpause the container before exec\", c.id);"
+    }
+   ],
+   "system": true
+  }
+ ]
+}

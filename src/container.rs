@@ -2282,3 +2282,7 @@ mod store_tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "bug_pbt/container_g2.rs"]
+mod bug_pbt_g2;

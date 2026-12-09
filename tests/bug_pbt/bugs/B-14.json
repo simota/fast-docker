@@ -1,0 +1,42 @@
+{
+ "id": "B-14",
+ "commits": [
+  "e725be6"
+ ],
+ "source": "commit e725be6 'Match Docker on DNS options, stop events, oom score and container init files'; docs/bug-pbt/inventory/B.md",
+ "title": "rename to the current name or to an invalid name returned the wrong errors",
+ "contract": "rename to the own name (with or without '/') -> 'Renaming a container with the same name as its current name'; invalid name -> 'Error when allocating new name: invalid container name (...)'",
+ "status": "pbt",
+ "tests": [
+  "ops::bug_pbt_g2::a37_b14_prop_rename_errors_match_docker"
+ ],
+ "examples": [
+  "ops::bug_pbt_g2::b14_example_same_and_invalid_name"
+ ],
+ "mutants": [
+  {
+   "name": "b14_invalid_name_unprefixed",
+   "kind": "revert",
+   "test": "ops::bug_pbt_g2::a37_b14_prop_rename_errors_match_docker",
+   "edits": [
+    {
+     "file": "src/ops.rs",
+     "old": "container::validate_name(new_name).map_err(|e| anyhow!(\"Error when allocating new name: {}\", e))?;",
+     "new": "container::validate_name(new_name)?;"
+    }
+   ]
+  },
+  {
+   "name": "b14_no_same_name_check",
+   "kind": "revert",
+   "test": "ops::bug_pbt_g2::a37_b14_prop_rename_errors_match_docker",
+   "edits": [
+    {
+     "file": "src/ops.rs",
+     "old": "        if new_name == current.name {\n            bail!(\"Renaming a container with the same name as its current name\");\n        }\n",
+     "new": ""
+    }
+   ]
+  }
+ ]
+}

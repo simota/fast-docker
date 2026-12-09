@@ -1,0 +1,31 @@
+{
+ "id": "D-25",
+ "commits": [
+  "ae1e044"
+ ],
+ "source": "commit ae1e044 'Validate create requests the same way for run/create and the API'; docs/bug-pbt/inventory/D.md",
+ "title": "API AutoRemove with a restart policy returned 409 (inferred from the word 'conflict') instead of 400",
+ "contract": "Every daemon-side create validation failure is InvalidParameter -> 400, whatever its wording",
+ "status": "pbt",
+ "tests": [
+  "api::bug_pbt::d25_prop_create_validation_failures_are_400"
+ ],
+ "examples": [
+  "api::bug_pbt::d25_example_autoremove_with_restart_is_400"
+ ],
+ "mutants": [
+  {
+   "name": "d25_untyped_conflict",
+   "kind": "revert",
+   "test": "api::bug_pbt::d25_prop_create_validation_failures_are_400",
+   "edits": [
+    {
+     "file": "src/ops.rs",
+     "old": "return Err(invalid_parameter(\"conflicting options: cannot specify both --restart and --rm\"));",
+     "new": "bail!(\"conflicting options: cannot specify both --restart and --rm\");"
+    }
+   ],
+   "note": "pre-fix create_from_api bail!; placed where the check lives at HEAD"
+  }
+ ]
+}

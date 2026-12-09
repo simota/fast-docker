@@ -1,0 +1,31 @@
+{
+ "id": "A-15",
+ "commits": [
+  "08a175a"
+ ],
+ "source": "commit message of 08a175a (differences found against dockerd 29.10.1 by tests/compat/diff.py); docs/bug-pbt/inventory/A.md",
+ "title": "GET /containers/{id}/top on a stopped container returned 200 with an empty list",
+ "contract": "top answers only for a running container; created/stopped -> 409 '... is not running'",
+ "status": "pbt",
+ "tests": [
+  "api::a15_prop_top_answers_only_running_containers"
+ ],
+ "examples": [
+  "api::a15_example_top_of_created_container"
+ ],
+ "mutants": [
+  {
+   "name": "a15_no_running_check",
+   "kind": "revert",
+   "test": "api::a15_prop_top_answers_only_running_containers",
+   "edits": [
+    {
+     "file": "src/api.rs",
+     "old": "            let c = find_container(id)?;\n            if !c.running() {\n                bail!(\"container {} is not running\", c.id);\n            }\n            if let Some(args) = req.q(\"ps_args\")",
+     "new": "            let c = find_container(id)?;\n            if let Some(args) = req.q(\"ps_args\")"
+    }
+   ],
+   "system": true
+  }
+ ]
+}
