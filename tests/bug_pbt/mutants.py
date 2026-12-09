@@ -22,6 +22,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -90,10 +91,21 @@ def cargo_test(work, target, test, system, seed, timeout):
     b = subprocess.run(build, cwd=work, env=env, capture_output=True, text=True)
     if b.returncode != 0:
         return "build-failed", b.stderr[-3000:]
+    # Own process group, so a timeout kills the test binary and every other
+    # descendant (which could otherwise keep the system-test flock held and
+    # make later mutants time out), not just cargo or the wrapper script.
+    p = subprocess.Popen(run, cwd=work, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         text=True, start_new_session=True)
     try:
-        r = subprocess.run(run, cwd=work, env=env, capture_output=True, text=True, timeout=timeout)
+        stdout, stderr = p.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        p.communicate()
         return "timeout", ""
+    r = subprocess.CompletedProcess(run, p.returncode, stdout, stderr)
     out = r.stdout + r.stderr
     ran = sum(int(a) + int(b) for a, b in re.findall(r"test result: \w+\. (\d+) passed; (\d+) failed", out))
     if ran == 0:

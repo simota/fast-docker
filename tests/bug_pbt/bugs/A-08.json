@@ -21,10 +21,11 @@
    "edits": [
     {
      "file": "src/api.rs",
-     "old": "                .filter(|v| filter.matches(v, |n| used.contains(n)))\n",
-     "new": ""
+     "old": "let list: Vec<Value> = ops::filtered_volumes(&filter)?",
+     "new": "let _ = &filter;\n            let list: Vec<Value> = ops::list_volumes()"
     }
-   ]
+   ],
+   "note": "Re-anchored after the F-26 refactor moved the filtering into ops::filtered_volumes: the API route lists every volume and ignores the compiled filter, as before the fix."
   }
  ]
 }
