@@ -1,0 +1,30 @@
+{
+ "id": "B-04",
+ "commits": [
+  "f25878f"
+ ],
+ "source": "commit f25878f message: /etc/hosts used \"fe00::0\"/\"ff00::0\"",
+ "title": "/etc/hosts used fe00::0 / ff00::0 instead of fe00:: / ff00::",
+ "contract": "The /etc/hosts preamble matches Docker 29 byte for byte",
+ "status": "pbt",
+ "tests": [
+  "network::bug_pbt::b04_prop_hosts_file_starts_with_docker_preamble"
+ ],
+ "examples": [
+  "network::bug_pbt::b04_example_default_container"
+ ],
+ "mutants": [
+  {
+   "name": "b04_trailing_zero",
+   "kind": "revert",
+   "test": "network::bug_pbt::b04_prop_hosts_file_starts_with_docker_preamble",
+   "edits": [
+    {
+     "file": "src/network.rs",
+     "old": "fe00::\\tip6-localnet\\nff00::\\tip6-mcastprefix",
+     "new": "fe00::0\\tip6-localnet\\nff00::0\\tip6-mcastprefix"
+    }
+   ]
+  }
+ ]
+}

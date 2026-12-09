@@ -1,0 +1,58 @@
+{
+ "id": "A-53",
+ "commits": [
+  "08a175a"
+ ],
+ "source": "commit message (e2e: 6 parallel run -d expect 6 distinct IPs); src/network.rs allocate",
+ "title": "Concurrent starts on one network got duplicate IPs: leases of containers still in \"created\" were reclaimed",
+ "contract": "IP allocation is unique per network: a lease is kept while its owner is alive or created-but-not-yet-started (or a live swarm owner)",
+ "status": "pbt",
+ "tests": [
+  "network::bug_pbt::a53_prop_created_and_live_leases_survive_allocation",
+  "network::bug_pbt::a53_prop_created_containers_get_distinct_addresses",
+  "network::a53_prop_concurrent_starts_get_distinct_ips"
+ ],
+ "examples": [
+  "network::bug_pbt::a53_example_two_created_containers"
+ ],
+ "mutants": [
+  {
+   "name": "a53_created_not_protected",
+   "kind": "revert",
+   "test": "network::bug_pbt::a53_prop_created_and_live_leases_survive_allocation",
+   "edits": [
+    {
+     "file": "src/container.rs",
+     "old": "c.id == id && (c.is_alive() || c.state.status == \"created\")",
+     "new": "c.id == id && c.is_alive()"
+    }
+   ],
+   "note": "At HEAD the retain predicate lives in container::holds_leases; the revert drops its status == \"created\" clause (pre-fix filter: is_alive() || id == cid)."
+  },
+  {
+   "name": "a53_created_not_protected_seq",
+   "kind": "revert",
+   "test": "network::bug_pbt::a53_prop_created_containers_get_distinct_addresses",
+   "edits": [
+    {
+     "file": "src/container.rs",
+     "old": "c.id == id && (c.is_alive() || c.state.status == \"created\")",
+     "new": "c.id == id && c.is_alive()"
+    }
+   ]
+  },
+  {
+   "name": "a53_created_not_protected_sys",
+   "kind": "revert",
+   "test": "network::a53_prop_concurrent_starts_get_distinct_ips",
+   "system": true,
+   "edits": [
+    {
+     "file": "src/container.rs",
+     "old": "c.id == id && (c.is_alive() || c.state.status == \"created\")",
+     "new": "c.id == id && c.is_alive()"
+    }
+   ]
+  }
+ ]
+}

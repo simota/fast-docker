@@ -1,0 +1,57 @@
+{
+ "id": "A-56",
+ "commits": [
+  "08a175a"
+ ],
+ "source": "commit 08a175a src/network.rs create_local / iptables_nat; inventory marks it uncertain (feature vs bug): the options were already accepted and stored",
+ "title": "Bridge driver options bridge.name / enable_icc / enable_ip_masquerade were accepted but ignored",
+ "contract": "com.docker.network.bridge.name names the interface (1-15 chars, unique); enable_icc=false adds a FORWARD -i br -o br DROP rule; enable_ip_masquerade=false adds no MASQUERADE rule; rm removes interface and rules",
+ "status": "pbt",
+ "tests": [
+  "network::a56_prop_bridge_driver_options_are_honoured"
+ ],
+ "examples": [],
+ "mutants": [
+  {
+   "name": "a56_name_ignored",
+   "kind": "revert",
+   "test": "network::a56_prop_bridge_driver_options_are_honoured",
+   "system": true,
+   "edits": [
+    {
+     "file": "src/network.rs",
+     "old": "let bridge = match options.get(BRIDGE_NAME_OPTION).filter(|_| driver == \"bridge\") {",
+     "new": "let bridge = match options.get(BRIDGE_NAME_OPTION).filter(|_| false) {"
+    }
+   ],
+   "note": "Pre-fix: bridge was always fdk-<id>."
+  },
+  {
+   "name": "a56_icc_ignored",
+   "kind": "revert",
+   "test": "network::a56_prop_bridge_driver_options_are_honoured",
+   "system": true,
+   "edits": [
+    {
+     "file": "src/network.rs",
+     "old": "    if off(ICC_OPTION) || !add {",
+     "new": "    if !add {"
+    }
+   ],
+   "note": "Pre-fix: no ICC DROP rule was ever added (the !add clause only cleans up)."
+  },
+  {
+   "name": "a56_masquerade_ignored",
+   "kind": "revert",
+   "test": "network::a56_prop_bridge_driver_options_are_honoured",
+   "system": true,
+   "edits": [
+    {
+     "file": "src/network.rs",
+     "old": "    if add && !exists && !off(MASQUERADE_OPTION) {",
+     "new": "    if add && !exists {"
+    }
+   ]
+  }
+ ]
+}

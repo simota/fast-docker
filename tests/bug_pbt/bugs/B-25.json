@@ -1,0 +1,60 @@
+{
+ "id": "B-25",
+ "commits": [
+  "6288bf4"
+ ],
+ "source": "commit 6288bf4 (subnet overlap errors) src/network.rs create_local, ipv4_range, subnets_overlap",
+ "title": "An explicit subnet overlapping an existing network was accepted, and the auto-picker compared subnet strings",
+ "contract": "Bridge networks' subnets never overlap: an overlapping explicit subnet fails with \"invalid pool request: Pool overlaps with other one on this address space\"; auto-picked subnets overlap no used subnet",
+ "status": "pbt",
+ "tests": [
+  "network::bug_pbt::b25_prop_overlap_matches_interval_model",
+  "network::bug_pbt::b25_prop_auto_subnet_never_overlaps_a_used_subnet",
+  "network::bug_pbt::b25_prop_explicit_bridge_subnets_never_overlap",
+  "network::bug_pbt::b25_prop_explicit_ipv6_subnets_never_overlap"
+ ],
+ "examples": [
+  "network::bug_pbt::b25_example_user_24_inside_auto_16",
+  "network::bug_pbt::b25_example_24_inside_used_16"
+ ],
+ "refactor": "network::auto_subnet extracted from create_local (the subnet picked when none is given; also used for C-30); identical behaviour",
+ "mutants": [
+  {
+   "name": "b25_bridge_pick_string_compare",
+   "kind": "revert",
+   "test": "network::bug_pbt::b25_prop_auto_subnet_never_overlaps_a_used_subnet",
+   "edits": [
+    {
+     "file": "src/network.rs",
+     "old": "(88..=254).map(|i| format!(\"10.{}.0.0/16\", i)).find(|s| !used.iter().any(|u| subnets_overlap(u, s)))",
+     "new": "(88..=254).map(|i| format!(\"10.{}.0.0/16\", i)).find(|s| !used.contains(s))"
+    }
+   ]
+  },
+  {
+   "name": "b25_overlay_pick_string_compare",
+   "kind": "revert",
+   "test": "network::bug_pbt::b25_prop_auto_subnet_never_overlaps_a_used_subnet",
+   "edits": [
+    {
+     "file": "src/network.rs",
+     "old": "return (0..=255).map(|i| format!(\"10.0.{}.0/24\", i)).find(|s| !used.iter().any(|u| subnets_overlap(u, s)));",
+     "new": "return (0..=255).map(|i| format!(\"10.0.{}.0/24\", i)).find(|s| !used.contains(s));"
+    }
+   ]
+  },
+  {
+   "name": "b25_no_explicit_overlap_check",
+   "kind": "revert",
+   "test": "network::bug_pbt::b25_prop_explicit_bridge_subnets_never_overlap",
+   "edits": [
+    {
+     "file": "src/network.rs",
+     "old": "            if driver == \"bridge\" && used.iter().any(|u| subnets_overlap(u, &x.0)) {",
+     "new": "            if false {"
+    }
+   ]
+  }
+ ],
+ "note": "CURRENT BUG at HEAD: overlapping explicit IPv6 subnets are accepted (create_local checks IPv4 only; e.g. fd00::/48 twice). b25_prop_explicit_ipv6_subnets_never_overlap is #[ignore]d with the counterexample."
+}

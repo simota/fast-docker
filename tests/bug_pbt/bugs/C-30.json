@@ -1,0 +1,31 @@
+{
+ "id": "C-30",
+ "commits": [
+  "2d37909"
+ ],
+ "source": "commit 2d37909 src/network.rs create_local",
+ "title": "Auto-allocated user bridge networks ignored host routes",
+ "contract": "An auto-picked bridge subnet overlaps neither existing networks nor host routes (overlay keeps using networks only)",
+ "status": "pbt",
+ "tests": [
+  "network::bug_pbt::c30_prop_auto_bridge_subnet_avoids_networks_and_host_routes"
+ ],
+ "examples": [
+  "network::bug_pbt::c30_example_route_10_89_skipped"
+ ],
+ "refactor": "network::auto_subnet extracted from create_local (see B-25)",
+ "mutants": [
+  {
+   "name": "c30_routes_ignored",
+   "kind": "revert",
+   "test": "network::bug_pbt::c30_prop_auto_bridge_subnet_avoids_networks_and_host_routes",
+   "edits": [
+    {
+     "file": "src/network.rs",
+     "old": "    let used_or_routed: Vec<String> = used.iter().chain(routes).cloned().collect();\n    free_bridge_subnet(&used_or_routed)",
+     "new": "    let _ = routes;\n    (89..=254).map(|i| format!(\"10.{}.0.0/16\", i)).find(|s| !used.iter().any(|u| subnets_overlap(u, s)))"
+    }
+   ]
+  }
+ ]
+}

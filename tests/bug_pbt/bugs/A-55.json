@@ -1,0 +1,30 @@
+{
+ "id": "A-55",
+ "commits": [
+  "08a175a"
+ ],
+ "source": "commit 08a175a src/network.rs builtin/default_bridge -> builtin_id",
+ "title": "Built-in network IDs (bridge, host, none) all shared the short ID 000000000000",
+ "contract": "Network IDs are 64 hex characters, distinct in their 12-character short form, stable, and each short ID resolves to its own network",
+ "status": "pbt",
+ "tests": [
+  "network::bug_pbt::a55_prop_network_short_ids_are_distinct_and_resolve"
+ ],
+ "examples": [
+  "network::bug_pbt::a55_example_builtin_short_ids"
+ ],
+ "mutants": [
+  {
+   "name": "a55_zero_padded_hex_name",
+   "kind": "revert",
+   "test": "network::bug_pbt::a55_prop_network_short_ids_are_distinct_and_resolve",
+   "edits": [
+    {
+     "file": "src/network.rs",
+     "old": "    util::random_id_stable(name, &util::root().to_string_lossy())",
+     "new": "    format!(\"{:0>64}\", hex::encode(name))"
+    }
+   ]
+  }
+ ]
+}
