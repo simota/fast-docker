@@ -1,0 +1,14 @@
+{
+  "base_revision": "9e7ae88e7c5e04555f68ba1ffb794c47b756458d",
+  "files": {
+    "src/logs.rs": "a7a7990b8aea93eaa6dbbea1207d66a075c6670da6aab3dda3bf462e5d30d9b1",
+    "src/api.rs": "84f583c388996386e6c8b9da2c16aff1da439b487a4e5f5230a0b8fe321b1345",
+    "scripts/bench_logs.py": "5251d56ea94aca6d3823e56133ad6a180cd27245ed37a059cae280090e97cb07",
+    "scripts/bench_log_writer.py": "938575d34cab7db8e4788f937898707bf867b9123a91a4888a155e78316c4b28",
+    "Cargo.toml": "23cf4a2f751fca38ce578d99710ce0e8079a747883992e68f3222cf68a54c73b",
+    "Cargo.lock": "5dfe4e43fe6590dd6a9c4781648ee510c25e5aedc055cf374dd4594ffbca5504",
+    ".cargo/config.toml": "ff4030a0fb4d106198d34fb4015d89efb5ffc60efc2b61eaa4f157ddb41a99d7",
+    "build.rs": "37e62edf515fa1410663bcb1881c4831370046b2039f75800b04d37f4e3b20f1"
+  },
+  "baseline_production_logs_match_original": true
+}

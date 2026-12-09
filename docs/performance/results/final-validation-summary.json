@@ -1,0 +1,96 @@
+{
+  "candidate_code_commit": "8b4cb76f9692a715ffd3f80a0917b2ad622d93b3",
+  "baseline_code_commit": "9e7ae88e7c5e04555f68ba1ffb794c47b756458d",
+  "binaries_sha256": {
+    "baseline": "193f106f6206d4f9a91ab713f88daac58cc4661af78744aeacb9d57b9b6638fe",
+    "candidate": "c96d57fdfe5efad770f7a1fba3b14e3de8532bdde15ce4b116b6b5f74fa9c3e6"
+  },
+  "api_trials": 360,
+  "api_requests": 900,
+  "api_errors": 0,
+  "api_reports": [
+    {
+      "file": "comparison-warm.json",
+      "sha256": "7216f77905395e3c5b0e2dcaba023624ab1af8f289332aa5dbdbf3417508129f",
+      "trials": 168,
+      "requests": 420,
+      "all_oracles_verified": true,
+      "cache": "warm",
+      "rotations": 3,
+      "server_nofile": null
+    },
+    {
+      "file": "comparison-evicted.json",
+      "sha256": "559e2a285c72260fe3ae49d2138355e6bbb0602c4e3a8736c46e1d85564884ce",
+      "trials": 80,
+      "requests": 200,
+      "all_oracles_verified": true,
+      "cache": "evict-advisory",
+      "rotations": 3,
+      "server_nofile": null
+    },
+    {
+      "file": "rotation-99-normal.json",
+      "sha256": "f6cd4b32083ab1c5dd11619c11aeea837d12c960afc6594cd5bed6b7762bc3cc",
+      "trials": 24,
+      "requests": 60,
+      "all_oracles_verified": true,
+      "cache": "warm",
+      "rotations": 99,
+      "server_nofile": null
+    },
+    {
+      "file": "rotation-99-nofile32.json",
+      "sha256": "7f16b50cfa3b4095cad90bc2f74d4f43ff06bedee7b1b7154e2cb1c40b2e8b4b",
+      "trials": 24,
+      "requests": 60,
+      "all_oracles_verified": true,
+      "cache": "warm",
+      "rotations": 99,
+      "server_nofile": 32
+    },
+    {
+      "file": "edge-nofile32.json",
+      "sha256": "bb7351a0f8f897b6956e18b518c9c2dcdd60062421241e7a6d8e2108e2823346",
+      "trials": 32,
+      "requests": 80,
+      "all_oracles_verified": true,
+      "cache": "warm",
+      "rotations": 99,
+      "server_nofile": 32
+    },
+    {
+      "file": "filtered-stdout.json",
+      "sha256": "636dacf713b8bf061a12ae40b69c94763e87b4929948057c24bbde5349a9f9b3",
+      "trials": 16,
+      "requests": 40,
+      "all_oracles_verified": true,
+      "cache": "warm",
+      "rotations": 3,
+      "server_nofile": null
+    },
+    {
+      "file": "filtered-stderr.json",
+      "sha256": "4ff4b76dc808d5733d4a0c2d1e7dd22d25b9a9a379c49822c277b1384e700831",
+      "trials": 16,
+      "requests": 40,
+      "all_oracles_verified": true,
+      "cache": "warm",
+      "rotations": 3,
+      "server_nofile": null
+    }
+  ],
+  "writer_trials": 60,
+  "writer_input_rows_total": 30000000,
+  "writer_all_retained_outputs_verified": true,
+  "writer_each_trial_bytes_written": 99000000,
+  "writer_each_trial_write_syscalls": 500000,
+  "writer_errors": 0,
+  "regular_unit_tests_passed_debug": 83,
+  "regular_unit_tests_passed_release": 83,
+  "ignored_explicit_benchmark_drivers": 2,
+  "clippy_all_targets_deny_warnings": "passed",
+  "production_release_build": "passed",
+  "unrestricted_completion": "blocked: CI jobs have no assigned runner/steps; privileged CLI/API parity, macOS and deployment security-label validation unavailable",
+  "scope": "Same release binary pair throughout all final matrices. Dynamic container E2E, production startup, device-cold storage and sustained open-loop arrival workloads are not measured."
+}

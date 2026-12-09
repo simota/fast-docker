@@ -1,0 +1,219 @@
+{
+  "source": "comparison-writer.json",
+  "all_success": true,
+  "trials": 60,
+  "trials_per_variant_config": 5,
+  "cases": [
+    {
+      "max_size": 0,
+      "max_file": 1,
+      "wall_before_ms": {
+        "median": 765.379785,
+        "min": 627.190666,
+        "max": 889.276364,
+        "n": 5
+      },
+      "wall_after_ms": {
+        "median": 682.669708,
+        "min": 594.532961,
+        "max": 783.53416,
+        "n": 5
+      },
+      "wall_ratio": 0.8919359008155671,
+      "cpu_before_ms": {
+        "median": 740.5699999999999,
+        "min": 624.6619999999999,
+        "max": 888.4739999999999,
+        "n": 5
+      },
+      "cpu_after_ms": {
+        "median": 667.497,
+        "min": 593.364,
+        "max": 780.3299999999999,
+        "n": 5
+      },
+      "cpu_ratio": 0.9013287062667945,
+      "writer_peak_max_before_bytes": 3878912,
+      "writer_peak_max_after_bytes": 4222976,
+      "all_output_valid": true,
+      "normal_acceptance_applicable": true,
+      "acceptance_pass": true
+    },
+    {
+      "max_size": 0,
+      "max_file": 3,
+      "wall_before_ms": {
+        "median": 758.704862,
+        "min": 644.418597,
+        "max": 787.477579,
+        "n": 5
+      },
+      "wall_after_ms": {
+        "median": 613.996779,
+        "min": 557.826363,
+        "max": 802.152792,
+        "n": 5
+      },
+      "wall_ratio": 0.8092695984331255,
+      "cpu_before_ms": {
+        "median": 744.9259999999999,
+        "min": 642.077,
+        "max": 770.772,
+        "n": 5
+      },
+      "cpu_after_ms": {
+        "median": 608.6429999999999,
+        "min": 554.6379999999999,
+        "max": 788.065,
+        "n": 5
+      },
+      "cpu_ratio": 0.8170516266045218,
+      "writer_peak_max_before_bytes": 3948544,
+      "writer_peak_max_after_bytes": 4272128,
+      "all_output_valid": true,
+      "normal_acceptance_applicable": true,
+      "acceptance_pass": true
+    },
+    {
+      "max_size": 10485760,
+      "max_file": 1,
+      "wall_before_ms": {
+        "median": 637.159315,
+        "min": 610.505326,
+        "max": 710.013574,
+        "n": 5
+      },
+      "wall_after_ms": {
+        "median": 602.285879,
+        "min": 545.311438,
+        "max": 734.622859,
+        "n": 5
+      },
+      "wall_ratio": 0.9452673214076766,
+      "cpu_before_ms": {
+        "median": 600.792,
+        "min": 579.41,
+        "max": 667.705,
+        "n": 5
+      },
+      "cpu_after_ms": {
+        "median": 590.9069999999999,
+        "min": 540.658,
+        "max": 725.557,
+        "n": 5
+      },
+      "cpu_ratio": 0.9835467183318019,
+      "writer_peak_max_before_bytes": 3899392,
+      "writer_peak_max_after_bytes": 4448256,
+      "all_output_valid": true,
+      "normal_acceptance_applicable": true,
+      "acceptance_pass": true
+    },
+    {
+      "max_size": 10485760,
+      "max_file": 3,
+      "wall_before_ms": {
+        "median": 625.274109,
+        "min": 586.263245,
+        "max": 814.880686,
+        "n": 5
+      },
+      "wall_after_ms": {
+        "median": 585.795036,
+        "min": 555.845464,
+        "max": 632.290162,
+        "n": 5
+      },
+      "wall_ratio": 0.9368611742726102,
+      "cpu_before_ms": {
+        "median": 621.582,
+        "min": 579.443,
+        "max": 790.257,
+        "n": 5
+      },
+      "cpu_after_ms": {
+        "median": 579.5010000000001,
+        "min": 546.982,
+        "max": 627.6239999999999,
+        "n": 5
+      },
+      "cpu_ratio": 0.9323001631321371,
+      "writer_peak_max_before_bytes": 3936256,
+      "writer_peak_max_after_bytes": 4313088,
+      "all_output_valid": true,
+      "normal_acceptance_applicable": true,
+      "acceptance_pass": true
+    },
+    {
+      "max_size": 65536,
+      "max_file": 1,
+      "wall_before_ms": {
+        "median": 1090.731425,
+        "min": 1008.84325,
+        "max": 1326.033167,
+        "n": 5
+      },
+      "wall_after_ms": {
+        "median": 579.390858,
+        "min": 556.645959,
+        "max": 763.229266,
+        "n": 5
+      },
+      "wall_ratio": 0.5311947971059878,
+      "cpu_before_ms": {
+        "median": 728.3969999999999,
+        "min": 652.65,
+        "max": 775.067,
+        "n": 5
+      },
+      "cpu_after_ms": {
+        "median": 574.0920000000001,
+        "min": 552.1270000000001,
+        "max": 758.0499999999998,
+        "n": 5
+      },
+      "cpu_ratio": 0.7881581060877518,
+      "writer_peak_max_before_bytes": 3903488,
+      "writer_peak_max_after_bytes": 4567040,
+      "all_output_valid": true,
+      "normal_acceptance_applicable": false
+    },
+    {
+      "max_size": 65536,
+      "max_file": 3,
+      "wall_before_ms": {
+        "median": 737.156415,
+        "min": 692.462212,
+        "max": 797.701123,
+        "n": 5
+      },
+      "wall_after_ms": {
+        "median": 675.428853,
+        "min": 616.819673,
+        "max": 747.899007,
+        "n": 5
+      },
+      "wall_ratio": 0.9162625994375969,
+      "cpu_before_ms": {
+        "median": 686.396,
+        "min": 664.649,
+        "max": 767.918,
+        "n": 5
+      },
+      "cpu_after_ms": {
+        "median": 651.473,
+        "min": 602.148,
+        "max": 703.1639999999999,
+        "n": 5
+      },
+      "cpu_ratio": 0.9491212070000408,
+      "writer_peak_max_before_bytes": 3932160,
+      "writer_peak_max_after_bytes": 4210688,
+      "all_output_valid": true,
+      "normal_acceptance_applicable": false
+    }
+  ],
+  "normal_writer_gates_pass": true,
+  "scope": "stdin pipe through LogWriter flush/drop and process exit; no container stdout E2E or durability claim; output validated after timing; visible-attribute-free fixtures",
+  "interpretation": "These compare whole binaries; changes in no-rotation timing cannot be attributed specifically to inode replacement. wait4 RSS is not the primary writer memory metric."
+}

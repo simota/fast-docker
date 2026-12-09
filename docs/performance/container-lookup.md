@@ -15,7 +15,7 @@ Baseline cause: `container::find` loaded and parsed every container
 (`config.json` + `state.json` + `/proc` liveness) on every lookup, so every
 command that names a container cost O(N) (~155 ms at N = 10,000).
 
-## Results (`docs/container-lookup-results.json`)
+## Results (`results/container-lookup.json`)
 
 N = 10,000 (9,999 cloned `created` containers + target, newest). Baseline 30
 runs, candidate 200 runs per key, interleaved in random order; outputs of both

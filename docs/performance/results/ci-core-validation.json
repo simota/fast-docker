@@ -1,0 +1,29 @@
+{
+  "run_id": 48203873317,
+  "head_sha": "8b4cb76f9692a715ffd3f80a0917b2ad622d93b3",
+  "jobs": [
+    {
+      "id": 147962755711,
+      "name": "check",
+      "status": "completed",
+      "conclusion": "failure",
+      "runner_id": 0,
+      "started_at": "2026-12-09T01:19:44Z",
+      "completed_at": "2026-12-09T01:19:46Z",
+      "steps": [],
+      "html_url": "https://github.com/simota/fast-docker/actions/runs/48203873317/job/147962755711"
+    },
+    {
+      "id": 147962756073,
+      "name": "cli-api-parity",
+      "status": "completed",
+      "conclusion": "failure",
+      "runner_id": 0,
+      "started_at": "2026-12-09T01:19:44Z",
+      "completed_at": "2026-12-09T01:19:46Z",
+      "steps": [],
+      "html_url": "https://github.com/simota/fast-docker/actions/runs/48203873317/job/147962756073"
+    }
+  ],
+  "note": "The run failed before workflow steps, without an assigned runner. The cause is unavailable; this is not evidence that code tests failed."
+}

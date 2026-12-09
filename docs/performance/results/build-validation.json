@@ -1,0 +1,75 @@
+{
+  "environment": {
+    "PATH": "/workspace/scratch/429ec1acbdd0/rust-toolchain/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/override:/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin:/opt/codex/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/fallback",
+    "CARGO_HOME": "/workspace/scratch/429ec1acbdd0/cargo-cache",
+    "CARGO_TARGET_DIR": "/workspace/scratch/429ec1acbdd0/fast-docker/target",
+    "TMPDIR": "/workspace/scratch/429ec1acbdd0/fast-docker/target/test-tmp"
+  },
+  "steps": [
+    {
+      "step": "baseline-final-build",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "--release",
+        "--no-run"
+      ],
+      "cwd": "/workspace/scratch/429ec1acbdd0/fdock-baseline",
+      "exit_code": 0,
+      "elapsed_s": 134.0553874520001,
+      "binary_sha256": "9d8002fc3a0ae53fe9b8d8d0c339a2eab9f7908537fc63c97ed07c9f9d06e1f0"
+    },
+    {
+      "step": "candidate-release-tests",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "--release"
+      ],
+      "cwd": "/workspace/scratch/429ec1acbdd0/fast-docker",
+      "exit_code": 0,
+      "elapsed_s": 0.12606472899960863,
+      "binary_sha256": "9d8002fc3a0ae53fe9b8d8d0c339a2eab9f7908537fc63c97ed07c9f9d06e1f0"
+    },
+    {
+      "step": "candidate-release-build",
+      "command": [
+        "cargo",
+        "build",
+        "--locked",
+        "--release"
+      ],
+      "cwd": "/workspace/scratch/429ec1acbdd0/fast-docker",
+      "exit_code": 0,
+      "elapsed_s": 159.32363574300007
+    },
+    {
+      "step": "candidate-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--all-targets",
+        "--locked",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "cwd": "/workspace/scratch/429ec1acbdd0/fast-docker",
+      "exit_code": 0,
+      "elapsed_s": 3.8701973150000413
+    },
+    {
+      "step": "candidate-debug-tests",
+      "command": [
+        "cargo",
+        "test",
+        "--locked"
+      ],
+      "cwd": "/workspace/scratch/429ec1acbdd0/fast-docker",
+      "exit_code": 0,
+      "elapsed_s": 5.274320267999883
+    }
+  ]
+}
