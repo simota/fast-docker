@@ -1,0 +1,25 @@
+#!/bin/sh
+# Runs the system property tests (tests/bug_pbt_system): real fdock binary, real
+# containers. Needs root. When /sys/fs/cgroup is not a cgroup2 mount (hybrid
+# hierarchy), runs inside a private mount namespace with cgroup2 mounted there; the
+# host's mounts are not changed.
+#   scripts/bug_pbt_system.sh [TEST_FILTER] [extra libtest args]
+set -eu
+cd "$(dirname "$0")/.."
+[ "$(id -u)" = 0 ] || { echo "bug_pbt_system: needs root" >&2; exit 2; }
+cargo test --quiet --test bug_pbt_system --no-run
+BIN=$(cargo test --quiet --test bug_pbt_system --no-run --message-format=json 2>/dev/null \
+  | python3 -c 'import json,sys
+for l in sys.stdin:
+    x=json.loads(l)
+    if x.get("reason")=="compiler-artifact" and x.get("executable") and x["target"]["name"]=="bug_pbt_system": print(x["executable"])')
+FDOCK=$(cargo build --quiet --message-format=json 2>/dev/null | python3 -c 'import json,sys
+for l in sys.stdin:
+    x=json.loads(l)
+    if x.get("reason")=="compiler-artifact" and x.get("executable") and x["target"]["name"]=="fdock": print(x["executable"])')
+export FDOCK_PBT_BIN="$FDOCK"
+run="$BIN --ignored --test-threads=1 $*"
+if [ "$(stat -f -c %T /sys/fs/cgroup)" = cgroup2fs ]; then
+  exec sh -c "$run"
+fi
+exec unshare -m sh -c "mount --make-rprivate / && mount -t cgroup2 none /sys/fs/cgroup && $run"

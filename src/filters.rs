@@ -692,3 +692,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 }
+
+#[cfg(test)]
+#[path = "bug_pbt/filters.rs"]
+mod bug_pbt;
