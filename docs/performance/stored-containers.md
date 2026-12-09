@@ -48,17 +48,29 @@ this branch. Medians; the CI is a bootstrap 95% interval of the speedup.
 
 | Command | N=10 base → cand | N=1,000 base → cand | N=10,000 base → cand |
 | - | - | - | - |
-LIFECYCLE_ROWS
+| `run --rm` | 43.0 → 39.8 ms (×1.08) | 120.8 → 38.1 ms (×3.17) | 797.0 → 42.7 ms (×18.68) |
+| `run -d` | 25.6 → 29.4 ms (×0.87) | 80.9 → 27.5 ms (×2.94) | 523.0 → 29.4 ms (×17.77) |
+| `create` | 4.8 → 4.2 ms (×1.16) | 50.6 → 4.3 ms (×11.75) | 499.4 → 4.0 ms (×123.40) |
+| `create --name` | 4.5 → 4.0 ms (×1.13) | 29.0 → 3.6 ms (×7.99) | 249.3 → 3.9 ms (×64.56) |
+| `start` | 24.6 → 11.9 ms (×2.07) | 54.7 → 13.4 ms (×4.09) | 279.8 → 27.0 ms (×10.38) |
+| `rename` | 5.1 → 4.2 ms (×1.21) | 28.4 → 4.3 ms (×6.58) | 239.5 → 4.3 ms (×55.69) |
+| `stop -t 0` | 7.7 → 8.6 ms (×0.89) | 9.3 → 8.0 ms (×1.17) | 12.4 → 11.3 ms (×1.10) |
+| `rm` | 10.4 → 9.9 ms (×1.04) | 9.3 → 10.3 ms (×0.90) | 12.8 → 12.8 ms (×1.00) |
+| `ps` | 5.1 → 3.4 ms (×1.47) | 28.6 → 4.0 ms (×7.17) | 254.7 → 3.6 ms (×71.31) |
+| `ps -a` | 4.4 → 3.9 ms (×1.12) | 45.3 → 25.0 ms (×1.81) | 440.9 → 230.8 ms (×1.91) |
 
-At N = 10 every confidence interval contains 1.0 or favours the candidate. A
-single CI that dips below 1.0 is noise in `run -d` and `stop`, both
-unchanged code paths at N = 10. `ps -a` stays O(N), because it must print
-every container. Parallel loading (≤ 8 threads, ≥ 256 containers each) more
-than halves it.
+At N = 10 every confidence interval contains 1.0 or favours the candidate (`run -d` ×0.87 [0.71, 1.16], `stop` ×0.89 [0.65, 1.20]). `ps -a` stays O(N), because it must print
+every container. Parallel loading (≤ 8 threads, ≥ 256 containers each) roughly
+halves it (×1.9).
 
 ### Embedded DNS (`scripts/bench_dns.sh`, N = 10,000)
 
-DNS_ROWS
+| | ms per `nslookup` (A + AAAA, incl. process start) | DNS-server CPU per lookup |
+| - | - | - |
+| base | 373–425 | ~700–790 ms |
+| cand | 1.0–2.3 | ~0.3–1 ms |
+
+Four alternating runs of 2×30 lookups with 10,002 stored containers, 0 failures. An empty store gives about 1.0–1.15 ms.
 
 ### Compose at N = 10,000 (`scripts/bench_compose_n.sh`, 5 rounds, ms)
 
