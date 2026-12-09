@@ -38,7 +38,9 @@ fn manifest_users() -> Result<Vec<BTreeSet<String>>> {
     Ok(users)
 }
 
-fn report() -> Result<(Vec<i64>, Vec<BTreeSet<String>>, Vec<BTreeSet<String>>)> {
+type Report = (Vec<i64>, Vec<BTreeSet<String>>, Vec<BTreeSet<String>>);
+
+fn report() -> Result<Report> {
     Ok((info_counts()?, network_endpoints()?, manifest_users()?))
 }
 
