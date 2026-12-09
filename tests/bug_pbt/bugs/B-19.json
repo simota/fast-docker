@@ -1,0 +1,42 @@
+{
+ "id": "B-19",
+ "commits": [
+  "6288bf4"
+ ],
+ "source": "docs/bug-pbt/inventory/B.md; commit 6288bf4",
+ "title": "Image list API ignored the label, before and since filters",
+ "contract": "Image lists select exactly the images whose labels satisfy every label value and whose created time is before every before / after every since reference",
+ "status": "pbt",
+ "tests": [
+  "filters::bug_pbt::b19_prop_image_label_before_since_follow_model"
+ ],
+ "examples": [
+  "filters::bug_pbt::b19_example_image_label"
+ ],
+ "mutants": [
+  {
+   "name": "b19_image_labels_ignored",
+   "kind": "revert",
+   "test": "filters::bug_pbt::b19_prop_image_label_before_since_follow_model",
+   "edits": [
+    {
+     "file": "src/filters.rs",
+     "old": "            && self.f.labels_match(&i.config.config.labels.clone().unwrap_or_default())\n",
+     "new": ""
+    }
+   ]
+  },
+  {
+   "name": "b19_image_time_ignored",
+   "kind": "revert",
+   "test": "filters::bug_pbt::b19_prop_image_label_before_since_follow_model",
+   "edits": [
+    {
+     "file": "src/filters.rs",
+     "old": "            && self.before.is_none_or(|t| created < t)\n            && self.since.is_none_or(|t| created > t)\n",
+     "new": ""
+    }
+   ]
+  }
+ ]
+}

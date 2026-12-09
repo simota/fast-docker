@@ -1,0 +1,57 @@
+{
+ "id": "A-06",
+ "commits": [
+  "08a175a"
+ ],
+ "source": "docs/bug-pbt/inventory/A.md; commit message 08a175a (differential testing against dockerd 29)",
+ "title": "Prune endpoints ignored filters and deleted objects that should have been kept",
+ "contract": "Container/volume/image prune remove exactly the unused objects the filters select (label, label!, until; volumes: all; images: dangling=false)",
+ "status": "pbt",
+ "tests": [
+  "filters::bug_pbt::store::a06_prop_prune_endpoints_remove_only_matching_objects",
+  "filters::bug_pbt::a06_prop_prune_filter_follows_model"
+ ],
+ "examples": [
+  "filters::bug_pbt::store::a06_example_prune_keeps_unmatched_label"
+ ],
+ "mutants": [
+  {
+   "name": "a06_container_prune_unfiltered",
+   "kind": "revert",
+   "test": "filters::bug_pbt::store::a06_prop_prune_endpoints_remove_only_matching_objects",
+   "edits": [
+    {
+     "file": "src/ops.rs",
+     "old": "        if !c.running() && c.state.status != \"restarting\" && pf.matches(&c.spec.labels, c.created) {",
+     "new": "        if !c.running() && c.state.status != \"restarting\" {"
+    }
+   ]
+  },
+  {
+   "name": "a06_volume_prune_unfiltered",
+   "kind": "revert",
+   "test": "filters::bug_pbt::store::a06_prop_prune_endpoints_remove_only_matching_objects",
+   "edits": [
+    {
+     "file": "src/ops.rs",
+     "old": ".filter(|v| (all || v.anonymous) && pf.labels_match(&v.labels))",
+     "new": ".filter(|v| v.anonymous && (all || !all))"
+    }
+   ],
+   "note": "pre-fix volume prune read neither label nor all"
+  },
+  {
+   "name": "a06_image_prune_unfiltered",
+   "kind": "revert",
+   "test": "filters::bug_pbt::store::a06_prop_prune_endpoints_remove_only_matching_objects",
+   "edits": [
+    {
+     "file": "src/ops.rs",
+     "old": " || !pf.matches(&labels, img.created_nanos())",
+     "new": ""
+    }
+   ]
+  }
+ ],
+ "note": "Network prune is not exercised: removing a network needs root (bridge teardown). The prune endpoints are driven in-process through api::connect_in_process on a private store"
+}

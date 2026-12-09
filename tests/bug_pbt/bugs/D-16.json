@@ -1,0 +1,57 @@
+{
+ "id": "D-16",
+ "commits": [
+  "4eee383"
+ ],
+ "source": "docs/bug-pbt/inventory/D.md; commit message 4eee383",
+ "title": "CLI network ls matched labels by key only, ignored scope/type/dangling, and ANDed repeated values",
+ "contract": "network ls (CLI and API) applies label k=v, scope, type, dangling, driver, id, name; values of one key are alternatives",
+ "status": "pbt",
+ "tests": [
+  "filters::bug_pbt::d16_prop_network_filters_follow_model",
+  "filters::bug_pbt::d10_prop_cli_and_api_forms_parse_to_equal_filters"
+ ],
+ "examples": [
+  "filters::bug_pbt::d16_example_label_value"
+ ],
+ "mutants": [
+  {
+   "name": "d16_label_key_only",
+   "kind": "revert",
+   "test": "filters::bug_pbt::d16_prop_network_filters_follow_model",
+   "edits": [
+    {
+     "file": "src/filters.rs",
+     "old": "            && f.labels_match(&n.labels)",
+     "new": "            && f.values(\"label\").iter().all(|l| n.labels.contains_key(l.split('=').next().unwrap_or(l)))"
+    }
+   ],
+   "note": "old CLI: n.labels.contains_key(v.split('=').next())"
+  },
+  {
+   "name": "d16_scope_ignored",
+   "kind": "revert",
+   "test": "filters::bug_pbt::d16_prop_network_filters_follow_model",
+   "edits": [
+    {
+     "file": "src/filters.rs",
+     "old": "            && f.any(\"scope\", |v| n.scope() == v)\n",
+     "new": ""
+    }
+   ]
+  },
+  {
+   "name": "d16_type_ignored",
+   "kind": "revert",
+   "test": "filters::bug_pbt::d16_prop_network_filters_follow_model",
+   "edits": [
+    {
+     "file": "src/filters.rs",
+     "old": "            && f.any(\"type\", |v| (v == \"custom\") == network_is_custom(n))\n",
+     "new": ""
+    }
+   ]
+  }
+ ],
+ "note": "CLI and API share NetworkFilter; the property checks both parse forms against the model"
+}

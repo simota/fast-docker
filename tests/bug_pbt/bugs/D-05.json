@@ -1,0 +1,71 @@
+{
+ "id": "D-05",
+ "commits": [
+  "4eee383"
+ ],
+ "source": "docs/bug-pbt/inventory/D.md; commit message 4eee383",
+ "title": "Container filter keys health, publish, expose, is-task (and isolation) were silently ignored",
+ "contract": "Each documented container filter key restricts the result by its predicate",
+ "status": "pbt",
+ "tests": [
+  "filters::bug_pbt::d05_prop_health_publish_expose_istask_are_applied"
+ ],
+ "examples": [
+  "filters::bug_pbt::d05_example_health_and_publish"
+ ],
+ "mutants": [
+  {
+   "name": "d05_health_ignored",
+   "kind": "revert",
+   "test": "filters::bug_pbt::d05_prop_health_publish_expose_istask_are_applied",
+   "edits": [
+    {
+     "file": "src/filters.rs",
+     "old": "&& f.any(\"health\", |v| if c.state.health.is_empty() { v == \"none\" } else { c.state.health == v })",
+     "new": "&& f.any(\"health\", |_| true)"
+    }
+   ],
+   "note": "the pre-fix `_ => true` arm, for health"
+  },
+  {
+   "name": "d05_publish_ignored",
+   "kind": "revert",
+   "test": "filters::bug_pbt::d05_prop_health_publish_expose_istask_are_applied",
+   "edits": [
+    {
+     "file": "src/filters.rs",
+     "old": "&& f.any(\"publish\", |v| c.spec.ports.iter().any(|p| port_match(v, p.container_port, &p.proto)))",
+     "new": "&& f.any(\"publish\", |_| true)"
+    }
+   ],
+   "note": "the pre-fix `_ => true` arm, for publish"
+  },
+  {
+   "name": "d05_expose_ignored",
+   "kind": "revert",
+   "test": "filters::bug_pbt::d05_prop_health_publish_expose_istask_are_applied",
+   "edits": [
+    {
+     "file": "src/filters.rs",
+     "old": "&& f.any(\"expose\", |v| exposed_ports(c).any(|(port, proto)| port_match(v, port, &proto)))",
+     "new": "&& f.any(\"expose\", |_| exposed_ports(c).count() < usize::MAX)"
+    }
+   ],
+   "note": "the pre-fix `_ => true` arm, for expose (exposed_ports kept in use)"
+  },
+  {
+   "name": "d05_is_task_ignored",
+   "kind": "revert",
+   "test": "filters::bug_pbt::d05_prop_health_publish_expose_istask_are_applied",
+   "edits": [
+    {
+     "file": "src/filters.rs",
+     "old": "&& self.is_task.is_none_or(|want| want == c.spec.labels.contains_key(\"com.docker.swarm.task.id\"))",
+     "new": "&& self.is_task.is_none_or(|_| true)"
+    }
+   ],
+   "note": "the pre-fix `_ => true` arm, for is-task"
+  }
+ ],
+ "note": "isolation is not modelled: fdock matches only `default`, and what Docker's Linux containers report for Isolation is not pinned down here"
+}

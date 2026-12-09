@@ -1,0 +1,31 @@
+{
+ "id": "D-11",
+ "commits": [
+  "4eee383"
+ ],
+ "source": "docs/bug-pbt/inventory/D.md; commit message 4eee383",
+ "title": "CLI --filter without = was silently ignored on most commands",
+ "contract": "A --filter flag without `=` is the client error `bad format of filter (expected name=value)`",
+ "status": "pbt",
+ "tests": [
+  "filters::bug_pbt::d11_prop_cli_filter_needs_equals"
+ ],
+ "examples": [
+  "filters::bug_pbt::d11_example_flag_without_equals"
+ ],
+ "mutants": [
+  {
+   "name": "d11_no_equals_ok",
+   "kind": "revert",
+   "test": "filters::bug_pbt::d11_prop_cli_filter_needs_equals",
+   "edits": [
+    {
+     "file": "src/filters.rs",
+     "old": "            let (k, v) = a.split_once('=').ok_or_else(|| crate::cli::client_err(\"bad format of filter (expected name=value)\"))?;",
+     "new": "            let (k, v) = a.split_once('=').unwrap_or((a.as_str(), \"\"));"
+    }
+   ],
+   "note": "split_once('=').unwrap_or((f, \"\")) in the old parsers"
+  }
+ ]
+}

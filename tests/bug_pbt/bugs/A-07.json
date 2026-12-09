@@ -1,0 +1,31 @@
+{
+ "id": "A-07",
+ "commits": [
+  "08a175a"
+ ],
+ "source": "docs/bug-pbt/inventory/A.md; commit message 08a175a (differential testing against dockerd 29)",
+ "title": "name filters used substring matching instead of a regular expression",
+ "contract": "name is a Go-style regexp match (containers: against the name with or without the leading /), with exact match first",
+ "status": "pbt",
+ "tests": [
+  "filters::bug_pbt::a07_prop_name_filter_is_regex"
+ ],
+ "examples": [
+  "filters::bug_pbt::a07_example_anchored_name"
+ ],
+ "mutants": [
+  {
+   "name": "a07_substring_name",
+   "kind": "revert",
+   "test": "filters::bug_pbt::a07_prop_name_filter_is_regex",
+   "edits": [
+    {
+     "file": "src/filters.rs",
+     "old": "    pattern == name || crate::util::filter_regex_match(pattern, name)",
+     "new": "    name.contains(pattern.trim_start_matches('/'))"
+    }
+   ]
+  }
+ ],
+ "note": "The container model accepts a match against the bare name as well as `/name`, which is what the fix implemented; moby only tries `/name`. Generated container patterns avoid the cases where the two differ"
+}

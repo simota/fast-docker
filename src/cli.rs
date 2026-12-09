@@ -3011,3 +3011,7 @@ mod tests {
 #[cfg(test)]
 #[path = "bug_pbt/cli_g3.rs"]
 mod bug_pbt_g3;
+
+#[cfg(test)]
+#[path = "bug_pbt/cli_g1.rs"]
+pub(crate) mod bug_pbt_g1;

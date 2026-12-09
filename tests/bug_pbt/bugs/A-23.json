@@ -1,0 +1,31 @@
+{
+ "id": "A-23",
+ "commits": [
+  "08a175a"
+ ],
+ "source": "docs/bug-pbt/inventory/A.md; commit message 08a175a (differential testing against dockerd 29)",
+ "title": "Image list with a reference filter returned all tags of the matched images",
+ "contract": "With reference filters, GET /images/json lists images with a matching tag and narrows RepoTags to the matching tags",
+ "status": "pbt",
+ "tests": [
+  "filters::bug_pbt::store::a23_prop_image_list_narrows_repo_tags_to_the_reference"
+ ],
+ "examples": [
+  "filters::bug_pbt::store::a23_example_repo_tags_narrowed"
+ ],
+ "mutants": [
+  {
+   "name": "a23_tags_not_narrowed",
+   "kind": "revert",
+   "test": "filters::bug_pbt::store::a23_prop_image_list_narrows_repo_tags_to_the_reference",
+   "edits": [
+    {
+     "file": "src/api.rs",
+     "old": "                    if filter.has_reference() {\n                        v[\"RepoTags\"]",
+     "new": "                    if false && filter.has_reference() {\n                        v[\"RepoTags\"]"
+    }
+   ]
+  }
+ ],
+ "note": "RepoDigests narrowing is not asserted (no digests in the generated store)"
+}

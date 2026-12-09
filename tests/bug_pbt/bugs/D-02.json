@@ -1,0 +1,33 @@
+{
+ "id": "D-02",
+ "commits": [
+  "4eee383"
+ ],
+ "source": "docs/bug-pbt/inventory/D.md; commit message 4eee383",
+ "title": "CLI ps combined several values of one key with AND",
+ "contract": "Values of one filter key are alternatives (moby filters.Args), for the CLI form as for the API form",
+ "status": "pbt",
+ "tests": [
+  "filters::bug_pbt::d02_prop_values_of_one_key_are_alternatives",
+  "filters::bug_pbt::d10_prop_cli_and_api_forms_parse_to_equal_filters"
+ ],
+ "examples": [
+  "filters::bug_pbt::d02_example_two_statuses"
+ ],
+ "mutants": [
+  {
+   "name": "d02_values_anded",
+   "kind": "revert",
+   "test": "filters::bug_pbt::d02_prop_values_of_one_key_are_alternatives",
+   "edits": [
+    {
+     "file": "src/filters.rs",
+     "old": "            Some(vs) => vs.is_empty() || vs.iter().any(|v| pred(v)),",
+     "new": "            Some(vs) => vs.iter().all(|v| pred(v)),"
+    }
+   ],
+   "note": "cli::container_matches used filters.iter().all() over every k=v flag; at HEAD both front ends share Filters::any, where the AND is re-introduced"
+  }
+ ],
+ "note": "CLI and API now share Filters::from_cli/from_query + ContainerFilter; d10_prop_cli_and_api_forms_parse_to_equal_filters checks the two forms parse to equal Filters and d02 checks both forms against the model"
+}

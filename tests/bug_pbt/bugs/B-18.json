@@ -1,0 +1,32 @@
+{
+ "id": "B-18",
+ "commits": [
+  "6288bf4"
+ ],
+ "source": "docs/bug-pbt/inventory/B.md; commit 6288bf4",
+ "title": "Container list filters before/since were silently ignored (CLI ps and API)",
+ "contract": "before=r selects containers created strictly before r, since=r strictly after; with those created at r's time they partition the list",
+ "status": "pbt",
+ "tests": [
+  "filters::bug_pbt::b18_prop_before_since_partition_containers",
+  "filters::bug_pbt::d34_prop_every_time_reference_applies_in_any_order"
+ ],
+ "examples": [
+  "filters::bug_pbt::b18_example_before_reference"
+ ],
+ "mutants": [
+  {
+   "name": "b18_time_bounds_ignored",
+   "kind": "revert",
+   "test": "filters::bug_pbt::b18_prop_before_since_partition_containers",
+   "edits": [
+    {
+     "file": "src/filters.rs",
+     "old": "            && self.before.is_none_or(|t| c.created < t)\n            && self.since.is_none_or(|t| c.created > t)\n",
+     "new": ""
+    }
+   ],
+   "note": "the pre-fix `_ => true` arm"
+  }
+ ]
+}

@@ -1,0 +1,46 @@
+{
+ "id": "D-10",
+ "commits": [
+  "4eee383"
+ ],
+ "source": "docs/bug-pbt/inventory/D.md; commit message 4eee383",
+ "title": "A malformed filters query parameter was treated as no filters",
+ "contract": "from_query is Ok exactly for a JSON object of string lists (or legacy {v:true} maps); invalid JSON and non-list values fail with InvalidParameter",
+ "status": "pbt",
+ "tests": [
+  "filters::bug_pbt::d10_prop_filters_query_parses_or_fails",
+  "filters::bug_pbt::d10_prop_cli_and_api_forms_parse_to_equal_filters"
+ ],
+ "examples": [
+  "filters::bug_pbt::d10_example_malformed_filters_param"
+ ],
+ "mutants": [
+  {
+   "name": "d10_invalid_json_is_empty",
+   "kind": "revert",
+   "test": "filters::bug_pbt::d10_prop_filters_query_parses_or_fails",
+   "edits": [
+    {
+     "file": "src/filters.rs",
+     "old": "        let v: Value = serde_json::from_str(raw).map_err(|e| invalid_parameter(format!(\"invalid filter: {}\", e)))?;",
+     "new": "        let Ok(v) = serde_json::from_str::<Value>(raw) else { return Ok(f) };"
+    }
+   ],
+   "note": "api::parse_filters: serde_json::from_str(s).ok()"
+  },
+  {
+   "name": "d10_non_list_ignored",
+   "kind": "revert",
+   "test": "filters::bug_pbt::d10_prop_filters_query_parses_or_fails",
+   "edits": [
+    {
+     "file": "src/filters.rs",
+     "old": "                _ => return Err(invalid_parameter(format!(\"invalid filter: values of '{}' must be a list\", k))),",
+     "new": "                _ => {}"
+    }
+   ],
+   "note": "api::parse_filters: `_ => vec![]`"
+  }
+ ],
+ "note": "Not asserted (moby differs, not part of this fix): `filters=null`, `{\"k\":null}`, whitespace-only input, and arrays/maps holding non-string/non-bool members"
+}

@@ -1,0 +1,30 @@
+{
+ "id": "D-12",
+ "commits": [
+  "4eee383"
+ ],
+ "source": "docs/bug-pbt/inventory/D.md; commit message 4eee383",
+ "title": "CLI filter keys and values were not normalized",
+ "contract": "Like opts.ParseFlag: the key is trimmed and lowercased, the value trimmed",
+ "status": "pbt",
+ "tests": [
+  "filters::bug_pbt::d12_prop_cli_keys_and_values_are_normalized"
+ ],
+ "examples": [
+  "filters::bug_pbt::d12_example_normalized_flags"
+ ],
+ "mutants": [
+  {
+   "name": "d12_raw_flags",
+   "kind": "revert",
+   "test": "filters::bug_pbt::d12_prop_cli_keys_and_values_are_normalized",
+   "edits": [
+    {
+     "file": "src/filters.rs",
+     "old": "            f.add(&k.trim().to_lowercase(), v.trim());",
+     "new": "            f.add(k, v);"
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,32 @@
+{
+ "id": "D-07",
+ "commits": [
+  "4eee383"
+ ],
+ "source": "docs/bug-pbt/inventory/D.md; commit message 4eee383",
+ "title": "API prune endpoints ignored unknown filter keys, so prunes were broader than requested",
+ "contract": "Prune filters accept label, label!, until (+dangling for images) and reject every other key before anything is listed",
+ "status": "pbt",
+ "tests": [
+  "filters::bug_pbt::d07_prop_prune_rejects_unknown_keys"
+ ],
+ "examples": [
+  "filters::bug_pbt::d07_example_prune_typo_is_rejected"
+ ],
+ "mutants": [
+  {
+   "name": "d07_prune_keys_unchecked",
+   "kind": "revert",
+   "test": "filters::bug_pbt::d07_prop_prune_rejects_unknown_keys",
+   "edits": [
+    {
+     "file": "src/filters.rs",
+     "old": "        f.validate(&accepted)?;",
+     "new": "        let _ = &accepted;"
+    }
+   ],
+   "note": "ops::PruneFilter::from_map (API) read label/label!/until and ignored the rest"
+  }
+ ],
+ "note": "Found at HEAD (ignored test d07_prop_volume_prune_rejects_until): volume prune accepts `until`, which moby rejects for volumes, and ops::prune_volumes ignores it"
+}

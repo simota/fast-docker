@@ -1,0 +1,55 @@
+{
+ "id": "D-09",
+ "commits": [
+  "4eee383"
+ ],
+ "source": "docs/bug-pbt/inventory/D.md; commit message 4eee383",
+ "title": "Invalid filter values were silently accepted instead of rejected",
+ "contract": "Values of enumerated/boolean keys (status, health, exited, is-task, dangling, network type) are validated; compile succeeds exactly for domain members",
+ "status": "pbt",
+ "tests": [
+  "filters::bug_pbt::d09_prop_enumerated_values_are_validated"
+ ],
+ "examples": [
+  "filters::bug_pbt::d09_example_invalid_values"
+ ],
+ "mutants": [
+  {
+   "name": "d09_status_unchecked",
+   "kind": "revert",
+   "test": "filters::bug_pbt::d09_prop_enumerated_values_are_validated",
+   "edits": [
+    {
+     "file": "src/filters.rs",
+     "old": "            if !CONTAINER_STATES.contains(&s.as_str()) {",
+     "new": "            if false && !CONTAINER_STATES.contains(&s.as_str()) {"
+    }
+   ]
+  },
+  {
+   "name": "d09_bool_non_true_is_false",
+   "kind": "revert",
+   "test": "filters::bug_pbt::d09_prop_enumerated_values_are_validated",
+   "edits": [
+    {
+     "file": "src/filters.rs",
+     "old": "                _ => return Err(invalid_parameter(format!(\"invalid filter '{}={}'\", key, v))),",
+     "new": "                _ => false,"
+    }
+   ],
+   "note": "the old volume/network matchers read any value other than true/1 as false"
+  },
+  {
+   "name": "d09_network_type_unchecked",
+   "kind": "revert",
+   "test": "filters::bug_pbt::d09_prop_enumerated_values_are_validated",
+   "edits": [
+    {
+     "file": "src/filters.rs",
+     "old": "            if t != \"custom\" && t != \"builtin\" {",
+     "new": "            if t.is_empty() && t != t {"
+    }
+   ]
+  }
+ ]
+}

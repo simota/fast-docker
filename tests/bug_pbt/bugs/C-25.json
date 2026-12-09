@@ -1,0 +1,31 @@
+{
+ "id": "C-25",
+ "commits": [
+  "e9ee864"
+ ],
+ "source": "docs/bug-pbt/inventory/C.md; commit message e9ee864",
+ "title": "system df ignored the type filter",
+ "contract": "GET /system/df?type=... returns only the requested sections (all without type) and the *Usage summaries belong to exactly those sections",
+ "status": "pbt",
+ "tests": [
+  "filters::bug_pbt::store::c25_prop_system_df_sections_follow_type"
+ ],
+ "examples": [
+  "filters::bug_pbt::store::c25_example_volume_only"
+ ],
+ "mutants": [
+  {
+   "name": "c25_type_ignored",
+   "kind": "revert",
+   "test": "filters::bug_pbt::store::c25_prop_system_df_sections_follow_type",
+   "edits": [
+    {
+     "file": "src/api.rs",
+     "old": "    let want = |t: &str| types.is_empty() || types.contains(&t);",
+     "new": "    let want = |_t: &str| types.len() < usize::MAX;"
+    }
+   ]
+  }
+ ],
+ "note": "Unknown type strings are not generated: moby answers 400, fdock returns no section (not part of this fix)"
+}

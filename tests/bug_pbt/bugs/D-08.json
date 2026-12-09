@@ -1,0 +1,32 @@
+{
+ "id": "D-08",
+ "commits": [
+  "4eee383"
+ ],
+ "source": "docs/bug-pbt/inventory/D.md; commit message 4eee383",
+ "title": "An unparsable until was silently dropped, so prune ignored age",
+ "contract": "until is parsed to the time it denotes (duration, RFC3339, unix seconds) or rejected with `invalid filter 'until=...'`",
+ "status": "pbt",
+ "tests": [
+  "filters::bug_pbt::d08_prop_until_is_parsed_or_rejected"
+ ],
+ "examples": [
+  "filters::bug_pbt::d08_example_unparsable_until_is_rejected"
+ ],
+ "mutants": [
+  {
+   "name": "d08_until_dropped",
+   "kind": "revert",
+   "test": "filters::bug_pbt::d08_prop_until_is_parsed_or_rejected",
+   "edits": [
+    {
+     "file": "src/filters.rs",
+     "old": "        let until = f.values(\"until\").last().map(|u| crate::events::parse_time(u).ok_or_else(|| invalid_parameter(format!(\"invalid filter 'until={}'\", u)))).transpose()?;\n        Ok(PruneFilter { f, until })",
+     "new": "        let until = f.values(\"until\").last().and_then(|u| crate::events::parse_time(u));\n        Ok(PruneFilter { f, until })"
+    }
+   ],
+   "note": "from_map: filters.get(\"until\")...and_then(parse_time); HEAD keeps the last value (excluded hunk in the inventory)"
+  }
+ ],
+ "note": "Found at HEAD (ignored test d08_prop_until_rejects_float_only_spellings): parse_time accepts f64-only spellings such as inf/NaN/1e3, which Docker's GetTimestamp rejects; until=inf prunes every candidate"
+}

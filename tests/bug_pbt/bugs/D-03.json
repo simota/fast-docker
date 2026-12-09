@@ -1,0 +1,30 @@
+{
+ "id": "D-03",
+ "commits": [
+  "4eee383"
+ ],
+ "source": "docs/bug-pbt/inventory/D.md; commit message 4eee383",
+ "title": "API exited=N matched containers that had not exited",
+ "contract": "exited=N selects only containers in status exited whose exit code is N",
+ "status": "pbt",
+ "tests": [
+  "filters::bug_pbt::d03_prop_exited_selects_only_exited_containers"
+ ],
+ "examples": [
+  "filters::bug_pbt::d03_example_created_container_has_not_exited"
+ ],
+ "mutants": [
+  {
+   "name": "d03_exit_code_only",
+   "kind": "revert",
+   "test": "filters::bug_pbt::d03_prop_exited_selects_only_exited_containers",
+   "edits": [
+    {
+     "file": "src/filters.rs",
+     "old": "(self.exited.is_empty() || (c.state.status == \"exited\" && self.exited.contains(&c.state.exit_code)))",
+     "new": "(self.exited.is_empty() || self.exited.contains(&c.state.exit_code))"
+    }
+   ]
+  }
+ ]
+}
