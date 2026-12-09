@@ -555,6 +555,11 @@ impl Watcher {
             let md = fs::metadata(&r).with_context(|| format!("watch {}", r.display()))?;
             if md.is_dir() {
                 ino.add_tree(&r, triggers)?;
+                // And its parent, so a root that is deleted and created again
+                // (a checkout, `rm -rf src && cp -r ...`) is seen and watched.
+                if let Some(parent) = r.parent() {
+                    ino.add(parent)?;
+                }
             } else {
                 // A single file: watch its directory, so a save that
                 // replaces the file (write to a temp name, rename) is seen.
@@ -1015,6 +1020,24 @@ mod tests {
         assert_eq!(t.sync_into(&root, &host.join("src/sub")).unwrap(), 1);
         assert!(!root.join("app/sub/b.py").exists());
         assert_eq!(fs::read_to_string(root.join("app/sub/keep.txt")).unwrap(), "image");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn recreated_root_directory_is_watched_again() {
+        let d = tmpdir("reroot");
+        fs::create_dir_all(d.join("src")).unwrap();
+        let t = parse(&d, json!({"develop": {"watch": [{"action": "sync", "path": "./src", "target": "/app"}]}})).unwrap();
+        let mut w = Watcher::new(&t).unwrap();
+        fs::remove_dir_all(d.join("src")).unwrap();
+        let got = w.next_batch(&t, Some(Duration::from_secs(5))).unwrap();
+        assert!(route(&t, &got).contains_key(&0), "root deletion reported: {:?}", got);
+        fs::create_dir_all(d.join("src")).unwrap();
+        let got = w.next_batch(&t, Some(Duration::from_secs(5))).unwrap();
+        assert!(got.contains(&d.join("src")), "{:?}", got);
+        fs::write(d.join("src/a.js"), "1").unwrap();
+        let got = w.next_batch(&t, Some(Duration::from_secs(5))).unwrap();
+        assert!(route(&t, &got)[&0].contains(&d.join("src/a.js")), "edits under the recreated root: {:?}", got);
         fs::remove_dir_all(&d).unwrap();
     }
 
