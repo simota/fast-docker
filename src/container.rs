@@ -3,7 +3,7 @@ use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct PortBinding {
@@ -246,12 +246,27 @@ impl Container {
     }
 
     pub fn save(&self) -> Result<()> {
-        fs::create_dir_all(self.dir())?;
-        util::write_json(&self.dir().join("config.json"), self)
+        self.save_in(&containers_root())
+    }
+
+    /// Writes config.json under `root`. The name index entry is created
+    /// before the config, so a crash between the two leaves an extra (stale)
+    /// entry, which lookups ignore, never an unindexed container.
+    pub fn save_in(&self, root: &Path) -> Result<()> {
+        let dir = root.join(&self.id);
+        fs::create_dir_all(&dir)?;
+        crash_point(1)?;
+        index::add(root, &self.name, &self.id)?;
+        crash_point(2)?;
+        util::write_json(&dir.join("config.json"), self)
     }
 
     pub fn load(id: &str) -> Result<Container> {
-        let dir = containers_root().join(id);
+        Self::load_in(&containers_root(), id)
+    }
+
+    pub fn load_in(root: &Path, id: &str) -> Result<Container> {
+        let dir = root.join(id);
         let mut c: Container = util::read_json(&dir.join("config.json"))?;
         c.state = util::read_json(&dir.join("state.json")).unwrap_or_default();
         if c.state.status.is_empty() {
@@ -388,10 +403,14 @@ impl Container {
 }
 
 pub fn list_all() -> Result<Vec<Container>> {
+    list_all_in(&containers_root())
+}
+
+pub fn list_all_in(root: &Path) -> Result<Vec<Container>> {
     let mut out = Vec::new();
-    if let Ok(rd) = fs::read_dir(containers_root()) {
+    if let Ok(rd) = fs::read_dir(root) {
         for e in rd.flatten() {
-            if let Ok(c) = Container::load(&e.file_name().to_string_lossy()) {
+            if let Ok(c) = Container::load_in(root, &e.file_name().to_string_lossy()) {
                 out.push(c);
             }
         }
@@ -400,9 +419,70 @@ pub fn list_all() -> Result<Vec<Container>> {
     Ok(out)
 }
 
+/// Resolves a container reference the way Docker does: an exact ID or name
+/// (the newest container wins if both match different containers), else a
+/// unique ID prefix.
 pub fn find(name_or_id: &str) -> Result<Container> {
+    find_in(&containers_root(), name_or_id)
+}
+
+/// Same result as [`find_scan`] without loading every container: an exact ID
+/// is a directory, an exact name comes from the name index, and an ID prefix
+/// of at least [`index::SHARD`] characters from one shard of the ID index.
+/// Shorter prefixes list the containers directory (names only).
+pub fn find_in(root: &Path, name_or_id: &str) -> Result<Container> {
     let key = name_or_id.trim_start_matches('/');
-    let all = list_all()?;
+    if !index::path_safe(key) || !index::ensure(root) {
+        return find_scan(root, name_or_id);
+    }
+    let mut exact: Option<Container> = None;
+    let mut consider = |c: Container| {
+        if exact.as_ref().is_none_or(|e| c.created > e.created) {
+            exact = Some(c);
+        }
+    };
+    if let Ok(c) = Container::load_in(root, key) {
+        if c.id == key {
+            consider(c);
+        }
+    }
+    for id in index::list(&index::name_dir(root, key)) {
+        if let Ok(c) = Container::load_in(root, &id) {
+            if c.name == key {
+                consider(c);
+            }
+        }
+    }
+    if let Some(c) = exact {
+        return Ok(c);
+    }
+    let candidates = match index::shard(key) {
+        Some(sh) => index::list(&index::prefix_dir(root, sh)),
+        None => index::list(root),
+    };
+    let mut matches: Vec<Container> = Vec::new();
+    for id in candidates.iter().filter(|id| id.starts_with(key)) {
+        if let Ok(c) = Container::load_in(root, id) {
+            if c.id.starts_with(key) {
+                matches.push(c);
+            }
+        }
+    }
+    match matches.len() {
+        1 => Ok(matches.pop().unwrap()),
+        0 => bail!("No such container: {}", name_or_id),
+        _ => Err(anyhow!("multiple containers match prefix {}", name_or_id)),
+    }
+}
+
+/// Reference lookup: loads every container.
+pub fn find_scan(root: &Path, name_or_id: &str) -> Result<Container> {
+    find_among(&list_all_in(root)?, name_or_id)
+}
+
+/// The lookup rule over all containers, newest first (as `list_all` sorts).
+pub fn find_among(all: &[Container], name_or_id: &str) -> Result<Container> {
+    let key = name_or_id.trim_start_matches('/');
     if let Some(c) = all.iter().find(|c| c.id == key || c.name == key) {
         return Ok(c.clone());
     }
@@ -411,6 +491,153 @@ pub fn find(name_or_id: &str) -> Result<Container> {
         1 => Ok(matches[0].clone()),
         0 => bail!("No such container: {}", name_or_id),
         _ => Err(anyhow!("multiple containers match prefix {}", name_or_id)),
+    }
+}
+
+/// Removes a container's directory, then its index entries.
+pub fn remove_dir(c: &Container) -> Result<()> {
+    remove_dir_in(&containers_root(), c)
+}
+
+pub fn remove_dir_in(root: &Path, c: &Container) -> Result<()> {
+    crate::image::remove_tree(&root.join(&c.id))?;
+    crash_point(1)?;
+    index::remove(root, &c.name, &c.id);
+    Ok(())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test-only fault injection: the next multi-step store write stops
+    /// ("crashes") after this step.
+    static CRASH_AFTER: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+fn crash_point(step: u32) -> Result<()> {
+    if CRASH_AFTER.with(|c| c.get()) == Some(step) {
+        CRASH_AFTER.with(|c| c.set(None));
+        bail!("injected crash after step {}", step);
+    }
+    Ok(())
+}
+
+#[cfg(not(test))]
+#[inline(always)]
+fn crash_point(_: u32) -> Result<()> {
+    Ok(())
+}
+
+/// Lookup index under `<containers root>/.idx` (empty files):
+///   `n/<name>/<id>`       every container by name
+///   `p/<id[..SHARD]>/<id>` every container by the start of its ID
+///   `v1`                   marker: all containers present when it was
+///                          written were indexed
+///
+/// Invariant (completeness): every container directory `<id>` whose
+/// config.json holds a path-safe name `n` has `n/<n>/<id>`, and if `id` is
+/// path-safe and at least SHARD bytes, `p/<id[..SHARD]>/<id>`. Entries may be
+/// stale (renamed or removed containers): readers load config.json and
+/// check. `save_in` adds entries before writing config.json, entries are
+/// removed only after the container directory is gone, and the marker is
+/// written only after every existing container was indexed. Only writers
+/// that maintain the index (this version of fdock onwards) may change the
+/// store once the marker exists; deleting `.idx` makes the next lookup
+/// rebuild it.
+pub mod index {
+    use super::*;
+
+    pub const SHARD: usize = 3;
+    const MARKER: &str = "v1";
+
+    pub fn dir(root: &Path) -> PathBuf {
+        root.join(".idx")
+    }
+
+    pub fn name_dir(root: &Path, name: &str) -> PathBuf {
+        dir(root).join("n").join(name)
+    }
+
+    pub fn prefix_dir(root: &Path, shard: &str) -> PathBuf {
+        dir(root).join("p").join(shard)
+    }
+
+    /// Strings usable as one directory entry. Other names (only possible in
+    /// hand-edited stores: `validate_name` forbids them) are never indexed,
+    /// and lookups of them always scan.
+    pub fn path_safe(s: &str) -> bool {
+        !s.is_empty() && s != "." && s != ".." && s.len() <= 255 && !s.contains(['/', '\0'])
+    }
+
+    /// The ID-index shard for an ID or ID prefix, if it is long enough.
+    pub fn shard(id: &str) -> Option<&str> {
+        (path_safe(id) && id.len() >= SHARD && id.is_char_boundary(SHARD)).then(|| &id[..SHARD]).filter(|s| path_safe(s))
+    }
+
+    fn touch(d: &Path, entry: &str) -> Result<()> {
+        for _ in 0..8 {
+            fs::create_dir_all(d)?;
+            match fs::OpenOptions::new().write(true).create(true).truncate(false).open(d.join(entry)) {
+                Ok(_) => return Ok(()),
+                // A concurrent remove() emptied and deleted the directory.
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e.into()),
+            }
+        }
+        bail!("index {}: directory keeps disappearing", d.display())
+    }
+
+    fn untouch(d: &Path, entry: &str) {
+        let _ = fs::remove_file(d.join(entry));
+        let _ = fs::remove_dir(d);
+    }
+
+    pub fn add(root: &Path, name: &str, id: &str) -> Result<()> {
+        if !path_safe(id) {
+            return Ok(());
+        }
+        if path_safe(name) {
+            touch(&name_dir(root, name), id)?;
+        }
+        if let Some(sh) = shard(id) {
+            touch(&prefix_dir(root, sh), id)?;
+        }
+        Ok(())
+    }
+
+    pub fn remove(root: &Path, name: &str, id: &str) {
+        if !path_safe(id) {
+            return;
+        }
+        if path_safe(name) {
+            untouch(&name_dir(root, name), id);
+        }
+        if let Some(sh) = shard(id) {
+            untouch(&prefix_dir(root, sh), id);
+        }
+    }
+
+    /// Entry names of a directory (unvalidated).
+    pub fn list(d: &Path) -> Vec<String> {
+        match fs::read_dir(d) {
+            Ok(rd) => rd.flatten().filter_map(|e| e.file_name().into_string().ok()).collect(),
+            Err(_) => Vec::new(),
+        }
+    }
+
+    /// Indexes every existing container once per store. False if the index
+    /// could not be completed (callers then scan).
+    pub fn ensure(root: &Path) -> bool {
+        if dir(root).join(MARKER).exists() {
+            return true;
+        }
+        let Ok(all) = list_all_in(root) else { return false };
+        for c in &all {
+            if add(root, &c.name, &c.id).is_err() {
+                return false;
+            }
+        }
+        fs::create_dir_all(dir(root)).is_ok() && util::write_atomic(&dir(root).join(MARKER), b"").is_ok()
     }
 }
 
@@ -457,4 +684,238 @@ pub fn validate_name(name: &str) -> Result<()> {
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod lookup_tests {
+    //! `find_in` (indexed) must answer exactly like `find_scan` (loads every
+    //! container, the pre-index algorithm) on every store reachable through
+    //! the store's writers, including crashes between their steps.
+    use super::*;
+    use proptest::prelude::*;
+
+    const NAMES: &[&str] = &["web", "db", "abc", "ab", "abcd", "abd", "a", "x1", "fdock-build-1", "web.1", "a-b_c"];
+    const ID_PREFIXES: &[&str] = &["", "a", "ab", "abc", "abcd", "abd", "abc0", "f"];
+
+    #[derive(Debug, Clone)]
+    enum Op {
+        /// Old fdock (no index) creates a container; only before the index exists.
+        Legacy { name: usize, prefix: usize, seed: u64 },
+        Create { name: usize, prefix: usize, seed: u64 },
+        /// A container named after another container's full ID (or a prefix of it).
+        NameAsId { target: usize, len: usize, seed: u64 },
+        /// `ops::rename`: save with the new name; old entries stay (stale).
+        Rename { target: usize, name: usize },
+        /// A writer saving an older snapshot (`update`/`network connect` racing a rename).
+        StaleSave { snapshot: usize },
+        /// `remove_dir` with the given (possibly stale) copy.
+        Remove { snapshot: usize },
+        /// Crash inside `save_in` after step 1 or 2.
+        CrashSave { name: usize, prefix: usize, seed: u64, existing: Option<usize>, step: u32 },
+        /// Crash inside `remove_dir` after its first step.
+        CrashRemove { snapshot: usize },
+        /// Non-container entries in the containers directory.
+        Junk { kind: usize },
+        /// First lookup by an index-aware fdock (builds the index if missing).
+        Lookup,
+    }
+
+    fn op() -> impl Strategy<Value = Op> {
+        let n = 0..NAMES.len();
+        let p = 0..ID_PREFIXES.len();
+        prop_oneof![
+            1 => (n.clone(), p.clone(), any::<u64>()).prop_map(|(name, prefix, seed)| Op::Legacy { name, prefix, seed }),
+            3 => (n.clone(), p.clone(), any::<u64>()).prop_map(|(name, prefix, seed)| Op::Create { name, prefix, seed }),
+            1 => (any::<usize>(), 0..66usize, any::<u64>()).prop_map(|(target, len, seed)| Op::NameAsId { target, len, seed }),
+            2 => (any::<usize>(), n.clone()).prop_map(|(target, name)| Op::Rename { target, name }),
+            1 => any::<usize>().prop_map(|snapshot| Op::StaleSave { snapshot }),
+            2 => any::<usize>().prop_map(|snapshot| Op::Remove { snapshot }),
+            1 => (n, p, any::<u64>(), proptest::option::of(any::<usize>()), 1..3u32).prop_map(|(name, prefix, seed, existing, step)| Op::CrashSave { name, prefix, seed, existing, step }),
+            1 => any::<usize>().prop_map(|snapshot| Op::CrashRemove { snapshot }),
+            1 => (0..4usize).prop_map(|kind| Op::Junk { kind }),
+            1 => Just(Op::Lookup),
+        ]
+    }
+
+    fn hex_id(prefix: &str, seed: u64) -> String {
+        let mut s = prefix.to_string();
+        let mut x = seed | 1;
+        while s.len() < 64 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            s.push(char::from_digit((x % 16) as u32, 16).unwrap());
+        }
+        s
+    }
+
+    struct World {
+        root: PathBuf,
+        clock: i128,
+        ids: Vec<String>,
+        snapshots: Vec<Container>,
+        indexed: bool,
+    }
+
+    impl World {
+        fn container(&mut self, id: String, name: String) -> Container {
+            self.clock += 1;
+            Container { id, name, created: self.clock, ..Default::default() }
+        }
+        fn pick(&self, i: usize) -> Option<String> {
+            (!self.ids.is_empty()).then(|| self.ids[i % self.ids.len()].clone())
+        }
+        fn save(&mut self, c: Container) {
+            c.save_in(&self.root).unwrap();
+            self.ids.push(c.id.clone());
+            self.snapshots.push(c);
+        }
+        fn apply(&mut self, op: &Op) {
+            match op.clone() {
+                Op::Legacy { name, prefix, seed } => {
+                    if self.indexed {
+                        return;
+                    }
+                    let c = self.container(hex_id(ID_PREFIXES[prefix], seed), NAMES[name].into());
+                    fs::create_dir_all(self.root.join(&c.id)).unwrap();
+                    util::write_json(&self.root.join(&c.id).join("config.json"), &c).unwrap();
+                    self.ids.push(c.id.clone());
+                    self.snapshots.push(c);
+                }
+                Op::Create { name, prefix, seed } => {
+                    let c = self.container(hex_id(ID_PREFIXES[prefix], seed), NAMES[name].into());
+                    self.save(c);
+                }
+                Op::NameAsId { target, len, seed } => {
+                    if let Some(t) = self.pick(target) {
+                        let name = t[..len.min(t.len())].to_string();
+                        if index::path_safe(&name) {
+                            let c = self.container(hex_id("", seed), name);
+                            self.save(c);
+                        }
+                    }
+                }
+                Op::Rename { target, name } => {
+                    if let Some(id) = self.pick(target) {
+                        if let Ok(mut c) = Container::load_in(&self.root, &id) {
+                            c.name = NAMES[name].into();
+                            self.save(c);
+                        }
+                    }
+                }
+                Op::StaleSave { snapshot } => {
+                    if !self.snapshots.is_empty() {
+                        let c = self.snapshots[snapshot % self.snapshots.len()].clone();
+                        self.save(c);
+                    }
+                }
+                Op::Remove { snapshot } => {
+                    if !self.snapshots.is_empty() {
+                        let c = self.snapshots[snapshot % self.snapshots.len()].clone();
+                        remove_dir_in(&self.root, &c).unwrap();
+                    }
+                }
+                Op::CrashSave { name, prefix, seed, existing, step } => {
+                    let c = match existing.and_then(|i| self.pick(i)).and_then(|id| Container::load_in(&self.root, &id).ok()) {
+                        Some(mut c) => {
+                            c.name = NAMES[name].into();
+                            c
+                        }
+                        None => self.container(hex_id(ID_PREFIXES[prefix], seed), NAMES[name].into()),
+                    };
+                    CRASH_AFTER.with(|x| x.set(Some(step)));
+                    assert!(c.save_in(&self.root).is_err());
+                    self.ids.push(c.id);
+                }
+                Op::CrashRemove { snapshot } => {
+                    if !self.snapshots.is_empty() {
+                        let c = self.snapshots[snapshot % self.snapshots.len()].clone();
+                        CRASH_AFTER.with(|x| x.set(Some(1)));
+                        assert!(remove_dir_in(&self.root, &c).is_err());
+                    }
+                }
+                Op::Junk { kind } => {
+                    let _ = match kind {
+                        0 => fs::write(self.root.join(".names.lock"), b""),
+                        1 => fs::create_dir_all(self.root.join("abcjunk")),
+                        2 => fs::create_dir_all(self.root.join("abc0bad")).and_then(|_| fs::write(self.root.join("abc0bad/config.json"), b"{not json")),
+                        _ => fs::write(self.root.join("abfile"), b"x"),
+                    };
+                }
+                Op::Lookup => {
+                    self.indexed = true;
+                    let _ = find_in(&self.root, "web");
+                }
+            }
+        }
+        fn keys(&self) -> Vec<String> {
+            let mut keys: Vec<String> = vec![
+                "", "/", "/web", ".", "..", "a/b", ".idx", ".idx/n", "n", "p", "v1", ".names.lock", "abcjunk", "abc0bad", "abfile", "zzz", "nonexistent",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect();
+            keys.extend(NAMES.iter().map(|n| n.to_string()));
+            keys.extend(ID_PREFIXES.iter().map(|n| n.to_string()));
+            for id in &self.ids {
+                for l in [1, 2, 3, 4, 5, 12, 63, 64] {
+                    keys.push(id[..l].to_string());
+                }
+                keys.push(format!("/{}", id));
+                keys.push(format!("{}0", id));
+            }
+            for c in &self.snapshots {
+                keys.push(c.name.clone());
+                keys.push(format!("/{}", c.name));
+            }
+            let mut seen = std::collections::HashSet::new();
+            keys.retain(|k| seen.insert(k.clone()));
+            keys
+        }
+    }
+
+    fn outcome(r: Result<Container>) -> std::result::Result<(String, String), String> {
+        r.map(|c| (c.id, c.name)).map_err(|e| e.to_string())
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 400, ..ProptestConfig::default() })]
+        #[test]
+        fn indexed_lookup_matches_full_scan(ops in proptest::collection::vec(op(), 1..40)) {
+            let dir = std::env::temp_dir().join(format!("fdock-lookup-{}-{}", std::process::id(), util::random_id()));
+            let mut w = World { root: dir.join("containers"), clock: 1000, ids: Vec::new(), snapshots: Vec::new(), indexed: false };
+            fs::create_dir_all(&w.root).unwrap();
+            for op in &ops {
+                w.apply(op);
+                // Check after every step, not just at the end.
+                if w.indexed || matches!(op, Op::Lookup) {
+                    let all = list_all_in(&w.root).unwrap();
+                    for k in w.keys() {
+                        let fast = outcome(find_in(&w.root, &k));
+                        prop_assert_eq!(&fast, &outcome(find_among(&all, &k)), "key {:?} after {:?}", k, op);
+                    }
+                }
+            }
+            w.indexed = true;
+            let all = list_all_in(&w.root).unwrap();
+            for k in w.keys() {
+                prop_assert_eq!(outcome(find_in(&w.root, &k)), outcome(find_among(&all, &k)), "key {:?} at end", k);
+            }
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn index_entries_follow_the_layout() {
+        let dir = std::env::temp_dir().join(format!("fdock-lookup-layout-{}", util::random_id()));
+        let root = dir.join("containers");
+        let c = Container { id: hex_id("abc", 7), name: "web".into(), created: 1, ..Default::default() };
+        c.save_in(&root).unwrap();
+        assert!(root.join(".idx/n/web").join(&c.id).exists());
+        assert!(root.join(".idx/p/abc").join(&c.id).exists());
+        remove_dir_in(&root, &c).unwrap();
+        assert!(!root.join(".idx/n/web").exists());
+        assert!(!root.join(".idx/p/abc").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

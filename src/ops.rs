@@ -762,7 +762,7 @@ pub fn remove_files(c: &Container) -> Result<()> {
     if c.spec.auto_remove {
         remove_anonymous_volumes(c);
     }
-    image::remove_tree(&c.dir())
+    container::remove_dir(c)
 }
 
 fn remove_anonymous_volumes(c: &Container) {

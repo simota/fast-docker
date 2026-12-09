@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 const NS_LABEL: &str = "com.docker.stack.namespace";
 
 #[derive(Subcommand)]
+#[command(defer = true)]
 pub enum StackCmd {
     #[command(visible_alias = "up")]
     Deploy {
