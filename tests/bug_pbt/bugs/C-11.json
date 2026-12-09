@@ -1,0 +1,42 @@
+{
+  "id": "C-11",
+  "commits": [
+    "58c8163"
+  ],
+  "source": "commit message and diff; docs/bug-pbt/inventory (verified against the commit's hunks)",
+  "title": "healthcheck StartInterval was dropped on create, merge and inspect",
+  "contract": "HealthConfig JSON round-trips every field including StartInterval, and the user-over-image merge keeps the user's positive value else the image's, for all five durations",
+  "status": "pbt",
+  "tests": [
+    "health::bug_pbt_g3::c11_prop_start_interval_round_trips_and_merges"
+  ],
+  "examples": [
+    "health::bug_pbt_g3::c11_example_start_interval_kept"
+  ],
+  "mutants": [
+    {
+      "name": "c11_start_interval_lost",
+      "kind": "revert",
+      "test": "health::bug_pbt_g3::c11_prop_start_interval_round_trips_and_merges",
+      "edits": [
+        {
+          "file": "src/health.rs",
+          "old": "            start_interval: v[\"StartInterval\"].as_i64().unwrap_or(0),",
+          "new": "            start_interval: 0,"
+        },
+        {
+          "file": "src/health.rs",
+          "old": "(\"StartInterval\", self.start_interval), ",
+          "new": ""
+        },
+        {
+          "file": "src/health.rs",
+          "old": "            start_interval: if self.start_interval > 0 { self.start_interval } else { b.start_interval },",
+          "new": "            start_interval: 0,"
+        }
+      ],
+      "note": "the field did not exist before the fix; the revert drops it at parse, serialise and merge"
+    }
+  ],
+  "note": "the swarm start_task copy of the parser (src/swarm.rs) is not covered"
+}

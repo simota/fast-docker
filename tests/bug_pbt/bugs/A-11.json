@@ -1,0 +1,30 @@
+{
+  "id": "A-11",
+  "commits": [
+    "08a175a"
+  ],
+  "source": "commit message and diff; docs/bug-pbt/inventory (verified against the commit's hunks)",
+  "title": "POST /build/prune always reported CachesDeleted: []",
+  "contract": "POST /build/prune (no filters) reports the ID of every cache record that existed, each once, and leaves no record",
+  "status": "pbt",
+  "tests": [
+    "api::bug_pbt_g3::a11_prop_build_prune_reports_every_deleted_record"
+  ],
+  "examples": [
+    "api::bug_pbt_g3::a11_example_prune_lists_record"
+  ],
+  "mutants": [
+    {
+      "name": "a11_empty_caches_deleted",
+      "kind": "revert",
+      "test": "api::bug_pbt_g3::a11_prop_build_prune_reports_every_deleted_record",
+      "edits": [
+        {
+          "file": "src/api.rs",
+          "old": "            conn.json(200, &json!({\"CachesDeleted\": deleted, \"SpaceReclaimed\": freed}))?;",
+          "new": "            let _ = deleted;\n            conn.json(200, &json!({\"CachesDeleted\": [], \"SpaceReclaimed\": freed}))?;"
+        }
+      ]
+    }
+  ]
+}

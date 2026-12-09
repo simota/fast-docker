@@ -1,0 +1,42 @@
+{
+  "id": "A-09",
+  "commits": [
+    "08a175a"
+  ],
+  "source": "commit message and diff; docs/bug-pbt/inventory (verified against the commit's hunks)",
+  "title": "containers/json ignored size=1, and system df containers had no SizeRw/SizeRootFs",
+  "contract": "GET /containers/json?size=1|true|True adds integer SizeRw and SizeRootFs (= SizeRw + image size) to every item, neither key otherwise; /system/df container entries always carry both",
+  "status": "pbt",
+  "tests": [
+    "api::bug_pbt_g3::a09_prop_size_query_adds_rw_and_rootfs_sizes"
+  ],
+  "examples": [
+    "api::bug_pbt_g3::a09_example_size_query"
+  ],
+  "mutants": [
+    {
+      "name": "a09_list_ignores_size",
+      "kind": "revert",
+      "test": "api::bug_pbt_g3::a09_prop_size_query_adds_rw_and_rootfs_sizes",
+      "edits": [
+        {
+          "file": "src/api.rs",
+          "old": "                    if req.qbool(\"size\") {\n                        inspect::add_size(c, &mut v);\n                    }\n",
+          "new": ""
+        }
+      ]
+    },
+    {
+      "name": "a09_df_without_sizes",
+      "kind": "revert",
+      "test": "api::bug_pbt_g3::a09_prop_size_query_adds_rw_and_rootfs_sizes",
+      "edits": [
+        {
+          "file": "src/api.rs",
+          "old": "                    o.remove(\"ImageManifestDescriptor\");\n                }\n                inspect::add_size(c, &mut v);\n",
+          "new": "                    o.remove(\"ImageManifestDescriptor\");\n                }\n"
+        }
+      ]
+    }
+  ]
+}

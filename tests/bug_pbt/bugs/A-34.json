@@ -1,0 +1,31 @@
+{
+  "id": "A-34",
+  "commits": [
+    "08a175a"
+  ],
+  "source": "commit message and diff; docs/bug-pbt/inventory (verified against the commit's hunks)",
+  "title": "info lacked keys Docker always reports",
+  "contract": "GET /info contains Docker's non-omitempty system.Info keys (CDISpecDirs, GenericResources, HttpProxy, HttpsProxy, NoProxy, ContainerdCommit, RuncCommit, InitCommit, ...) at every supported API version",
+  "status": "pbt",
+  "tests": [
+    "api::bug_pbt_g3::a34_prop_info_has_docker_always_present_keys"
+  ],
+  "examples": [
+    "api::bug_pbt_g3::a34_example_info_keys"
+  ],
+  "mutants": [
+    {
+      "name": "a34_missing_info_keys",
+      "kind": "revert",
+      "test": "api::bug_pbt_g3::a34_prop_info_has_docker_always_present_keys",
+      "edits": [
+        {
+          "file": "src/cli.rs",
+          "old": "        \"CDISpecDirs\": [],\n        \"Containerd\": null,\n        \"GenericResources\": null,\n        \"HttpProxy\": \"\",\n        \"HttpsProxy\": \"\",\n        \"NoProxy\": \"\",\n        \"ContainerdCommit\": {\"ID\": \"\"},\n        \"RuncCommit\": {\"ID\": \"\"},\n        \"InitCommit\": {\"ID\": \"\"},\n",
+          "new": ""
+        }
+      ]
+    }
+  ],
+  "note": "Containerd is omitempty in moby's system.Info, so the property does not require it"
+}

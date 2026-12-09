@@ -1,0 +1,47 @@
+{
+  "id": "A-10",
+  "commits": [
+    "08a175a"
+  ],
+  "source": "commit message and diff; docs/bug-pbt/inventory (verified against the commit's hunks)",
+  "title": "system df reported LayersSize 0, SharedSize -1, Containers -1 and an empty BuildCache",
+  "contract": "GET /system/df: LayersSize is the sum of distinct layer sizes over the listed images; per image SharedSize is the sum of its distinct layers used by more than one image (<= Size) and Containers the number of containers using it; BuildCache lists the cache records",
+  "status": "pbt",
+  "tests": [
+    "api::bug_pbt_g3::a10_prop_df_reports_layers_shared_sizes_counts_and_cache",
+    "cli::bug_pbt_g3::f47_prop_df_summary_rows_aggregate_the_detail"
+  ],
+  "examples": [
+    "api::bug_pbt_g3::a10_example_shared_layer"
+  ],
+  "mutants": [
+    {
+      "name": "a10_placeholder_numbers",
+      "kind": "revert",
+      "test": "api::bug_pbt_g3::a10_prop_df_reports_layers_shared_sizes_counts_and_cache",
+      "edits": [
+        {
+          "file": "src/api.rs",
+          "old": "    let layers_size: u64 = uses.keys().map(|d| image::layer_size(d)).sum();",
+          "new": "    let layers_size: u64 = 0;"
+        },
+        {
+          "file": "src/api.rs",
+          "old": "            v[\"SharedSize\"] = json!(shared);\n",
+          "new": "            let _ = shared;\n"
+        },
+        {
+          "file": "src/api.rs",
+          "old": "            v[\"Containers\"] = json!(containers.iter()",
+          "new": "            let _ = (containers.iter()"
+        },
+        {
+          "file": "src/api.rs",
+          "old": "        df[\"BuildCache\"] = json!(crate::build::cache_records());",
+          "new": "        df[\"BuildCache\"] = json!([]);"
+        }
+      ],
+      "note": "restores the pre-fix values: LayersSize 0, image_summary's SharedSize -1 / Containers -1 left in place, BuildCache []"
+    }
+  ]
+}

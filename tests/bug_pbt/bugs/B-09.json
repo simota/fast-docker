@@ -1,0 +1,43 @@
+{
+  "id": "B-09",
+  "commits": [
+    "e725be6"
+  ],
+  "source": "commit message and diff; docs/bug-pbt/inventory (verified against the commit's hunks)",
+  "title": "HostConfig.OomScoreAdj was ignored on create and inspect always reported 0",
+  "contract": "HostConfig.OomScoreAdj accepted by POST /containers/create (any value in [-1000, 1000]; 0 when absent) is what container inspect reports",
+  "status": "pbt",
+  "tests": [
+    "api::bug_pbt_g3::b09_prop_oom_score_adj_round_trips"
+  ],
+  "examples": [
+    "api::bug_pbt_g3::b09_example_oom_score_adj_500"
+  ],
+  "mutants": [
+    {
+      "name": "b09_inspect_reports_zero",
+      "kind": "revert",
+      "test": "api::bug_pbt_g3::b09_prop_oom_score_adj_round_trips",
+      "edits": [
+        {
+          "file": "src/inspect.rs",
+          "old": "            \"OomScoreAdj\": c.spec.oom_score_adj,",
+          "new": "            \"OomScoreAdj\": 0,"
+        }
+      ]
+    },
+    {
+      "name": "b09_create_ignores_field",
+      "kind": "revert",
+      "test": "api::bug_pbt_g3::b09_prop_oom_score_adj_round_trips",
+      "edits": [
+        {
+          "file": "src/api.rs",
+          "old": "    s.oom_score_adj = hc[\"OomScoreAdj\"].as_i64().unwrap_or(0);\n",
+          "new": ""
+        }
+      ]
+    }
+  ],
+  "note": "applying the value in the child (/proc/self/oom_score_adj) is system-level and not covered here"
+}

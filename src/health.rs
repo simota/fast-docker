@@ -249,3 +249,7 @@ mod tests {
         assert_eq!(over.interval, 5);
     }
 }
+
+#[cfg(test)]
+#[path = "bug_pbt/health_g3.rs"]
+mod bug_pbt_g3;

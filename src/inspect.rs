@@ -511,3 +511,7 @@ pub fn volume(v: &crate::ops::VolumeMeta) -> Value {
         "Scope": "local",
     })
 }
+
+#[cfg(test)]
+#[path = "bug_pbt/inspect_g3.rs"]
+mod bug_pbt_g3;

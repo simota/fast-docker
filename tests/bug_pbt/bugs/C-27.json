@@ -1,0 +1,30 @@
+{
+  "id": "C-27",
+  "commits": [
+    "e9ee864"
+  ],
+  "source": "commit message and diff; docs/bug-pbt/inventory (verified against the commit's hunks)",
+  "title": "system df container entries included ImageManifestDescriptor",
+  "contract": "Each /system/df container entry has the container-list keys of the same API version without ImageManifestDescriptor, plus SizeRw and SizeRootFs",
+  "status": "pbt",
+  "tests": [
+    "api::bug_pbt_g3::c27_prop_df_container_entries_have_no_manifest_descriptor"
+  ],
+  "examples": [
+    "api::bug_pbt_g3::c27_example_no_descriptor_at_1_48"
+  ],
+  "mutants": [
+    {
+      "name": "c27_descriptor_kept",
+      "kind": "revert",
+      "test": "api::bug_pbt_g3::c27_prop_df_container_entries_have_no_manifest_descriptor",
+      "edits": [
+        {
+          "file": "src/api.rs",
+          "old": "                    o.remove(\"ImageManifestDescriptor\");\n                }\n                inspect::add_size",
+          "new": "                    let _ = o;\n                }\n                inspect::add_size"
+        }
+      ]
+    }
+  ]
+}
