@@ -342,10 +342,6 @@ impl Container {
         self.state.status == "running" && self.is_alive()
     }
 
-    /// The only writer of state.json (under the container lock). Keeps the
-    /// running index complete: the entry is added before a running or
-    /// restarting status is written, and removed only after another status
-    /// was written.
     pub fn update_state(&self, f: impl FnOnce(&mut State)) -> Result<State> {
         self.update_state_in(&containers_root(), f)
     }
@@ -355,18 +351,22 @@ impl Container {
         let _l = util::lock_file(&dir.join(".lock"))?;
         let mut st: State = util::read_json(&dir.join("state.json")).unwrap_or_default();
         f(&mut st);
-        let active = is_active(&st.status);
-        if active {
-            index::mark_running(root, &self.id)?;
-            crash_point(1)?;
+        let live = index::live_status(&st.status);
+        if live {
+            index::add_live(root, &self.id)?;
         }
+        crash_point(1)?;
         util::write_json(&dir.join("state.json"), &st)?;
-        if !active {
-            crash_point(1)?;
-            index::unmark_running(root, &self.id);
+        crash_point(2)?;
+        if !live {
+            index::remove_live(root, &self.id);
         }
         bump_generation(root);
         Ok(st)
+    }
+
+    pub fn live(&self) -> bool {
+        self.running() || self.state.status == "restarting"
     }
 
     pub fn status_string(&self) -> String {
@@ -430,28 +430,19 @@ pub fn list_all_in(root: &Path) -> Result<Vec<Container>> {
     Ok(out)
 }
 
-/// The containers that may be running or restarting, ordered like
-/// [`list_all`]: every container whose status after loading is "running" or
-/// "restarting" is included (loading only ever downgrades those to
-/// "exited"), and others may be. Reads only `state.json` of the rest, so it
-/// costs one small file per stopped container instead of two.
-pub fn list_active() -> Result<Vec<Container>> {
-    list_active_in(&containers_root())
+pub fn list_live() -> Result<Vec<Container>> {
+    list_live_in(&containers_root())
 }
 
-pub fn list_active_in(root: &Path) -> Result<Vec<Container>> {
-    if index::ensure_running(root) {
-        let mut out = load_many(&index::list(&index::running_dir(root)), |id| Container::load_in(root, id).ok().filter(|c| c.id == id));
-        out.sort_by_key(|c| std::cmp::Reverse(c.created));
-        return Ok(out);
+pub fn list_live_in(root: &Path) -> Result<Vec<Container>> {
+    if !index::ensure_live(root) {
+        return Ok(list_all_in(root)?.into_iter().filter(Container::live).collect());
     }
-    let mut out = load_many(&dir_entries(root), |n| {
-        let st: State = util::read_json(&root.join(n).join("state.json")).ok()?;
-        if st.status != "running" && st.status != "restarting" {
-            return None;
-        }
-        Container::load_in(root, n).ok()
-    });
+    let mut out: Vec<Container> = index::list(&index::live_dir(root))
+        .iter()
+        .filter_map(|id| Container::load_in(root, id).ok())
+        .filter(Container::live)
+        .collect();
     out.sort_by_key(|c| std::cmp::Reverse(c.created));
     Ok(out)
 }
@@ -490,12 +481,6 @@ pub fn volume_users_in(root: &Path, name: &str) -> Result<Vec<Container>> {
     let mut out = load_many(&candidates, |id| Container::load_in(root, id).ok().filter(|c| c.id == id && uses(c)));
     out.sort_by_key(|c| std::cmp::Reverse(c.created));
     Ok(out)
-}
-
-/// Statuses a container can show in `ps` without `--all` (after loading,
-/// which only ever turns them into "exited").
-fn is_active(status: &str) -> bool {
-    status == "running" || status == "restarting"
 }
 
 fn dir_entries(root: &Path) -> Vec<String> {
@@ -629,7 +614,7 @@ pub fn remove_dir_in(root: &Path, c: &Container) -> Result<()> {
     crash_point(1)?;
     index::remove(root, &c.name, &c.id);
     index::remove_attrs(root, c);
-    index::unmark_running(root, &c.id);
+    index::remove_live(root, &c.id);
     bump_generation(root);
     Ok(())
 }
@@ -694,12 +679,15 @@ fn crash_point(_: u32) -> Result<()> {
 ///   `r/<id>`               every container whose state.json status is
 ///                          "running" or "restarting"
 ///   `v1`                   marker: all containers present when it was
-///                          written were indexed by name and ID
-///   `a1`                   marker: ... and by attribute (written by the
-///                          first attribute lookup of a store indexed by an
-///                          older version, which had no `a/`)
-///   `r1`                   marker: `r/` is complete (written by the first
-///                          `list_active` of such a store)
+///                          written were indexed
+///   `r/<id>`               every container whose state.json status is
+///                          `running` or `restarting`
+///   `r1`                   marker: every such container present when it
+///                          was written was indexed in `r`
+///   `a/<h>/<id>`           every container with label k=v or a mount of
+///                          named volume v (h = hash of kind, key, value)
+///   `a1`                   marker: every container present when it was
+///                          written was indexed in `a`
 ///
 /// Invariant (completeness): every container directory `<id>` whose
 /// config.json holds a path-safe name `n` has `n/<n>/<id>`, and if `id` is
@@ -722,45 +710,7 @@ pub mod index {
     pub const SHARD: usize = 3;
     const MARKER: &str = "v1";
     const ATTR_MARKER: &str = "a1";
-    const RUNNING_MARKER: &str = "r1";
-
-    pub fn running_dir(root: &Path) -> PathBuf {
-        dir(root).join("r")
-    }
-
-    pub fn mark_running(root: &Path, id: &str) -> Result<()> {
-        if !path_safe(id) {
-            return Ok(());
-        }
-        touch(&running_dir(root), id)
-    }
-
-    /// Removes the entry (never the directory: concurrent markers rely on it
-    /// only through `touch`, which recreates it).
-    pub fn unmark_running(root: &Path, id: &str) {
-        if path_safe(id) {
-            let _ = fs::remove_file(running_dir(root).join(id));
-        }
-    }
-
-    /// Indexes every container whose state.json says "running" or
-    /// "restarting", once per store. False if that could not be completed
-    /// (callers then read every state.json).
-    pub fn ensure_running(root: &Path) -> bool {
-        if dir(root).join(RUNNING_MARKER).exists() {
-            return true;
-        }
-        for n in dir_entries(root) {
-            let Ok(st) = util::read_json::<State>(&root.join(&n).join("state.json")) else { continue };
-            if !is_active(&st.status) {
-                continue;
-            }
-            if !path_safe(&n) || mark_running(root, &n).is_err() {
-                return false;
-            }
-        }
-        fs::create_dir_all(dir(root)).is_ok() && util::write_atomic(&dir(root).join(RUNNING_MARKER), b"").is_ok()
-    }
+    const LIVE_MARKER: &str = "r1";
 
     pub fn dir(root: &Path) -> PathBuf {
         root.join(".idx")
@@ -772,6 +722,42 @@ pub mod index {
 
     pub fn prefix_dir(root: &Path, shard: &str) -> PathBuf {
         dir(root).join("p").join(shard)
+    }
+
+    pub fn live_dir(root: &Path) -> PathBuf {
+        dir(root).join("r")
+    }
+
+    pub fn live_status(status: &str) -> bool {
+        matches!(status, "running" | "restarting")
+    }
+
+    pub fn add_live(root: &Path, id: &str) -> Result<()> {
+        if path_safe(id) {
+            touch(&live_dir(root), id)?;
+        }
+        Ok(())
+    }
+
+    pub fn remove_live(root: &Path, id: &str) {
+        if path_safe(id) {
+            let _ = fs::remove_file(live_dir(root).join(id));
+        }
+    }
+
+    pub fn ensure_live(root: &Path) -> bool {
+        if dir(root).join(LIVE_MARKER).exists() {
+            return true;
+        }
+        let Ok(rd) = fs::read_dir(root) else { return false };
+        for e in rd.flatten() {
+            let id = e.file_name().to_string_lossy().into_owned();
+            let st: State = util::read_json(&root.join(&id).join("state.json")).unwrap_or_default();
+            if live_status(&st.status) && add_live(root, &id).is_err() {
+                return false;
+            }
+        }
+        fs::create_dir_all(dir(root)).is_ok() && util::write_atomic(&dir(root).join(LIVE_MARKER), b"").is_ok()
     }
 
     /// Strings usable as one directory entry. Other names (only possible in
@@ -1026,7 +1012,7 @@ mod lookup_tests {
         /// `update_state` crashes after its first step.
         CrashState { target: usize, kind: usize },
         /// A writer without the running index writes state.json; only
-        /// before the first `list_active`.
+        /// before the first `list_live`.
         LegacyState { target: usize, kind: usize },
         /// First `list_active` (builds the running index if missing).
         ActiveLookup,
@@ -1217,7 +1203,7 @@ mod lookup_tests {
                 }
                 Op::ActiveLookup => {
                     self.running_indexed = true;
-                    let _ = list_active_in(&self.root);
+                    let _ = list_live_in(&self.root);
                 }
                 Op::LabelLookup => {
                     self.indexed = true;
@@ -1337,7 +1323,7 @@ mod lookup_tests {
                     }
                 }
                 if w.running_indexed {
-                    prop_assert_eq!(shown(list_active_in(&w.root).unwrap()), shown(list_all_in(&w.root).unwrap()), "active after {:?}", op);
+                    prop_assert_eq!(shown(list_live_in(&w.root).unwrap()), shown(list_all_in(&w.root).unwrap()), "active after {:?}", op);
                 }
                 if w.labels_indexed {
                     let all = list_all_in(&w.root).unwrap();
@@ -1363,7 +1349,7 @@ mod lookup_tests {
                 let got: Vec<String> = list_labeled_in(&w.root, &q).unwrap().into_iter().map(|c| c.id).collect();
                 prop_assert_eq!(got, want, "labels {:?} at end", q);
             }
-            prop_assert_eq!(shown(list_active_in(&w.root).unwrap()), shown(all), "active at end");
+            prop_assert_eq!(shown(list_live_in(&w.root).unwrap()), shown(all), "active at end");
             let _ = fs::remove_dir_all(&dir);
         }
     }
@@ -1407,7 +1393,7 @@ mod lookup_tests {
         let shown = |l: Vec<Container>| l.into_iter().filter(|c| c.running() || c.state.status == "restarting").map(|c| c.id).collect::<Vec<_>>();
         let want = shown(list_all_in(&root).unwrap());
         assert!(want.len() > 350, "{}", want.len());
-        assert_eq!(shown(list_active_in(&root).unwrap()), want);
+        assert_eq!(shown(list_live_in(&root).unwrap()), want);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1442,6 +1428,211 @@ mod lookup_tests {
         remove_dir_in(&root, &c).unwrap();
         assert!(!root.join(".idx/n/web").exists());
         assert!(!root.join(".idx/p/abc").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod live_tests {
+    //! `list_live_in` (live index) must equal `list_all_in` filtered by
+    //! `Container::live` (the pre-index algorithm) on every store reachable
+    //! through the store's writers, including crashes between their steps,
+    //! stores written by fdock versions without the live index, and
+    //! processes that died without updating state.json.
+    use super::*;
+    use proptest::prelude::*;
+
+    const STATUSES: &[&str] = &["", "created", "running", "restarting", "exited", "paused", "removing", "dead"];
+
+    #[derive(Debug, Clone, Copy)]
+    enum Proc {
+        Alive,
+        Dead,
+        Reused,
+    }
+
+    #[derive(Debug, Clone)]
+    enum Op {
+        Create { seed: u64 },
+        /// `update_state` through the current writer.
+        SetState { target: usize, status: usize, task: Proc, monitor: Proc },
+        /// Crash inside `update_state` after step 1 or 2.
+        CrashSetState { target: usize, status: usize, task: Proc, monitor: Proc, step: u32 },
+        /// A version without the live index writes state.json; only before the index exists.
+        LegacyState { target: usize, status: usize, task: Proc, monitor: Proc },
+        /// A version without the live index writes an unreadable state.json.
+        LegacyCorrupt { target: usize },
+        Remove { target: usize },
+        CrashRemove { target: usize },
+        Junk { kind: usize },
+        /// First `ps` by a live-index-aware fdock (builds the index if missing).
+        List,
+    }
+
+    fn task() -> impl Strategy<Value = Proc> {
+        prop_oneof![Just(Proc::Alive), Just(Proc::Dead), Just(Proc::Reused)]
+    }
+
+    fn op() -> impl Strategy<Value = Op> {
+        let s = 0..STATUSES.len();
+        prop_oneof![
+            3 => any::<u64>().prop_map(|seed| Op::Create { seed }),
+            6 => (any::<usize>(), s.clone(), task(), task()).prop_map(|(target, status, task, monitor)| Op::SetState { target, status, task, monitor }),
+            2 => (any::<usize>(), s.clone(), task(), task(), 1..3u32).prop_map(|(target, status, task, monitor, step)| Op::CrashSetState { target, status, task, monitor, step }),
+            2 => (any::<usize>(), s, task(), task()).prop_map(|(target, status, task, monitor)| Op::LegacyState { target, status, task, monitor }),
+            1 => any::<usize>().prop_map(|target| Op::LegacyCorrupt { target }),
+            2 => any::<usize>().prop_map(|target| Op::Remove { target }),
+            1 => any::<usize>().prop_map(|target| Op::CrashRemove { target }),
+            1 => (0..3usize).prop_map(|kind| Op::Junk { kind }),
+            1 => Just(Op::List),
+        ]
+    }
+
+    fn me() -> (i32, u64) {
+        let pid = std::process::id() as i32;
+        (pid, util::process_start_time(pid).unwrap())
+    }
+
+    fn apply_proc(st: &mut State, status: usize, task: Proc, monitor: Proc) {
+        let (pid, start) = me();
+        st.status = STATUSES[status].into();
+        (st.pid, st.pid_start) = match task {
+            Proc::Alive => (pid, start),
+            Proc::Dead => (0, 0),
+            Proc::Reused => (pid, start + 1),
+        };
+        st.monitor_pid = match monitor {
+            Proc::Alive => pid,
+            _ => 0,
+        };
+    }
+
+    struct World {
+        root: PathBuf,
+        clock: i128,
+        ids: Vec<String>,
+        indexed: bool,
+    }
+
+    impl World {
+        fn pick(&self, i: usize) -> Option<Container> {
+            if self.ids.is_empty() {
+                return None;
+            }
+            let id = &self.ids[i % self.ids.len()];
+            Some(Container { id: id.clone(), ..Default::default() })
+        }
+        fn apply(&mut self, op: &Op) {
+            match op.clone() {
+                Op::Create { seed } => {
+                    self.clock += 1;
+                    let id = format!("{:064x}", (seed as u128) << 64 | self.clock as u128);
+                    let c = Container { id: id.clone(), name: format!("c{}", self.clock), created: self.clock, ..Default::default() };
+                    c.save_in(&self.root).unwrap();
+                    self.ids.push(id);
+                }
+                Op::SetState { target, status, task, monitor } => {
+                    if let Some(c) = self.pick(target) {
+                        if self.root.join(&c.id).exists() {
+                            c.update_state_in(&self.root, |s| apply_proc(s, status, task, monitor)).unwrap();
+                        }
+                    }
+                }
+                Op::CrashSetState { target, status, task, monitor, step } => {
+                    if let Some(c) = self.pick(target) {
+                        if self.root.join(&c.id).exists() {
+                            CRASH_AFTER.with(|x| x.set(Some(step)));
+                            assert!(c.update_state_in(&self.root, |s| apply_proc(s, status, task, monitor)).is_err());
+                            CRASH_AFTER.with(|x| x.set(None));
+                        }
+                    }
+                }
+                Op::LegacyState { target, status, task, monitor } => {
+                    if let (false, Some(c)) = (self.indexed, self.pick(target)) {
+                        if self.root.join(&c.id).exists() {
+                            let mut st = State::default();
+                            apply_proc(&mut st, status, task, monitor);
+                            util::write_json(&self.root.join(&c.id).join("state.json"), &st).unwrap();
+                        }
+                    }
+                }
+                Op::LegacyCorrupt { target } => {
+                    if let (false, Some(c)) = (self.indexed, self.pick(target)) {
+                        if self.root.join(&c.id).exists() {
+                            fs::write(self.root.join(&c.id).join("state.json"), b"{\"status\":\"running\"").unwrap();
+                        }
+                    }
+                }
+                Op::Remove { target } => {
+                    if let Some(c) = self.pick(target) {
+                        remove_dir_in(&self.root, &c).unwrap();
+                    }
+                }
+                Op::CrashRemove { target } => {
+                    if let Some(c) = self.pick(target) {
+                        CRASH_AFTER.with(|x| x.set(Some(1)));
+                        let _ = remove_dir_in(&self.root, &c);
+                        CRASH_AFTER.with(|x| x.set(None));
+                    }
+                }
+                Op::Junk { kind } => {
+                    let _ = match kind {
+                        0 => fs::write(self.root.join(".names.lock"), b""),
+                        1 => fs::create_dir_all(self.root.join("junkdir")),
+                        _ => fs::create_dir_all(self.root.join("badcfg")).and_then(|_| {
+                            fs::write(self.root.join("badcfg/config.json"), b"{not json")?;
+                            fs::write(self.root.join("badcfg/state.json"), br#"{"status":"running"}"#)
+                        }),
+                    };
+                }
+                Op::List => {
+                    self.indexed = true;
+                    let _ = list_live_in(&self.root);
+                }
+            }
+        }
+    }
+
+    fn ids(v: Vec<Container>) -> Vec<(i128, String)> {
+        v.into_iter().map(|c| (c.created, c.id)).collect()
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 400, ..ProptestConfig::default() })]
+        #[test]
+        fn live_listing_matches_full_scan(ops in proptest::collection::vec(op(), 1..40)) {
+            let dir = std::env::temp_dir().join(format!("fdock-live-{}-{}", std::process::id(), util::random_id()));
+            let mut w = World { root: dir.join("containers"), clock: 1000, ids: Vec::new(), indexed: false };
+            fs::create_dir_all(&w.root).unwrap();
+            for op in &ops {
+                w.apply(op);
+                if w.indexed {
+                    let want: Vec<Container> = list_all_in(&w.root).unwrap().into_iter().filter(Container::live).collect();
+                    prop_assert_eq!(ids(list_live_in(&w.root).unwrap()), ids(want), "after {:?}", op);
+                }
+            }
+            let want: Vec<Container> = list_all_in(&w.root).unwrap().into_iter().filter(Container::live).collect();
+            prop_assert_eq!(ids(list_live_in(&w.root).unwrap()), ids(want), "at end");
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn live_entries_follow_the_layout() {
+        let dir = std::env::temp_dir().join(format!("fdock-live-layout-{}", util::random_id()));
+        let root = dir.join("containers");
+        let c = Container { id: format!("{:064x}", 7), name: "web".into(), created: 1, ..Default::default() };
+        c.save_in(&root).unwrap();
+        let entry = root.join(".idx/r").join(&c.id);
+        c.update_state_in(&root, |s| s.status = "running".into()).unwrap();
+        assert!(entry.exists());
+        c.update_state_in(&root, |s| s.status = "restarting".into()).unwrap();
+        assert!(entry.exists());
+        c.update_state_in(&root, |s| s.status = "exited".into()).unwrap();
+        assert!(!entry.exists());
+        c.update_state_in(&root, |s| s.status = "running".into()).unwrap();
+        remove_dir_in(&root, &c).unwrap();
+        assert!(!entry.exists());
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -1343,7 +1343,6 @@ fn cmd_ps(all: bool, quiet: bool, no_trunc: bool, latest: bool, last: Option<usi
     let mut list: Vec<Container> = filter.candidates(every)?
         .into_iter()
         .filter(|c| !crate::managed::is_internal(c))
-        .filter(|c| every || c.running() || c.state.status == "restarting")
         .filter(|c| filter.matches(c))
         .collect();
     if latest {

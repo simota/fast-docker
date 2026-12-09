@@ -31,7 +31,7 @@ EOF
 # entries of removed containers fail to load. The check only guards against
 # hash collisions and hand-edited stores. (unchecked_label_candidate is not
 # equivalent: a query with several labels loads the entries of one of them.)
-MUTANTS="no_prefix_entry config_before_index first_exact_wins no_migration entries_before_dir unchecked_name_hit ambiguous_prefix_ok holder_unchecked_name holder_first_wins no_attr_entry no_attr_migration attr_entries_before_dir unchecked_label_candidate no_volume_entry no_running_mark unmark_before_write unmark_always no_running_migration"
+MUTANTS="no_prefix_entry config_before_index first_exact_wins no_migration entries_before_dir unchecked_name_hit ambiguous_prefix_ok holder_unchecked_name holder_first_wins no_attr_entry no_attr_migration attr_entries_before_dir unchecked_label_candidate no_volume_entry"
 [ $# -gt 0 ] && MUTANTS="$*"
 failed=0
 for m in $MUTANTS; do
@@ -85,21 +85,6 @@ for m in $MUTANTS; do
     crate::image::remove_tree(&root.join(&c.id))?;
     index::remove(root, &c.name, &c.id);' ;;
     unchecked_label_candidate) mutate $m 'Container::load_in(root, id).ok().filter(|c| c.id == id && has_all(c))' 'Container::load_in(root, id).ok()' ;;
-    no_running_mark) mutate $m '            index::mark_running(root, &self.id)?;' '' ;;
-    unmark_before_write) mutate $m '        util::write_json(&dir.join("state.json"), &st)?;
-        if !active {
-            crash_point(1)?;
-            index::unmark_running(root, &self.id);
-        }' '        if !active {
-            index::unmark_running(root, &self.id);
-            crash_point(1)?;
-        }
-        util::write_json(&dir.join("state.json"), &st)?;' ;;
-    unmark_always) mutate $m '        if !active {
-            crash_point(1)?;
-            index::unmark_running(root, &self.id);
-        }' '        index::unmark_running(root, &self.id);' ;;
-    no_running_migration) mutate $m '        if dir(root).join(RUNNING_MARKER).exists() {' '        if true {' ;;
     no_volume_entry) mutate $m '        out.extend(c.spec.mounts.iter().filter(|m| m.kind == "volume").map(|m| (VOLUME, m.name.as_str(), "")));' '' ;;
     unchecked_volume_candidate) mutate $m 'Container::load_in(root, id).ok().filter(|c| c.id == id && uses(c))' 'Container::load_in(root, id).ok()' ;;
     *) echo "unknown mutant $m"; exit 2 ;;

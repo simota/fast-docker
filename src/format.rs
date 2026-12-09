@@ -599,6 +599,146 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    // Keep the original clone-based lookup as a compatibility oracle.
+    fn legacy_lookup(v: &Value, path: &str) -> Value {
+        let mut cur = v.clone();
+        for part in path.split('.').filter(|p| !p.is_empty()) {
+            cur = match &cur {
+                Value::Object(m) => m.get(part).cloned().unwrap_or(Value::Null),
+                _ => Value::Null,
+            };
+        }
+        cur
+    }
+
+    fn legacy_lookup_checked(v: &Value, path: &str, tok: &str, ctx: &Ctx) -> Result<Value> {
+        if !ctx.strict {
+            return Ok(legacy_lookup(v, path));
+        }
+        let mut cur = v.clone();
+        let mut consumed = tok.len() - path.len();
+        for part in path.split('.') {
+            if part.is_empty() {
+                consumed += 1;
+                continue;
+            }
+            cur = match &cur {
+                Value::Object(m) => match m.get(part) {
+                    Some(x) => x.clone(),
+                    None => {
+                        return Err(anyhow::Error::new(MissingKey { token: tok.to_string(), key_offset: consumed.saturating_sub(1), key: part.to_string() }));
+                    }
+                },
+                _ => Value::Null,
+            };
+            consumed += part.len() + 1;
+        }
+        Ok(cur)
+    }
+
+    fn lookup_outcome(result: Result<Value>) -> std::result::Result<Value, (String, usize, String)> {
+        result.map_err(|error| {
+            let missing = error.downcast::<MissingKey>().expect("lookup error kind");
+            (missing.token, missing.key_offset, missing.key)
+        })
+    }
+
+    #[test]
+    fn lookup_matches_clone_based_oracle_for_json_types_and_paths() {
+        let leaves = vec![
+            Value::Null, json!(false), json!(true), json!(-7), json!(u64::MAX), json!(1.25),
+            json!(""), json!("日本語"), json!([]), json!([0, null, {"leaf": "value"}]),
+            json!({}), json!({"leaf": {"value": "nested"}, "0": "numeric key"}),
+        ];
+        let mut values = leaves.clone();
+        for leaf in leaves {
+            values.push(json!({"State": {"leaf": leaf}, "名前": {"値": leaf}, "0": leaf, "": leaf}));
+        }
+        let mut paths: Vec<String> = ["", ".", "..", ".State..leaf.", "State.leaf.value", "名前..値", "State.leaf.missing"]
+            .into_iter().map(String::from).collect();
+        for first in ["State", "leaf", "名前", "値", "0", "missing"] {
+            paths.push(first.to_string());
+            for second in ["State", "leaf", "名前", "値", "0", "missing"] {
+                paths.push(format!("{}.{}", first, second));
+            }
+        }
+        for value in &values {
+            for strict in [false, true] {
+                let ctx = Ctx { vars: HashMap::new(), root: value, strict };
+                for path in &paths {
+                    for prefix in [".", "$.", "$record."] {
+                        let token = format!("{}{}", prefix, path);
+                        assert_eq!(
+                            lookup_outcome(lookup_checked(value, path, &token, &ctx)),
+                            lookup_outcome(legacy_lookup_checked(value, path, &token, &ctx)),
+                            "strict={strict} token={token:?} value={value:?}",
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn variable_lookup_matches_clone_based_oracle() {
+        let root = json!({"State": {"Pid": 42}, "名前": {"値": "root"}});
+        let record = json!({"State": {"Pid": 7}, "名前": {"値": "record"}, "Null": null, "Array": [1, 2]});
+        for strict in [false, true] {
+            let ctx = Ctx { vars: HashMap::from([("$record".into(), record.clone())]), root: &root, strict };
+            for token in ["$", "$.", "$..", "$.State.Pid", "$.名前.値", "$record", "$record.State.Pid", "$record.State..Pid", "$record.名前.値", "$record.Null.any", "$record.Array.0", "$record.Missing", "$missing", "$missing.any"] {
+                let variable = token.strip_prefix('$').unwrap();
+                let (name, path) = variable.split_once('.').unwrap_or((variable, ""));
+                let old_base = if name.is_empty() { ctx.root.clone() } else { ctx.vars.get(&format!("${}", name)).cloned().unwrap_or(Value::Null) };
+                assert_eq!(
+                    lookup_outcome(eval_arg(token, &record, &ctx)),
+                    lookup_outcome(legacy_lookup_checked(&old_base, path, token, &ctx)),
+                    "strict={strict} token={token:?}",
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn borrowed_lookup_preserves_template_output_and_owned_results() {
+        let value = json!({"State": {"Pid": 42, "Status": "running"}, "Name": "/web", "Env": ["A=1", "B=2"], "Labels": {"z": "last", "a": "first"}, "Null": null, "名前": {"値": "日本語"}});
+        let cases = [
+            ("{{.State.Pid}}|{{.Null.missing}}|{{.Env.0}}", "42|<no value>|<no value>"),
+            ("{{.名前.値}}|{{.State..Pid}}", "日本語|42"),
+            ("{{$state := .State}}{{$state.Pid}}|{{$.Name}}|{{$missing.any}}", "42|/web|<no value>"),
+            ("{{range .Env}}{{$.Name}}={{.}};{{end}}", "/web=A=1;/web=B=2;"),
+            ("{{with .State}}{{$.Name}}:{{.Pid}}{{end}}", "/web:42"),
+            ("{{range $k, $v := .Labels}}{{$k}}={{$v}};{{end}}", "a=first;z=last;"),
+            ("{{json .State}}", r#"{"Pid":42,"Status":"running"}"#),
+            ("{{index .Env 1}}|{{index .Env -1}}|{{index .Env 9}}", "B=2|A=1|<no value>"),
+        ];
+        for (source, expected) in cases {
+            assert_eq!(Template::new(source).unwrap().render(&value).unwrap(), expected, "{source}");
+            assert_eq!(Template::new(source).unwrap().missing_key_error().render(&value).unwrap(), expected, "strict {source}");
+        }
+        for source in ["{{json .}}", "{{json $}}", "{{json $.}}"] {
+            assert_eq!(Template::new(source).unwrap().render(&value).unwrap(), serde_json::to_string(&value).unwrap());
+        }
+        let mut selected = lookup(&value, "State");
+        selected["Pid"] = json!(99);
+        assert_eq!(value["State"]["Pid"], 42);
+        assert_eq!(lookup(&value, "State.Pid"), 42);
+    }
+
+    #[test]
+    fn strict_lookup_preserves_error_text_and_byte_offsets() {
+        let value = json!({"State": {"Pid": 42}, "名前": {"値": "日本語"}});
+        let cases = [
+            ("{{.State.Nope}}", "template: :1:8: executing \"\" at <.State.Nope>: map has no entry for key \"Nope\""),
+            ("{{$.State.Nope}}", "template: :1:9: executing \"\" at <$.State.Nope>: map has no entry for key \"Nope\""),
+            ("{{$state := .State}}\n{{$state.Nope}}", "template: :2:8: executing \"\" at <$state.Nope>: map has no entry for key \"Nope\""),
+            ("日本語\nx {{.名前.不在}}", "template: :2:11: executing \"\" at <.名前.不在>: map has no entry for key \"不在\""),
+        ];
+        for (source, expected) in cases {
+            assert_eq!(Template::new(source).unwrap().missing_key_error().render(&value).unwrap_err().to_string(), expected, "{source}");
+        }
+    }
+
+
     #[test]
     fn plain_fields_only_for_field_references() {
         let f = |s: &str| plain_fields(s);

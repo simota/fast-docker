@@ -887,7 +887,7 @@ pub fn unmount_plugin_volumes(c: &Container) {
             let d = volume_driver_of(&m.name);
             if d != "local" {
                 let _ = crate::plugins::volume_unmount(&d, &m.name, &c.id);
-            } else if !container::list_active().unwrap_or_default().iter().any(|o| o.id != c.id && o.running() && o.spec.mounts.iter().any(|x| x.kind == "volume" && x.name == m.name)) {
+            } else if !container::list_live().unwrap_or_default().iter().any(|o| o.id != c.id && o.running() && o.spec.mounts.iter().any(|x| x.kind == "volume" && x.name == m.name)) {
                 let _ = unmount_local_volume(&m.name);
             }
         }

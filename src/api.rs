@@ -585,7 +585,6 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
             let list: Vec<Value> = filter.candidates(all)?
                 .iter()
                 .filter(|c| !crate::managed::is_internal(c))
-                .filter(|c| all || c.running() || c.state.status == "restarting")
                 .filter(|c| filter.matches(c))
                 .map(|c| {
                     let mut v = container_summary(c);

@@ -103,7 +103,7 @@ fn peers(networks: &[String]) -> Vec<Peer> {
     let mut cache = PEERS.lock().unwrap_or_else(|e| e.into_inner());
     let fresh = cache.as_ref().is_some_and(|c| c.generation == generation && c.loaded.elapsed() < PEERS_MAX_AGE);
     if !fresh {
-        let running = container::list_active().unwrap_or_default().into_iter().filter(|c| c.running() && !c.state.endpoints.is_empty()).collect();
+        let running = container::list_live().unwrap_or_default().into_iter().filter(|c| c.running() && !c.state.endpoints.is_empty()).collect();
         *cache = Some(PeerCache { generation, loaded: std::time::Instant::now(), running });
     }
     let mut out = Vec::new();

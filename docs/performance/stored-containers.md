@@ -40,6 +40,13 @@ smaller constants.
 
 ## Results
 
+The tables below compare `76686ed` with this branch **before** merging
+`main`'s live index (#5). That merge replaced this branch's identical `r/`
+implementation; the improvement in `ps` and DNS therefore overlaps with #5.
+After the merge, re-checked at N = 10,000: `ps` ~4.5 ms, DNS 2.0 ms per
+lookup, compose `up`/`ps`/`down` 16–89/7–8/176–184 ms, and DNS freshness
+answers identical to the baseline.
+
 Environment: 4 vCPU Linux 6.18 VM, ext4, release build, private mount
 namespace with cgroup2 at `/sys/fs/cgroup`. Baseline `76686ed`, candidate
 this branch. Medians; the CI is a bootstrap 95% interval of the speedup.
@@ -122,9 +129,12 @@ their dependencies. This doesn't depend on N.
    label `k=v` and per named-volume mount. Marker `a1`. It serves
    `compose` (label `com.docker.compose.project=…`), `ps --filter label=k=v`,
    `GET /containers/json?filters=label` and `volume_in_use`.
-3. **Running index** `containers/.idx/r/<id>`: present while `state.json`
-   says `running`/`restarting`. Marker `r1`. It serves `ps`, `GET
-   /containers/json`, the DNS peer list, `network rm`, plugin unmounts.
+3. **Running index**: this branch first had its own `r/<id>` index. `main`
+   (#5) landed the same layout (`containers/.idx/r/<id>`, marker `r1`) as
+   `list_live`; see [live-listing.md](live-listing.md). After the merge only
+   `main`'s implementation remains. This branch routes more callers through
+   it: the DNS peer cache, `network rm`, plugin-volume unmounts and
+   `inspect`.
 4. **Generation token** `containers/.gen`: 32 random hex characters,
    rewritten in place on every config/state write and every removal. The
    DNS server caches its peer list keyed on it, re-validated at most every
@@ -146,25 +156,24 @@ These extend I1–I3 of [container-lookup.md](container-lookup.md):
 | Id | Statement | How it is kept |
 | - | - | - |
 | A1 (completeness) | Every container with label `k=v` or named-volume mount `v` has its `a/` entry | `save_in` adds the entries before writing `config.json`. `remove_dir_in` removes them after the directory. Readers load every candidate and re-check the attribute, so stale entries are harmless |
-| R1 (completeness) | Every container whose `state.json` says running/restarting has `r/<id>` | `update_state_in` (under the per-container lock) marks **before** writing an active status. It unmarks only **after** writing an inactive one. Readers load every candidate and keep those that are still active. `list_active` = active subset of `list_all`, checked after every step |
+| L1/L2 | Running index complete and `list_live` = live subset of `list_all` | Kept and tested by `main`'s live index ([live-listing.md](live-listing.md)). This branch's property test additionally checks `list_live` after every step of its own op sequences |
 | G1 (freshness) | Every store write that can change a DNS answer changes `.gen` | Bumped at the end of `save_in`, `update_state_in` and `remove_dir_in`. Tested by `every_store_write_changes_the_generation`. DNS answers before/after rename, stop, start, alias, connect, disconnect and kill are byte-identical to the baseline (`tests/compat/dns_freshness.sh`) |
 
 **Evidence:**
 - `container::lookup_tests` runs differential property tests with crash
   injection between steps. It compares the index-backed and full-scan
   answers for name lookup, name holder, label queries, volume users and
-  the active set after every step.
+  the live set after every step.
 - `list_active_keeps_every_running_or_restarting_container` covers 1,100
   containers.
-- `tests/mutants_lookup.sh` has **18/18 default mutants killed**, among them:
+- `tests/mutants_lookup.sh` has **14/14 default mutants killed**, and
+  `tests/mutants_live.sh` (from `main`) still has 9/9 killed after the
+  merge. The lookup mutants include:
   - an index entry missing
   - the index written after config
   - entries removed before the directory
   - an unchecked label candidate
-  - no running mark
-  - unmark before the write
-  - unmark always
-  - no migration of each index
+  - no migration of the attribute index
 
   `unchecked_volume_candidate` survives and is equivalent: volume
   candidates are filtered by the mount itself.
@@ -194,7 +203,7 @@ These extend I1–I3 of [container-lookup.md](container-lookup.md):
 
 ## Correctness checks done (base vs candidate, same environment)
 
-- `cargo test`: 89 passed. `cargo clippy --all-targets -D warnings` is clean.
+- `cargo test`: 89 passed before merging `main`, 104 passed (2 ignored) after. `cargo clippy --all-targets -D warnings` is clean.
 - `tests/e2e.sh` 118/10, `tests/e2e_net.sh` 29/5, `tests/e2e_api.sh` 59/7
   (pass/fail). The failing sets are identical to the baseline and come from
   the environment: cgroup controllers delegated to v1, no outbound network,

@@ -197,7 +197,7 @@ impl ContainerFilter {
         if all {
             crate::container::list_all()
         } else {
-            crate::container::list_active()
+            crate::container::list_live()
         }
     }
 
@@ -526,6 +526,72 @@ mod tests {
         assert_eq!(pick(&["dangling=false"]), ["b"]);
         assert_eq!(pick(&["dangling=1"]), ["a"]);
         assert_eq!(VolumeFilter::compile(cli(&["dangling=maybe"])).unwrap_err().to_string(), "invalid filter 'dangling=maybe'");
+    }
+
+    fn clone_based_image_match(filter: &ImageFilter, image: &Image) -> bool {
+        let created = image.created_nanos();
+        (filter.dangling != Some(true) || image.dangling())
+            && (!filter.f.contains("reference") || image.tags.iter().any(|tag| filter.reference_match(tag)))
+            && filter.f.labels_match(&image.config.config.labels.clone().unwrap_or_default())
+            && filter.before.is_none_or(|time| created < time)
+            && filter.since.is_none_or(|time| created > time)
+            && filter.until.is_none_or(|time| created < time)
+    }
+
+    #[test]
+    fn image_label_borrow_matches_clone_based_filter() {
+        let small: BTreeMap<String, String> = [("environment", "production"), ("team", "日本語-café"), ("空", "値"), ("empty", "")]
+            .into_iter().map(|(key, value)| (key.into(), value.into())).collect();
+        let mut large = small.clone();
+        large.extend((0..1000).map(|index| (format!("label{index:04}"), format!("value{index:04}"))));
+        let label_sets = [None, Some(BTreeMap::new()), Some(small), Some(large)];
+        let filter_sets: &[&[&str]] = &[
+            &[], &["label=environment"], &["label=environment=production"], &["label=environment=staging"],
+            &["label=team=日本語-café"], &["label=空=値"], &["label=empty="], &["label=missing"],
+            &["label=environment=production", "label=team=日本語-café"],
+            &["label=environment=production", "label=environment=staging"],
+            &["label=label0999=value0999"], &["dangling=true"], &["dangling=false", "label=environment"],
+            &["dangling=true", "label=environment"], &["reference=app", "label=team=日本語-café"],
+            &["reference=absent", "label=environment"], &["before=reference", "label=environment"],
+            &["since=reference", "label=environment"], &["until=2020-01-01T00:00:00Z", "label=environment"],
+        ];
+        for labels in label_sets {
+            for (tags, variants) in [(vec![], vec![]), (vec!["app:latest".into()], vec![]), (vec![], vec!["app:latest".into()])] {
+                for created in ["2019-01-01T00:00:00Z", "2020-01-01T00:00:00Z", "2021-01-01T00:00:00Z"] {
+                    let mut config = crate::image::ImageConfig { created: Some(created.into()), ..Default::default() };
+                    config.config.labels = labels.clone();
+                    let image = Image { id: "sha256:fixture".into(), config, meta: Default::default(), tags: tags.clone(), variant_of: variants.clone(), index_id: None, ref_key: None };
+                    for args in filter_sets {
+                        let filter = ImageFilter::compile_with(cli(args), |_| Ok(crate::util::parse_rfc3339("2020-01-01T00:00:00Z").unwrap())).unwrap();
+                        assert_eq!(filter.matches(&image), clone_based_image_match(&filter, &image), "args={args:?} created={created} tags={tags:?} variants={variants:?}");
+                    }
+                    let filter = ImageFilter::compile_with(Filters::from_query(Some(r#"{"label":[]}"#)).unwrap(), |_| unreachable!()).unwrap();
+                    assert_eq!(filter.matches(&image), clone_based_image_match(&filter, &image));
+                    assert!(filter.matches(&image));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn image_label_filters_preserve_empty_and_negation_contracts() {
+        let filter = |args: &[&str]| ImageFilter::compile_with(cli(args), |_| unreachable!());
+        let mut image = Image { id: "sha256:fixture".into(), config: Default::default(), meta: Default::default(), tags: vec!["app:latest".into()], variant_of: vec![], index_id: None, ref_key: None };
+        for labels in [None, Some(BTreeMap::new())] {
+            image.config.config.labels = labels;
+            assert!(filter(&[]).unwrap().matches(&image));
+            assert!(!filter(&["label=missing"]).unwrap().matches(&image));
+            assert!(!filter(&["label=missing="]).unwrap().matches(&image));
+        }
+        image.config.config.labels = Some([("empty".into(), "".into()), ("team".into(), "日本語-café".into())].into());
+        assert!(filter(&["label=empty="]).unwrap().matches(&image));
+        assert!(filter(&["label=team=日本語-café"]).unwrap().matches(&image));
+        assert!(!filter(&["label=team=日本語-café", "label=team=other"]).unwrap().matches(&image));
+        assert!(!filter(&["dangling=true", "label=team=日本語-café"]).unwrap().matches(&image));
+        assert!(!filter(&["reference=absent", "label=team=日本語-café"]).unwrap().matches(&image));
+        let error = filter(&["label!=team"]).unwrap_err();
+        assert_eq!(error.to_string(), "invalid filter 'label!'");
+        assert!(error.downcast_ref::<crate::errdefs::InvalidParameter>().is_some());
     }
 
     #[test]
