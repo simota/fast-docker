@@ -1,0 +1,32 @@
+{
+ "id": "D-27",
+ "commits": [
+  "ae1e044"
+ ],
+ "source": "commit ae1e044 'Validate create requests the same way for run/create and the API'; docs/bug-pbt/inventory/D.md",
+ "title": "CLI create/run errors were framed wrongly (create got run's hint and 125; client errors had no prefix/hint)",
+ "contract": "Client errors: 'prog: msg' + that subcommand's --help hint, exit 125. Daemon errors: run -> 'prog: Error response from daemon: msg' + run hint, exit code of the error; create -> 'Error response from daemon: msg', exit 1",
+ "status": "pbt",
+ "tests": [
+  "api::d27_prop_run_and_create_frame_errors_like_docker"
+ ],
+ "examples": [
+  "api::d27_example_create_missing_image"
+ ],
+ "mutants": [
+  {
+   "name": "d27_old_framing",
+   "kind": "revert",
+   "test": "api::d27_prop_run_and_create_frame_errors_like_docker",
+   "edits": [
+    {
+     "file": "src/cli.rs",
+     "old": "        Err(e) => {\n            let msg = runtime::error_message(&e);\n            let usage_hint = |sub: &str| eprintln!(\"\\nRun '{} {} --help' for more information\", prog(), sub);\n            if e.downcast_ref::<Reported>().is_some() {\n                if subcmd.is_some() { runtime::exit_code_of(&e) } else { 1 }\n            } else if e.downcast_ref::<ClientError>().is_some() {\n                match subcmd {\n                    Some(sub) => {\n                        eprintln!(\"{}: {}\", prog(), msg);\n                        usage_hint(sub);\n                        125\n                    }\n                    None => {\n                        eprintln!(\"{}\", msg);\n                        1\n                    }\n                }\n            } else if subcmd == Some(\"run\") {\n                eprintln!(\"{}: Error response from daemon: {}\", prog(), msg);\n                usage_hint(\"run\");\n                runtime::exit_code_of(&e)\n            } else {\n                eprintln!(\"Error response from daemon: {}\", msg);\n                1\n            }\n        }",
+     "new": "        Err(e) => {\n            let is_run = subcmd.is_some();\n            let code = if is_run { runtime::exit_code_of(&e) } else { 1 };\n            let msg = runtime::error_message(&e);\n            if e.downcast_ref::<Reported>().is_some() {\n            } else if e.downcast_ref::<ClientError>().is_some() {\n                eprintln!(\"{}\", msg);\n            } else if is_run {\n                eprintln!(\"{}: Error response from daemon: {}\", prog(), msg);\n                eprintln!(\"\\nRun '{} run --help' for more information\", prog());\n            } else {\n                eprintln!(\"Error response from daemon: {}\", msg);\n            }\n            code\n        }"
+    }
+   ],
+   "system": true,
+   "note": "pre-fix block verbatim; is_run derived from HEAD's subcmd"
+  }
+ ]
+}

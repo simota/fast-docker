@@ -4,6 +4,7 @@
 //! Each submodule covers the bugs named in its doc comment; see tests/bug_pbt/bugs.
 
 mod build_cache;
+mod api;
 mod common;
 mod volumes_g1;
 mod create_g4a;

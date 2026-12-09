@@ -1,0 +1,54 @@
+{
+ "id": "A-03",
+ "commits": [
+  "08a175a"
+ ],
+ "source": "commit message of 08a175a (differences found against dockerd 29.10.1 by tests/compat/diff.py); docs/bug-pbt/inventory/A.md",
+ "title": "Experimental was always reported as enabled (header, /version, /info)",
+ "contract": "Docker-Experimental header, GET /version Experimental (present only when on) and Components[0].Details.Experimental, and GET /info ExperimentalBuild follow `system service --experimental`",
+ "status": "pbt",
+ "tests": [
+  "api::bug_pbt::a03_prop_experimental_follows_the_daemon_flag"
+ ],
+ "examples": [
+  "api::bug_pbt::a03_example_default_daemon_is_not_experimental"
+ ],
+ "mutants": [
+  {
+   "name": "a03_header_always_true",
+   "kind": "revert",
+   "test": "api::bug_pbt::a03_prop_experimental_follows_the_daemon_flag",
+   "edits": [
+    {
+     "file": "src/api.rs",
+     "old": "            cli::experimental(),\n            cli::VERSION,",
+     "new": "            true,\n            cli::VERSION,"
+    }
+   ]
+  },
+  {
+   "name": "a03_info_always_true",
+   "kind": "revert",
+   "test": "api::bug_pbt::a03_prop_experimental_follows_the_daemon_flag",
+   "edits": [
+    {
+     "file": "src/cli.rs",
+     "old": "\"ExperimentalBuild\": experimental(),",
+     "new": "\"ExperimentalBuild\": true,"
+    }
+   ]
+  },
+  {
+   "name": "a03_version_always_true",
+   "kind": "revert",
+   "test": "api::bug_pbt::a03_prop_experimental_follows_the_daemon_flag",
+   "edits": [
+    {
+     "file": "src/cli.rs",
+     "old": "    if experimental() {\n        v[\"Experimental\"] = json!(true);\n    }",
+     "new": "    v[\"Experimental\"] = json!(true);"
+    }
+   ]
+  }
+ ]
+}

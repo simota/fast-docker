@@ -3023,3 +3023,7 @@ mod bug_pbt;
 #[cfg(test)]
 #[path = "bug_pbt/cli_g6b.rs"]
 mod bug_pbt_g6b;
+
+#[cfg(test)]
+#[path = "bug_pbt/cli_g2.rs"]
+mod bug_pbt_g2;

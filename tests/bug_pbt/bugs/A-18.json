@@ -1,0 +1,42 @@
+{
+ "id": "A-18",
+ "commits": [
+  "08a175a"
+ ],
+ "source": "commit message of 08a175a (differences found against dockerd 29.10.1 by tests/compat/diff.py); docs/bug-pbt/inventory/A.md",
+ "title": "Archive GET/HEAD followed a symlink in the last path component; not-found message lacked the container name",
+ "contract": "docker cp / archive of a path whose last component is a symlink describes and archives the link itself; parents are resolved; missing -> 404 naming the container",
+ "status": "pbt",
+ "tests": [
+  "api::a18_prop_archive_describes_the_symlink_not_its_target"
+ ],
+ "examples": [],
+ "mutants": [
+  {
+   "name": "a18_resolve_last_component",
+   "kind": "revert",
+   "test": "api::a18_prop_archive_describes_the_symlink_not_its_target",
+   "edits": [
+    {
+     "file": "src/api.rs",
+     "old": "        let rel = std::path::Path::new(&p);\n        let full = match (rel.parent(), rel.file_name()) {\n            (Some(parent), Some(base)) => crate::mounts::secure_join(root, &parent.to_string_lossy()).join(base),\n            _ => crate::mounts::secure_join(root, &p),\n        };",
+     "new": "        let full = crate::mounts::secure_join(root, &p);"
+    }
+   ],
+   "system": true
+  },
+  {
+   "name": "a18_message_without_name",
+   "kind": "revert",
+   "test": "api::a18_prop_archive_describes_the_symlink_not_its_target",
+   "edits": [
+    {
+     "file": "src/api.rs",
+     "old": "not_found(format!(\"Could not find the file {} in container {}\", p, cname))",
+     "new": "not_found(format!(\"Could not find the file {} in container\", p))"
+    }
+   ],
+   "system": true
+  }
+ ]
+}

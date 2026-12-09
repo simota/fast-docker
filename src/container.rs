@@ -2301,3 +2301,7 @@ mod store_tests {
 #[cfg(test)]
 #[path = "bug_pbt/container_store.rs"]
 pub(crate) mod bug_pbt_store;
+
+#[cfg(test)]
+#[path = "bug_pbt/container_g2.rs"]
+mod bug_pbt_g2;

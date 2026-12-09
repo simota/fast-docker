@@ -1,0 +1,30 @@
+{
+ "id": "A-38",
+ "commits": [
+  "08a175a"
+ ],
+ "source": "commit message of 08a175a (differences found against dockerd 29.10.1 by tests/compat/diff.py); docs/bug-pbt/inventory/A.md",
+ "title": "Kill with an invalid signal returned the raw signal parser error",
+ "contract": "kill with a signal the engine rejects fails with 'cannot kill container: <name>: invalid signal: <sig>'",
+ "status": "pbt",
+ "tests": [
+  "ops::bug_pbt_g2::a38_prop_kill_invalid_signal_message"
+ ],
+ "examples": [
+  "ops::bug_pbt_g2::a38_example_kill_bogus_signal"
+ ],
+ "mutants": [
+  {
+   "name": "a38_raw_signal_error",
+   "kind": "revert",
+   "test": "ops::bug_pbt_g2::a38_prop_kill_invalid_signal_message",
+   "edits": [
+    {
+     "file": "src/ops.rs",
+     "old": "let sig = signal_number(signal).map_err(|_| anyhow!(\"cannot kill container: {}: invalid signal: {}\", c.name, signal))?;",
+     "new": "let sig = signal_number(signal)?;"
+    }
+   ]
+  }
+ ]
+}

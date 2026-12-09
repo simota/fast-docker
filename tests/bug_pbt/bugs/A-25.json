@@ -1,0 +1,66 @@
+{
+ "id": "A-25",
+ "commits": [
+  "08a175a"
+ ],
+ "source": "commit message of 08a175a (differences found against dockerd 29.10.1 by tests/compat/diff.py); docs/bug-pbt/inventory/A.md",
+ "title": "404 body was 'page not found: METHOD path' instead of Docker's 'page not found'",
+ "contract": "Every unknown route (main, image, plugin and swarm routers) answers 404 {\"message\":\"page not found\"}",
+ "status": "pbt",
+ "tests": [
+  "api::bug_pbt::a25_prop_unknown_routes_say_page_not_found"
+ ],
+ "examples": [
+  "api::bug_pbt::a25_example_unknown_path"
+ ],
+ "mutants": [
+  {
+   "name": "a25_route_default",
+   "kind": "revert",
+   "test": "api::bug_pbt::a25_prop_unknown_routes_say_page_not_found",
+   "edits": [
+    {
+     "file": "src/api.rs",
+     "old": "        _ => {\n            let _ = conn.body(req);\n            conn.error(404, \"page not found\")?;\n        }\n    }\n    Ok(Next::KeepAlive)\n}",
+     "new": "        _ => {\n            let _ = conn.body(req);\n            conn.error(404, &format!(\"page not found: {} {}\", m, req.path))?;\n        }\n    }\n    Ok(Next::KeepAlive)\n}"
+    }
+   ]
+  },
+  {
+   "name": "a25_image_routes_default",
+   "kind": "revert",
+   "test": "api::bug_pbt::a25_prop_unknown_routes_say_page_not_found",
+   "edits": [
+    {
+     "file": "src/api.rs",
+     "old": "            conn.error(404, \"page not found\")?;\n        }\n    }\n    Ok(())\n}",
+     "new": "            conn.error(404, &format!(\"page not found: {} {}\", m, req.path))?;\n        }\n    }\n    Ok(())\n}"
+    }
+   ]
+  },
+  {
+   "name": "a25_plugin_default",
+   "kind": "revert",
+   "test": "api::bug_pbt::a25_prop_unknown_routes_say_page_not_found",
+   "edits": [
+    {
+     "file": "src/api.rs",
+     "old": "                    conn.error(404, \"page not found\")?;\n                }\n            }\n        }",
+     "new": "                    conn.error(404, &format!(\"page not found: {} {}\", m, req.path))?;\n                }\n            }\n        }"
+    }
+   ]
+  },
+  {
+   "name": "a25_swarm_default",
+   "kind": "revert",
+   "test": "api::bug_pbt::a25_prop_unknown_routes_say_page_not_found",
+   "edits": [
+    {
+     "file": "src/api.rs",
+     "old": "_ => return Err(not_found(\"page not found\".to_string())),",
+     "new": "_ => return Err(not_found(format!(\"page not found: {} {}\", m, req.path))),"
+    }
+   ]
+  }
+ ]
+}

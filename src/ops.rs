@@ -1308,3 +1308,7 @@ mod bug_pbt_store;
 #[cfg(test)]
 #[path = "bug_pbt/ops.rs"]
 mod bug_pbt;
+
+#[cfg(test)]
+#[path = "bug_pbt/ops_g2.rs"]
+mod bug_pbt_g2;

@@ -1,0 +1,31 @@
+{
+ "id": "A-01",
+ "commits": [
+  "08a175a"
+ ],
+ "source": "commit message of 08a175a (differences found against dockerd 29.10.1 by tests/compat/diff.py); docs/bug-pbt/inventory/A.md",
+ "title": "Repeated query parameters were collapsed: only the last value of each key was kept",
+ "contract": "Engine API array parameters (names, t, changes, ...) are sent as repeated keys; every (key, value) pair is kept in order and q(k) is the last value for k",
+ "status": "pbt",
+ "tests": [
+  "api::bug_pbt::a01_prop_repeated_query_parameters_are_all_kept"
+ ],
+ "examples": [
+  "api::bug_pbt::a01_example_save_two_tags"
+ ],
+ "mutants": [
+  {
+   "name": "a01_query_hashmap",
+   "kind": "revert",
+   "test": "api::bug_pbt::a01_prop_repeated_query_parameters_are_all_kept",
+   "edits": [
+    {
+     "file": "src/api.rs",
+     "old": "        let query: Vec<(String, String)> = qs\n            .split('&')\n            .filter(|s| !s.is_empty())\n            .map(|kv| {\n                let (k, v) = kv.split_once('=').unwrap_or((kv, \"\"));\n                (url_decode(k), url_decode(v))\n            })\n            .collect();",
+     "new": "        let mut query = HashMap::new();\n        for kv in qs.split('&').filter(|s| !s.is_empty()) {\n            let (k, v) = kv.split_once('=').unwrap_or((kv, \"\"));\n            query.insert(url_decode(k), url_decode(v));\n        }\n        let query: Vec<(String, String)> = query.into_iter().collect();"
+    }
+   ],
+   "note": "pre-fix HashMap<String,String> insert loop; collected into HEAD's Vec type"
+  }
+ ]
+}

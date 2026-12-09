@@ -1,0 +1,29 @@
+{
+ "id": "A-43",
+ "commits": [
+  "08a175a"
+ ],
+ "source": "commit message of 08a175a (differences found against dockerd 29.10.1 by tests/compat/diff.py); docs/bug-pbt/inventory/A.md",
+ "title": "Network removal with active endpoints: message named the network ID, not the endpoint",
+ "contract": "'error while removing network: network <net> has active endpoints (name:\"<c>\" id:\"<id12>\")' naming a running attached container (CLI and API)",
+ "status": "pbt",
+ "tests": [
+  "api::a43_prop_network_rm_names_an_active_endpoint"
+ ],
+ "examples": [],
+ "mutants": [
+  {
+   "name": "a43_old_message",
+   "kind": "revert",
+   "test": "api::a43_prop_network_rm_names_an_active_endpoint",
+   "edits": [
+    {
+     "file": "src/network.rs",
+     "old": "bail!(\"error while removing network: network {} has active endpoints (name:\\\"{}\\\" id:\\\"{}\\\")\", n.name, c.name, &c.id[..12]);",
+     "new": "bail!(\"error while removing network: network {} id {} has active endpoints\", n.name, n.id);"
+    }
+   ],
+   "system": true
+  }
+ ]
+}

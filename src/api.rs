@@ -2550,3 +2550,7 @@ mod bug_pbt_g3;
 #[cfg(test)]
 #[path = "bug_pbt/api_g6b.rs"]
 pub(crate) mod bug_pbt_g6b;
+
+#[cfg(test)]
+#[path = "bug_pbt/api.rs"]
+mod bug_pbt;

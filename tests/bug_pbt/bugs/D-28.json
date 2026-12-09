@@ -1,0 +1,31 @@
+{
+ "id": "D-28",
+ "commits": [
+  "ae1e044"
+ ],
+ "source": "commit ae1e044 'Validate create requests the same way for run/create and the API'; docs/bug-pbt/inventory/D.md",
+ "title": "`--pull never` with a missing image named it raw ('nosuch') while the API said 'nosuch:latest'",
+ "contract": "CLI (ensure_image, pull never) and API create name a missing image identically, in Docker's familiar form",
+ "status": "pbt",
+ "tests": [
+  "api::bug_pbt::d28_prop_missing_image_named_alike_by_cli_and_api"
+ ],
+ "examples": [
+  "api::bug_pbt::d28_example_nosuch_gets_latest"
+ ],
+ "mutants": [
+  {
+   "name": "d28_raw_name",
+   "kind": "revert",
+   "test": "api::bug_pbt::d28_prop_missing_image_named_alike_by_cli_and_api",
+   "edits": [
+    {
+     "file": "src/ops.rs",
+     "old": "            let shown = crate::reference::Reference::parse(name).map(|r| r.familiar_string()).unwrap_or_else(|_| name.to_string());\n            bail!(\"No such image: {}\", shown);",
+     "new": "            bail!(\"No such image: {}\", name);"
+    }
+   ]
+  }
+ ],
+ "note": "At HEAD the API also goes through ops::ensure_image, so plain CLI/API agreement cannot fail; the property also pins both to the familiar form computed by an independent model."
+}
