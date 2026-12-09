@@ -190,14 +190,24 @@ impl ContainerFilter {
     /// match (with `all`; otherwise every one that can be running or
     /// restarting), loading as few as the filter allows.
     pub fn candidates(&self, all: bool) -> anyhow::Result<Vec<Container>> {
+        self.candidates_in(&crate::container::containers_root(), all)
+    }
+
+    /// The containers [`ContainerFilter::matches`] still has to check: those a
+    /// required label selects through the store index, or else every container
+    /// (`all`) or the running and restarting ones. Without `all` the label
+    /// path is limited the same way, so `ps --filter label=...` lists no
+    /// stopped containers.
+    pub fn candidates_in(&self, root: &std::path::Path, all: bool) -> anyhow::Result<Vec<Container>> {
         let labels = self.required_labels();
         if !labels.is_empty() {
-            return crate::container::list_labeled(&labels);
+            let list = crate::container::list_labeled_in(root, &labels)?;
+            return Ok(if all { list } else { list.into_iter().filter(Container::live).collect() });
         }
         if all {
-            crate::container::list_all()
+            crate::container::list_all_in(root)
         } else {
-            crate::container::list_live()
+            crate::container::list_live_in(root)
         }
     }
 
@@ -634,5 +644,47 @@ mod tests {
         assert_eq!(PruneFilter::compile(cli(&["dangling=true"]), &[]).unwrap_err().to_string(), "invalid filter 'dangling'");
         assert!(PruneFilter::compile(cli(&["dangling=true"]), &["dangling"]).is_ok());
         assert!(PruneFilter::compile(cli(&["until=1h"]), &[]).unwrap().matches(&l(&[]), 0));
+    }
+
+    #[test]
+    fn label_filtered_candidates_respect_all() {
+        // `ps --filter label=...` without `-a` listed stopped containers once
+        // label queries were served from the index; both paths must agree.
+        let root = std::env::temp_dir().join(format!("fdock-candidates-{}", crate::util::random_id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let me = std::process::id() as i32;
+        let start = crate::util::process_start_time(me).unwrap();
+        for (i, (status, label)) in [("running", "a"), ("exited", "a"), ("created", "a"), ("restarting", "a"), ("running", "b"), ("exited", "b")].iter().enumerate() {
+            let mut c = Container { id: format!("{:064x}", i + 1), name: format!("c{}", i), created: i as i128, ..Default::default() };
+            c.spec.labels.insert("p".into(), label.to_string());
+            c.save_in(&root).unwrap();
+            c.update_state_in(&root, |s| {
+                s.status = status.to_string();
+                if *status == "running" {
+                    s.pid = me;
+                    s.pid_start = start;
+                }
+                if *status == "restarting" {
+                    s.monitor_pid = me;
+                }
+            })
+            .unwrap();
+        }
+        let ids = |f: &[&str], all: bool| -> Vec<String> {
+            let f = ContainerFilter::compile(cli(f)).unwrap();
+            let mut v: Vec<String> = f.candidates_in(&root, all).unwrap().into_iter().filter(|c| f.matches(c)).map(|c| c.name).collect();
+            v.sort();
+            v
+        };
+        assert_eq!(ids(&["label=p=a"], false), vec!["c0", "c3"]);
+        assert_eq!(ids(&["label=p=a"], true), vec!["c0", "c1", "c2", "c3"]);
+        assert_eq!(ids(&["label=p"], false), vec!["c0", "c3", "c4"]);
+        // The unindexed path gives the same answers.
+        for all in [false, true] {
+            let mut via_scan: Vec<String> = ContainerFilter::compile(cli(&[])).unwrap().candidates_in(&root, all).unwrap().into_iter().filter(|c| c.spec.labels.get("p").is_some_and(|v| v == "a")).map(|c| c.name).collect();
+            via_scan.sort();
+            assert_eq!(ids(&["label=p=a"], all), via_scan);
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
