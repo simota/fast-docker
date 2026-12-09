@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."
 REPO=$PWD
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
-export CARGO_TARGET_DIR="$REPO/target/mutants"
+export CARGO_TARGET_DIR="${FDOCK_MUTATION_TARGET_DIR:-$REPO/target/mutants}"
 
 mutate() { # name, old, new
   python3 - "$WORK/src/container.rs" "$2" "$3" <<'PY'
@@ -52,16 +52,15 @@ for m in $MUTANTS; do
             index::remove_live(root, &self.id);' ;;
     stale_entry_on_rm) mutate $m '    index::remove_live(root, &c.id);
     bump_generation(root);' '    bump_generation(root);' ;;
-    no_live_migration) mutate $m '        if dir(root).join(LIVE_MARKER).exists() {' '        if true {' ;;
+    no_live_migration) mutate $m '        if marker_present(&dir(root).join(LIVE_MARKER))? {' '        if true {' ;;
     running_only) mutate $m 'matches!(status, "running" | "restarting")' 'status == "running"' ;;
-    unfiltered_entries) mutate $m '        .filter_map(|id| Container::load_in(root, id).ok())
-        .filter(Container::live)' '        .filter_map(|id| Container::load_in(root, id).ok())' ;;
-    unsorted) mutate $m '        .collect();
-    out.sort_by_key(|c| std::cmp::Reverse(c.created));
+    unfiltered_entries) mutate $m '        Ok(load_candidate(root, id)?.filter(Container::live))' '        load_candidate(root, id)' ;;
+    unsorted) mutate $m '    })?;
+    sort_containers(&mut out);
     Ok(out)
 }
 
-/// Containers that have every label' '        .collect();
+/// Containers that have every label' '    })?;
     Ok(out)
 }
 

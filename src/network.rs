@@ -610,9 +610,12 @@ pub fn allocate(n: &Network, cid: &str, req4: Option<Ipv4Addr>, req6: Option<Ipv
     // Drop leases whose owner is gone. Only the owners are loaded (O(leases),
     // not O(stored containers)); an owner with several leases is checked once.
     let mut live: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
-    leases.retain(|_, v| {
-        v != cid && *live.entry(v.clone()).or_insert_with(|| container::holds_leases(v) || crate::swarm::lease_owner_live(v))
-    });
+    for owner in leases.values().filter(|owner| owner.as_str() != cid) {
+        if let std::collections::hash_map::Entry::Vacant(entry) = live.entry(owner.clone()) {
+            entry.insert(container::holds_leases(owner)? || crate::swarm::lease_owner_live(owner));
+        }
+    }
+    leases.retain(|_, owner| owner != cid && live[owner]);
     let (base, len) = n.prefix();
     let base = u32::from(base);
     let size = 1u32 << (32 - len as u32);
@@ -888,9 +891,16 @@ pub fn connect(c: &Container, n: &Network, att: NetAttach) -> Result<()> {
         }
         c.update_state(|s| s.endpoints.push(ep.state()))?;
     }
-    let mut cc = Container::load(&c.id)?;
-    cc.spec.extra_networks.push(att);
-    cc.save()?;
+    c.update_config(|current| {
+        if current.on_network(&n.name) {
+            bail!("endpoint with name {} already exists in network {}", current.name, n.name);
+        }
+        if matches!(current.spec.network.as_str(), "host" | "none") || current.spec.network.starts_with("container:") {
+            bail!("container cannot be disconnected from host network or connected to host network");
+        }
+        current.spec.extra_networks.push(att);
+        Ok(())
+    })?;
     crate::events::emit("network", "connect", &n.id, &[("container", &c.id), ("name", &n.name), ("type", "bridge")]);
     Ok(())
 }
@@ -918,25 +928,29 @@ pub fn disconnect(c: &Container, n: &Network) -> Result<()> {
         }
         release_ip(&n.name, &c.id);
     }
-    let mut cc = Container::load(&c.id)?;
-    if cc.spec.network == n.name {
-        match cc.spec.extra_networks.first().cloned() {
-            Some(next) => {
-                cc.spec.extra_networks.remove(0);
-                cc.spec.network = next.name;
-                cc.spec.network_aliases = next.aliases;
-                cc.spec.ip = next.ipv4;
-                cc.spec.ip6 = next.ipv6;
-            }
-            None => {
-                cc.spec.network = "none".into();
-                cc.spec.network_aliases.clear();
-            }
+    c.update_config(|cc| {
+        if !cc.on_network(&n.name) {
+            bail!("container {} is not connected to network {}", cc.id, n.name);
         }
-    } else {
-        cc.spec.extra_networks.retain(|e| e.name != n.name);
-    }
-    cc.save()?;
+        if cc.spec.network == n.name {
+            match cc.spec.extra_networks.first().cloned() {
+                Some(next) => {
+                    cc.spec.extra_networks.remove(0);
+                    cc.spec.network = next.name;
+                    cc.spec.network_aliases = next.aliases;
+                    cc.spec.ip = next.ipv4;
+                    cc.spec.ip6 = next.ipv6;
+                }
+                None => {
+                    cc.spec.network = "none".into();
+                    cc.spec.network_aliases.clear();
+                }
+            }
+        } else {
+            cc.spec.extra_networks.retain(|e| e.name != n.name);
+        }
+        Ok(())
+    })?;
     crate::events::emit("network", "disconnect", &n.id, &[("container", &c.id), ("name", &n.name), ("type", "bridge")]);
     Ok(())
 }

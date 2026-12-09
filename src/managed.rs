@@ -448,8 +448,8 @@ pub fn enable(name: &str, timeout: Duration) -> Result<Plugin> {
     if let Ok(old) = Container::load(&cid) {
         let _ = crate::ops::remove(&old, true, false);
     }
-    let c = Container { id: cid, name: format!("fdock-plugin-{}", &p.id[..12]), created: util::now_nanos(), spec, state: Default::default() };
-    c.save()?;
+    let mut c = Container { id: cid, name: format!("fdock-plugin-{}", &p.id[..12]), created: util::now_nanos(), spec, ..Default::default() };
+    c.create()?;
     c.update_state(|s| s.status = "created".into())?;
     crate::ops::start_detached(&c)?;
     let deadline = std::time::Instant::now() + timeout;
@@ -458,7 +458,7 @@ pub fn enable(name: &str, timeout: Duration) -> Result<Plugin> {
             break;
         }
         if std::time::Instant::now() > deadline {
-            let _ = crate::ops::remove(&Container::load(&c.id)?, true, false);
+            let _ = crate::ops::remove(&c, true, false);
             bail!("plugin {} did not create its socket {} within {:?}", p.name, p.socket().display(), timeout);
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -482,8 +482,10 @@ pub fn disable(name: &str, force: bool) -> Result<Plugin> {
     if !used.is_empty() && !force {
         bail!("plugin {} is in use by volumes: {}", p.name, used.join(", "));
     }
-    if let Ok(c) = Container::load(&p.container_id()) {
-        crate::ops::remove(&c, true, false)?;
+    match Container::load(&p.container_id()) {
+        Ok(c) => crate::ops::remove(&c, true, false)?,
+        Err(e) if e.downcast_ref::<std::io::Error>().is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound) => {}
+        Err(e) => return Err(e),
     }
     p.enabled = false;
     p.save()?;
@@ -566,4 +568,105 @@ pub fn push(name: &str, out: &mut dyn Write) -> Result<()> {
     reg.put_manifest(&tag, crate::registry::MT_DOCKER_MANIFEST, &manifest)?;
     writeln!(out, "{}: digest: sha256:{} size: {}", tag, hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&manifest)), manifest.len())?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Keep FDOCK_ROOT fixed for the lifetime of each process, including the
+    // other tests that may run concurrently in the parent test binary.
+    fn isolated_store(test: &str, body: impl FnOnce()) {
+        if std::env::var("FDOCK_MANAGED_STORE_TEST").as_deref() == Ok(test) {
+            body();
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("fdock-managed-store-{}", util::random_id()));
+        fs::create_dir_all(&root).unwrap();
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test, "--nocapture"])
+            .env("FDOCK_MANAGED_STORE_TEST", test)
+            .env("FDOCK_ROOT", &root)
+            .output().unwrap();
+        fs::remove_dir_all(&root).unwrap();
+        assert!(result.status.success(), "child case failed: {}\n{}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
+    }
+
+    fn fixture() -> (Plugin, Container) {
+        let p = Plugin { id: format!("{:064x}", 7), name: "store-plugin:latest".into(), enabled: true, ..Default::default() };
+        p.save().unwrap();
+        let mut c = Container { id: p.container_id(), name: "fdock-plugin-store".into(), created: 1, ..Default::default() };
+        c.create().unwrap();
+        c.update_state(|s| s.status = "created".into()).unwrap();
+        for (base, payload) in [(dir(&p.id), b"plugin data".as_slice()), (c.dir(), b"container data".as_slice())] {
+            fs::create_dir_all(base.join("payload")).unwrap();
+            fs::write(base.join("payload/keep"), payload).unwrap();
+        }
+        (p, c)
+    }
+
+    fn snapshot(root: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
+        fn collect(root: &Path, path: &Path, out: &mut BTreeMap<PathBuf, Option<Vec<u8>>>) {
+            for entry in fs::read_dir(path).unwrap() {
+                let entry = entry.unwrap();
+                let path = entry.path();
+                let key = path.strip_prefix(root).unwrap().to_owned();
+                if entry.file_type().unwrap().is_dir() {
+                    out.insert(key, None);
+                    collect(root, &path, out);
+                } else {
+                    out.insert(key, Some(fs::read(path).unwrap()));
+                }
+            }
+        }
+        let mut out = BTreeMap::new();
+        collect(root, root, &mut out);
+        out
+    }
+
+    #[test]
+    fn container_read_failures_prevent_plugin_disable_and_removal() {
+        isolated_store("managed::tests::container_read_failures_prevent_plugin_disable_and_removal", || {
+            let (p, c) = fixture();
+            for file in ["config.json", "state.json"] {
+                let path = c.dir().join(file);
+                let original = fs::read(&path).unwrap();
+                for directory_fault in [false, true] {
+                    fs::remove_file(&path).unwrap();
+                    if directory_fault {
+                        fs::create_dir(&path).unwrap();
+                    } else {
+                        fs::write(&path, b"{\"invalid\":").unwrap();
+                    }
+                    let before = snapshot(&util::root());
+                    for force_remove in [false, true] {
+                        let result = if force_remove { remove(&p.name, true) } else { disable(&p.name, false).map(|_| ()) };
+                        let error = result.unwrap_err();
+                        assert!(error.downcast_ref::<crate::errdefs::StoreReadError>().is_some(), "unexpected error: {error:#}");
+                        assert_eq!(snapshot(&util::root()), before, "{file}, directory={directory_fault}, force_remove={force_remove}");
+                        assert!(find(&p.name).unwrap().enabled);
+                    }
+                    if directory_fault {
+                        fs::remove_dir(&path).unwrap();
+                    } else {
+                        fs::remove_file(&path).unwrap();
+                    }
+                    fs::write(&path, &original).unwrap();
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn missing_container_still_allows_plugin_disable() {
+        isolated_store("managed::tests::missing_container_still_allows_plugin_disable", || {
+            let (p, c) = fixture();
+            container::remove_dir(&c).unwrap();
+            let disabled = disable(&p.name, false).unwrap();
+            assert!(!disabled.enabled);
+            assert!(!find(&p.name).unwrap().enabled);
+            assert_eq!(fs::read(dir(&p.id).join("payload/keep")).unwrap(), b"plugin data");
+            assert!(!c.dir().exists());
+        });
+    }
 }

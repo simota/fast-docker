@@ -1,0 +1,92 @@
+
+running 9 tests
+test util::tests::atomic_replacement_accepts_long_and_non_utf8_names_with_default_permissions ... ok
+test util::tests::atomic_rename_failure_preserves_target_and_removes_temporary ... FAILED
+test util::tests::durations ... ok
+test util::tests::rfc3339_roundtrip ... ok
+test util::tests::sizes ... ok
+test util::tests::atomic_partial_write_failure_preserves_target_and_removes_temporary ... FAILED
+test util::tests::optional_json_only_treats_not_found_as_absence ... ok
+test util::tests::atomic_replacements_are_complete_across_threads_and_equal_stems ... FAILED
+test util::tests::atomic_replacements_are_complete_across_processes ... ok
+
+failures:
+
+failures:
+    util::tests::atomic_partial_write_failure_preserves_target_and_removes_temporary
+    util::tests::atomic_rename_failure_preserves_target_and_removes_temporary
+    util::tests::atomic_replacements_are_complete_across_threads_and_equal_stems
+
+test result: FAILED. 6 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+
+thread 'util::tests::atomic_rename_failure_preserves_target_and_removes_temporary' (86) panicked at /workspace/scratch/9acebd07f337/validation/util-previous-atomic.rs:408:9:
+assertion `left == right` failed: unexpected files remain after replacement
+  left: ["/workspace/scratch/9acebd07f337/validation/tmp/fdock-util-84-4268e05bb37279928e5d83313d734241ddc3b4a93c7c3bce039b5b5d2ab8cc61/target", "/workspace/scratch/9acebd07f337/validation/tmp/fdock-util-84-4268e05bb37279928e5d83313d734241ddc3b4a93c7c3bce039b5b5d2ab8cc61/target.tmp84"]
+ right: ["/workspace/scratch/9acebd07f337/validation/tmp/fdock-util-84-4268e05bb37279928e5d83313d734241ddc3b4a93c7c3bce039b5b5d2ab8cc61/target"]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'util::tests::atomic_partial_write_failure_preserves_target_and_removes_temporary' (85) panicked at /workspace/scratch/9acebd07f337/validation/util-previous-atomic.rs:539:9:
+write-failure child failed:
+running 1 test
+test util::tests::atomic_partial_write_failure_preserves_target_and_removes_temporary ... FAILED
+
+failures:
+
+failures:
+    util::tests::atomic_partial_write_failure_preserves_target_and_removes_temporary
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s
+
+
+thread 'util::tests::atomic_partial_write_failure_preserves_target_and_removes_temporary' (101) panicked at /workspace/scratch/9acebd07f337/validation/util-previous-atomic.rs:408:9:
+assertion `left == right` failed: unexpected files remain after replacement
+  left: ["/workspace/scratch/9acebd07f337/validation/tmp/fdock-util-84-24aa934c6c076a974c50ec6638f4f0e6a7e640153eb12b11bad82822fc1725d4/state.json", "/workspace/scratch/9acebd07f337/validation/tmp/fdock-util-84-24aa934c6c076a974c50ec6638f4f0e6a7e640153eb12b11bad82822fc1725d4/state.tmp88"]
+ right: ["/workspace/scratch/9acebd07f337/validation/tmp/fdock-util-84-24aa934c6c076a974c50ec6638f4f0e6a7e640153eb12b11bad82822fc1725d4/state.json"]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+thread 'util::tests::atomic_replacements_are_complete_across_threads_and_equal_stems' (90) panicked at /workspace/scratch/9acebd07f337/validation/util-previous-atomic.rs:399:9:
+unexpected writer's payload at /workspace/scratch/9acebd07f337/validation/tmp/fdock-util-84-3e20be3e26344ffd36aa991b73eb4c27751ad60634d678dfadb1118c5ab2add1/config.json
+
+thread '<unnamed>' (105) panicked at /workspace/scratch/9acebd07f337/validation/util-previous-atomic.rs:427:66:
+called `Result::unwrap()` on an `Err` value: rename to /workspace/scratch/9acebd07f337/validation/tmp/fdock-util-84-3e20be3e26344ffd36aa991b73eb4c27751ad60634d678dfadb1118c5ab2add1/config.backup
+
+Caused by:
+    No such file or directory (os error 2)
+
+thread '<unnamed>' (97) panicked at /workspace/scratch/9acebd07f337/validation/util-previous-atomic.rs:427:66:
+called `Result::unwrap()` on an `Err` value: rename to /workspace/scratch/9acebd07f337/validation/tmp/fdock-util-84-3e20be3e26344ffd36aa991b73eb4c27751ad60634d678dfadb1118c5ab2add1/config.json
+
+Caused by:
+    No such file or directory (os error 2)
+
+thread '<unnamed>' (106) panicked at /workspace/scratch/9acebd07f337/validation/util-previous-atomic.rs:427:66:
+called `Result::unwrap()` on an `Err` value: rename to /workspace/scratch/9acebd07f337/validation/tmp/fdock-util-84-3e20be3e26344ffd36aa991b73eb4c27751ad60634d678dfadb1118c5ab2add1/config.backup
+
+Caused by:
+    No such file or directory (os error 2)
+
+thread '<unnamed>' (104) panicked at /workspace/scratch/9acebd07f337/validation/util-previous-atomic.rs:427:66:
+called `Result::unwrap()` on an `Err` value: rename to /workspace/scratch/9acebd07f337/validation/tmp/fdock-util-84-3e20be3e26344ffd36aa991b73eb4c27751ad60634d678dfadb1118c5ab2add1/config.backup
+
+Caused by:
+    No such file or directory (os error 2)
+
+thread '<unnamed>' (100) panicked at /workspace/scratch/9acebd07f337/validation/util-previous-atomic.rs:427:66:
+called `Result::unwrap()` on an `Err` value: rename to /workspace/scratch/9acebd07f337/validation/tmp/fdock-util-84-3e20be3e26344ffd36aa991b73eb4c27751ad60634d678dfadb1118c5ab2add1/config.json
+
+Caused by:
+    No such file or directory (os error 2)
+
+thread '<unnamed>' (95) panicked at /workspace/scratch/9acebd07f337/validation/util-previous-atomic.rs:427:66:
+called `Result::unwrap()` on an `Err` value: rename to /workspace/scratch/9acebd07f337/validation/tmp/fdock-util-84-3e20be3e26344ffd36aa991b73eb4c27751ad60634d678dfadb1118c5ab2add1/config.json
+
+Caused by:
+    No such file or directory (os error 2)
+
+thread '<unnamed>' (94) panicked at /workspace/scratch/9acebd07f337/validation/util-previous-atomic.rs:427:66:
+called `Result::unwrap()` on an `Err` value: rename to /workspace/scratch/9acebd07f337/validation/tmp/fdock-util-84-3e20be3e26344ffd36aa991b73eb4c27751ad60634d678dfadb1118c5ab2add1/config.json
+
+Caused by:
+    No such file or directory (os error 2)

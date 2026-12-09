@@ -16,6 +16,7 @@ Commands
 - Container lookup benchmark (N containers, CLI and API, vs a baseline binary): `scripts/bench_lookup.py --baseline OLD --candidate NEW --rootfs-tar ROOTFS.tar`; design, results and invariants in [docs/performance/container-lookup.md](docs/performance/container-lookup.md); lookup index checks: `cargo test container::lookup_tests`, `tests/mutants_lookup.sh`, `tests/compat/lookup_stress.py`, CLI help parity: `tests/compat/cli_help_diff.py OLD NEW`
 - Commands with many stored containers (lifecycle, DNS, compose, volumes; results, index invariants, limits): [docs/performance/stored-containers.md](docs/performance/stored-containers.md); `scripts/bench_lifecycle.py --baseline OLD --candidate NEW --rootfs-tar ROOTFS.tar`, `scripts/bench_dns.sh`, `scripts/bench_compose_n.sh`, `scripts/bench_volumes.sh`, `scripts/bench_compose_stop.sh`, `tests/compat/dns_freshness.sh`
 - Running-container listing benchmark (`ps`, `GET /containers/json`, embedded DNS with N containers, R running): `scripts/bench_live.py --help`; results and invariants in [docs/performance/live-listing.md](docs/performance/live-listing.md); live index checks: `cargo test container::live_tests`, `tests/mutants_live.sh`, `tests/compat/live_stress.py`
+- Concurrent container-store integrity: [design, evidence and remaining deployment gates](docs/store-consistency.md); `cargo test container::store_tests`; as root, `python3 tests/compat/store_consistency.py --binary target/release/fdock --output store-consistency.json` exercises concurrent CLI/HTTP operations and failed destructive decisions. `scripts/bench_store.py --help` compares bounded operations at small and large store sizes without mixing old and new writers.
 - Repository efficiency audit: [candidate measurements, adoption decisions and reproduction steps](docs/performance/repository-efficiency.md); `scripts/bench_components.py --help`, `scripts/bench_services.py --help`, `scripts/bench_image_filters.py --help`. Production optimization candidates were withheld after integration measurements; the regression tests and benchmark tools are retained.
 - Docker Engine API socket: `fdock system service --socket /var/run/fdock.sock`, then `DOCKER_HOST=unix:///var/run/fdock.sock docker ...`
 
@@ -26,10 +27,10 @@ Source map
 - `src/vmguest.rs`, `src/vmproto.rs` — VM guest init and vsock agent; frame protocol shared with the host
 - `scripts/vm-assets.sh` — VM kernel and initramfs (Alpine `linux-virt`, minirootfs, guest `fdock`)
 - `src/api.rs` — Docker Engine API server
-- `src/container.rs` — container records, `find`, `list_live` and the store indexes (`containers/.idx`: by name, by ID prefix, running/restarting, by label/volume attribute) and the `.gen` generation token
+- `src/container.rs` — explicit creation, incarnation-checked config/state updates and deletion under `containers/.locks/<id>`; `find`, `list_live`, the store indexes (`containers/.idx`: by name, by ID prefix, running/restarting, by label/volume attribute) and the `.gen` generation token
 - `src/ops.rs` — create (with `validate_create`, the daemon-side checks shared by `run`/`create` and `POST /containers/create`) / start / stop / kill / rm / volumes / prune
 - `src/filters.rs` — list and prune filters (`--filter k=v` and `?filters=`): accepted keys, value validation and matching for containers, images, networks, volumes and prunes, shared by the CLI and the API
-- `src/errdefs.rs` — typed error classes the API maps to status codes (`InvalidParameter` → 400)
+- `src/errdefs.rs` — typed errors: invalid parameters, ordinary container lookup failures and store read failures; the API preserves read failures as 500 responses
 - `src/runtime.rs`, `src/mounts.rs`, `src/security.rs`, `src/cgroup.rs` — namespaces, rootfs, caps + seccomp, cgroup v2
 - `src/shim.rs` — per-container monitor (logs, attach socket, restart policy, health probes)
 - `src/exec.rs`, `src/health.rs`, `src/init.rs` — exec, HEALTHCHECK, `--init`

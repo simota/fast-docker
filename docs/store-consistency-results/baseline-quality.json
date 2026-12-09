@@ -1,0 +1,39 @@
+[
+  {
+    "command": [
+      "cargo",
+      "test",
+      "--locked"
+    ],
+    "exit_code": 0,
+    "elapsed_seconds": 72.61,
+    "log": "/workspace/scratch/9acebd07f337/validation/baseline-test-workspace.log",
+    "TMPDIR": "/workspace/scratch/9acebd07f337/validation/tmp"
+  },
+  {
+    "command": [
+      "cargo",
+      "clippy",
+      "--locked",
+      "--all-targets",
+      "--",
+      "-D",
+      "warnings"
+    ],
+    "exit_code": 0,
+    "elapsed_seconds": 0.445,
+    "log": "/workspace/scratch/9acebd07f337/validation/baseline-clippy-workspace.log",
+    "TMPDIR": "/workspace/scratch/9acebd07f337/validation/tmp"
+  },
+  {
+    "command": [
+      "cargo",
+      "build",
+      "--locked"
+    ],
+    "exit_code": 0,
+    "elapsed_seconds": 39.53,
+    "log": "/workspace/scratch/9acebd07f337/validation/baseline-build-workspace.log",
+    "TMPDIR": "/workspace/scratch/9acebd07f337/validation/tmp"
+  }
+]

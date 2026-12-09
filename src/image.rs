@@ -392,36 +392,61 @@ pub fn resolve_platform(name: &str, platform: Option<&str>) -> Result<Option<Str
 }
 
 pub fn untag(key: &str) -> Result<bool> {
-    let _l = lock()?;
-    let mut repos = load_repos();
+    untag_in(&util::root(), key, |action, id, attrs| crate::events::emit("image", action, id, attrs))
+}
+
+fn untag_in(root: &Path, key: &str, mut emit: impl FnMut(&str, &str, &[(&str, &str)])) -> Result<bool> {
+    let image_dir = root.join("image");
+    let _l = util::lock_file(&image_dir.join(".lock"))?;
+    let repos_path = image_dir.join("repositories.json");
+    let mut repos: Repositories = util::read_json_optional(&repos_path)?.unwrap_or_default();
     let removed = repos.tags.remove(key);
     let children: Vec<String> = repos.variants.remove(key).map(|m| m.into_values().collect()).unwrap_or_default();
     repos.indexes.remove(key);
     repos.descriptors.remove(key);
-    save_repos(&repos)?;
-    drop_unreferenced(&repos, children, removed.as_deref());
+    let children = unreferenced_children(&repos, children, removed.as_deref(), &root.join("containers"))?;
+    util::write_json(&repos_path, &repos)?;
+    drop_unreferenced(&image_dir, children, &mut emit);
     if let Some(id) = &removed {
-        crate::events::emit("image", "untag", id, &[("name", key)]);
+        emit("untag", id, &[("name", key)]);
     }
     let removed = removed.is_some();
     Ok(removed)
 }
 
-fn drop_unreferenced(repos: &Repositories, children: Vec<String>, keep: Option<&str>) {
-    let in_use: Vec<String> = crate::container::list_all().map(|l| l.into_iter().map(|c| c.spec.image_id).collect()).unwrap_or_default();
+/// Decide which variant images can be removed before publishing repository
+/// changes. A failed container read cannot turn an in-use image into garbage.
+/// Ordinary tags and variants still referenced elsewhere need no store scan.
+fn unreferenced_children(repos: &Repositories, children: Vec<String>, keep: Option<&str>, containers: &Path) -> Result<Vec<String>> {
+    let candidates: Vec<_> = children.into_iter().filter(|child| {
+        Some(child.as_str()) != keep
+            && !repos.tags.values().any(|v| v == child)
+            && !repos.variants.values().any(|m| m.values().any(|v| v == child))
+    }).collect();
+    if candidates.is_empty() {
+        return Ok(candidates);
+    }
+    let in_use: std::collections::HashSet<_> = crate::container::list_all_in(containers)?.into_iter().map(|c| c.spec.image_id).collect();
+    Ok(candidates.into_iter().filter(|child| !in_use.contains(child)).collect())
+}
+
+fn drop_unreferenced(image_dir: &Path, children: Vec<String>, emit: &mut impl FnMut(&str, &str, &[(&str, &str)])) {
     for child in children {
-        let referenced = Some(child.as_str()) == keep || repos.tags.values().any(|v| *v == child) || repos.variants.values().any(|m| m.values().any(|v| *v == child)) || in_use.contains(&child);
-        if !referenced {
-            let _ = fs::remove_file(meta_path(&child));
-            let _ = fs::remove_file(blob_path(&child));
-            crate::events::emit("image", "delete", &child, &[]);
-        }
+        let _ = fs::remove_file(image_dir.join("meta").join(child.trim_start_matches("sha256:")));
+        let _ = fs::remove_file(image_dir.join("blobs/sha256").join(child.trim_start_matches("sha256:")));
+        emit("delete", &child, &[]);
     }
 }
 
 pub fn delete(id: &str) -> Result<()> {
-    let _l = lock()?;
-    let mut repos = load_repos();
+    delete_in(&util::root(), id, |action, id, attrs| crate::events::emit("image", action, id, attrs))
+}
+
+fn delete_in(root: &Path, id: &str, mut emit: impl FnMut(&str, &str, &[(&str, &str)])) -> Result<()> {
+    let image_dir = root.join("image");
+    let _l = util::lock_file(&image_dir.join(".lock"))?;
+    let repos_path = image_dir.join("repositories.json");
+    let mut repos: Repositories = util::read_json_optional(&repos_path)?.unwrap_or_default();
     let children: Vec<String> = repos.variants.iter().filter(|(k, _)| repos.tags.get(*k).map(|v| v == id).unwrap_or(false)).flat_map(|(_, m)| m.values().cloned()).filter(|c| c != id).collect();
     repos.tags.retain(|_, v| v != id);
     for m in repos.variants.values_mut() {
@@ -432,11 +457,12 @@ pub fn delete(id: &str) -> Result<()> {
     repos.indexes.retain(|k, _| keep.contains(k));
     let tags = &repos.tags;
     repos.descriptors.retain(|k, _| tags.contains_key(k));
-    save_repos(&repos)?;
-    drop_unreferenced(&repos, children, None);
-    let _ = fs::remove_file(meta_path(id));
-    let _ = fs::remove_file(blob_path(id));
-    crate::events::emit("image", "delete", id, &[]);
+    let children = unreferenced_children(&repos, children, None, &root.join("containers"))?;
+    util::write_json(&repos_path, &repos)?;
+    drop_unreferenced(&image_dir, children, &mut emit);
+    let _ = fs::remove_file(image_dir.join("meta").join(id.trim_start_matches("sha256:")));
+    let _ = fs::remove_file(image_dir.join("blobs/sha256").join(id.trim_start_matches("sha256:")));
+    emit("delete", id, &[]);
     Ok(())
 }
 
@@ -1205,6 +1231,163 @@ pub fn pull(name: &str, platform: Option<&str>, out: &mut PullOutput) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct RemovalStore(PathBuf);
+
+    fn fixture_id(name: &str) -> String {
+        format!("sha256:{}", util::random_id_stable("image-removal-test", name))
+    }
+
+    impl RemovalStore {
+        fn new() -> Self {
+            let root = std::env::temp_dir().join(format!("fdock-image-removal-{}", util::random_id()));
+            fs::create_dir_all(root.join("image/meta")).unwrap();
+            fs::create_dir_all(root.join("image/blobs/sha256")).unwrap();
+            for name in ["parent", "used", "free", "shared"] {
+                let id = fixture_id(name);
+                util::write_json(&root.join("image/meta").join(id.trim_start_matches("sha256:")),
+                    &ImageMeta { id: id.clone(), ..Default::default() }).unwrap();
+                util::write_json(&root.join("image/blobs/sha256").join(id.trim_start_matches("sha256:")),
+                    &ImageConfig { os: "linux".into(), architecture: "amd64".into(), author: Some(name.into()), ..Default::default() }).unwrap();
+            }
+            let repos = Repositories {
+                tags: BTreeMap::from([("demo:latest".into(), fixture_id("parent")), ("other:latest".into(), fixture_id("shared"))]),
+                variants: BTreeMap::from([("demo:latest".into(), BTreeMap::from([
+                    ("linux/amd64".into(), fixture_id("parent")),
+                    ("linux/arm64".into(), fixture_id("used")),
+                    ("linux/386".into(), fixture_id("free")),
+                    ("linux/s390x".into(), fixture_id("shared")),
+                ]))]),
+                indexes: BTreeMap::from([("demo:latest".into(), fixture_id("index"))]),
+                descriptors: BTreeMap::from([("demo:latest".into(), (serde_json::json!({"a": 1}), serde_json::json!({"b": 2})))]),
+            };
+            util::write_json(&root.join("image/repositories.json"), &repos).unwrap();
+            Self(root)
+        }
+
+        fn add_container(&self) -> crate::container::Container {
+            let mut c = crate::container::Container {
+                id: "a".repeat(64), name: "consumer".into(), created: 1,
+                spec: crate::container::Spec { image_id: fixture_id("used"), ..Default::default() },
+                ..Default::default()
+            };
+            c.create_in(&self.0.join("containers")).unwrap();
+            c
+        }
+
+        fn snapshot(&self) -> BTreeMap<PathBuf, Vec<u8>> {
+            let mut paths = vec![self.0.join("image/repositories.json")];
+            for name in ["parent", "used", "free", "shared"] {
+                for dir in ["meta", "blobs/sha256"] {
+                    paths.push(self.0.join("image").join(dir).join(fixture_id(name).trim_start_matches("sha256:")));
+                }
+            }
+            paths.into_iter().map(|path| { let bytes = fs::read(&path).unwrap(); (path, bytes) }).collect()
+        }
+
+        fn exists(&self, name: &str) -> bool {
+            ["meta", "blobs/sha256"].iter().all(|dir| self.0.join("image").join(dir)
+                .join(fixture_id(name).trim_start_matches("sha256:")).is_file())
+        }
+
+        fn remove(&self, delete: bool, events: &mut Vec<(String, String)>) -> Result<()> {
+            let emit = |action: &str, id: &str, _: &[(&str, &str)]| events.push((action.to_string(), id.to_string()));
+            if delete {
+                delete_in(&self.0, &fixture_id("parent"), emit)
+            } else {
+                untag_in(&self.0, "demo:latest", emit).map(|_| ())
+            }
+        }
+    }
+
+    impl Drop for RemovalStore {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn variant_removal_read_failure_preserves_repository_and_all_images() {
+        for delete in [false, true] {
+            for damaged in ["state", "directory"] {
+                let store = RemovalStore::new();
+                let c = store.add_container();
+                let containers = store.0.join("containers");
+                if damaged == "state" {
+                    fs::write(containers.join(&c.id).join("state.json"), b"{broken state").unwrap();
+                } else {
+                    fs::remove_dir_all(&containers).unwrap();
+                    fs::write(&containers, b"not a directory").unwrap();
+                }
+                let before = store.snapshot();
+                let mut events = Vec::new();
+                assert!(store.remove(delete, &mut events).is_err());
+                assert_eq!(store.snapshot(), before);
+                assert!(events.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn variant_removal_retains_container_and_repository_references() {
+        for delete in [false, true] {
+            let store = RemovalStore::new();
+            store.add_container();
+            let mut events = Vec::new();
+            store.remove(delete, &mut events).unwrap();
+            assert!(store.exists("used"));
+            assert!(store.exists("shared"));
+            assert!(!store.exists("free"));
+            assert_eq!(store.exists("parent"), !delete);
+            let repos: Repositories = util::read_json(&store.0.join("image/repositories.json")).unwrap();
+            assert!(!repos.tags.contains_key("demo:latest"));
+            assert!(!repos.variants.contains_key("demo:latest"));
+            assert!(!repos.indexes.contains_key("demo:latest"));
+            assert!(!repos.descriptors.contains_key("demo:latest"));
+            assert_eq!(repos.tags.get("other:latest"), Some(&fixture_id("shared")));
+            assert_eq!(events, vec![("delete".into(), fixture_id("free")),
+                (if delete { "delete" } else { "untag" }.into(), fixture_id("parent"))]);
+        }
+    }
+
+    #[test]
+    fn removal_without_unreferenced_variants_does_not_read_containers() {
+        for delete in [false, true] {
+            for referenced in [false, true] {
+                let store = RemovalStore::new();
+                let path = store.0.join("image/repositories.json");
+                let mut repos: Repositories = util::read_json(&path).unwrap();
+                if referenced {
+                    repos.tags.insert("used:latest".into(), fixture_id("used"));
+                    repos.tags.insert("free:latest".into(), fixture_id("free"));
+                } else {
+                    repos.variants.clear();
+                }
+                util::write_json(&path, &repos).unwrap();
+                fs::write(store.0.join("containers"), b"must not be read").unwrap();
+                let mut events = Vec::new();
+                store.remove(delete, &mut events).unwrap();
+                assert!(store.exists("used"));
+                assert!(store.exists("free"));
+                assert!(store.exists("shared"));
+                assert_eq!(events.len(), 1);
+            }
+        }
+    }
+
+    #[test]
+    fn unreadable_repositories_cannot_authorize_image_removal() {
+        for delete in [false, true] {
+            let store = RemovalStore::new();
+            fs::write(store.0.join("image/repositories.json"), b"{broken repository").unwrap();
+            let before = store.snapshot();
+            let mut events = Vec::new();
+            let error = store.remove(delete, &mut events).unwrap_err();
+            assert!(error.downcast_ref::<crate::errdefs::StoreReadError>().is_some());
+            assert_eq!(store.snapshot(), before);
+            assert!(events.is_empty());
+        }
+    }
 
     #[test]
     fn platform_selection() {

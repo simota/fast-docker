@@ -172,7 +172,7 @@ pub fn create(c: &Container, name: &str, dir: Option<&str>, leave_running: bool)
     };
     util::write_json(&target.join("fdock-checkpoint.json"), &meta)?;
     if !leave_running {
-        crate::ops::wait_stopped(&c.id, std::time::Duration::from_secs(10));
+        crate::ops::wait_stopped(&c.id, std::time::Duration::from_secs(10))?;
     }
     crate::events::container("checkpoint", c, &[("checkpoint", name)]);
     Ok(())

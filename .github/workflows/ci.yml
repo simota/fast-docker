@@ -24,4 +24,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build
+      - name: Concurrent CLI and HTTP store integrity
+        run: sudo python3 tests/compat/store_consistency.py --binary target/debug/fdock --output "$RUNNER_TEMP/store-consistency.json"
       - run: sudo env FDOCK=target/debug/fdock DOCKER=docker IMAGE=alpine tests/compat/cli_api_parity.sh

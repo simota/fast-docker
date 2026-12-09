@@ -1128,8 +1128,8 @@ impl Builder<'_> {
             extra_hosts: self.opts.extra_hosts.iter().map(|h| h.replacen('=', ":", 1)).collect(),
             ..Default::default()
         };
-        let mut c = Container { id: id.clone(), name: format!("fdock-build-{}", &id[..12]), created: util::now_nanos(), spec, state: Default::default() };
-        c.save()?;
+        let mut c = Container { id: id.clone(), name: format!("fdock-build-{}", &id[..12]), created: util::now_nanos(), spec, ..Default::default() };
+        c.create()?;
         self.say(&format!(" ---> Running in {}", &id[..12]));
         let result = (|| -> Result<String> {
             let l = runtime::launch(&mut c)?;

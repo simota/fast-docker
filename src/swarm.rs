@@ -1280,7 +1280,7 @@ fn service_remove_local(key: &str) -> Result<()> {
                     if c.running() {
                         let _ = ops::stop(&c, c.spec.stop_timeout, None);
                     }
-                    if let Ok(c) = Container::load(&c.id) {
+                    if let Ok(c) = c.current() {
                         let _ = ops::remove(&c, true, false);
                     }
                 }
@@ -1922,7 +1922,7 @@ fn start_task(svc: &Value, task: &Value, state: &Value) -> Result<Container> {
         let _ = ops::remove(&c, true, false);
         return Err(e);
     }
-    Ok(Container::load(&c.id).unwrap_or(c))
+    c.current()
 }
 
 fn observe(t: &mut Value) -> bool {
