@@ -1,0 +1,38 @@
+{
+  "id": "A-47",
+  "commits": [
+    "08a175a"
+  ],
+  "source": "commit message (\"wait could report 137 for a container that had just exited\"); src/container.rs load reconcile",
+  "title": "wait could report 137 for a container that had just exited normally (state reconciled before the shim recorded the code)",
+  "contract": "Loading a record reconciles running/restarting to exited only when neither the init process nor the shim (monitor) is alive; while the shim lives, status and exit code stay as recorded, so wait reports the real exit code",
+  "status": "pbt",
+  "tests": [
+    "container::bug_pbt_g4b::a47_prop_load_leaves_exit_to_a_live_monitor",
+    "lifecycle::b10_prop_lifecycle_event_order_and_wait_codes"
+  ],
+  "examples": [
+    "container::bug_pbt_g4b::a47_example_wait_racing_exit_keeps_real_code",
+    "lifecycle::a47_example_wait_right_after_exit_reports_real_code"
+  ],
+  "mutants": [
+    {
+      "name": "a47_reconcile_ignores_monitor",
+      "kind": "revert",
+      "test": "container::bug_pbt_g4b::a47_prop_load_leaves_exit_to_a_live_monitor",
+      "edits": [
+        {
+          "file": "src/container.rs",
+          "old": "        let monitor_recording = c.state.monitor_pid > 0 && util::process_live(c.state.monitor_pid);\n",
+          "new": ""
+        },
+        {
+          "file": "src/container.rs",
+          "old": "&& !c.is_alive() && !monitor_recording {",
+          "new": "&& !c.is_alive() {"
+        }
+      ]
+    }
+  ],
+  "note": "The system property also checks every wait right after an exit, but the race window is narrow; the deterministic detection is the unit property with real live/dead/zombie processes (and a live process whose comm contains \") Z (\")."
+}

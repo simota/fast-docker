@@ -1,0 +1,31 @@
+{
+  "id": "F-34",
+  "commits": [
+    "63dd5bc"
+  ],
+  "source": "commit 63dd5bc; src/api.rs wait_condition and the wait route",
+  "title": "POST /containers/{id}/wait reported success on store failure",
+  "contract": "The wait response carries Error (StatusCode -1) when the record cannot be read; a gone record reports the recorded exit code (0 if none); a readable exited record its own code",
+  "status": "pbt",
+  "tests": [
+    "api::bug_pbt_g4b::f34_prop_api_wait_reports_store_failures_as_errors"
+  ],
+  "examples": [
+    "api::bug_pbt_g4b::f34_example_corrupt_state_streams_an_error"
+  ],
+  "mutants": [
+    {
+      "name": "f34_read_error_is_success",
+      "kind": "revert",
+      "test": "api::bug_pbt_g4b::f34_prop_api_wait_reports_store_failures_as_errors",
+      "edits": [
+        {
+          "file": "src/api.rs",
+          "old": "            Err(e) if e.downcast_ref::<crate::errdefs::ContainerLookupError>().is_some() => return Ok(ops::recorded_exit(&c.id).unwrap_or(0)),\n            Err(e) => return Err(e),",
+          "new": "            Err(_) => return Ok(ops::recorded_exit(&c.id).unwrap_or(0)),"
+        }
+      ]
+    }
+  ],
+  "note": "uses the fault generator in src/bug_pbt/store_faults_g4b.rs: exited record, removed record, config.json missing, corrupt/odd state.json, state.json as a directory, corrupt config.json, config ID mismatch, replaced incarnation; wait_condition runs with a connected socketpair as the client connection, and the response body is built as the route builds it."
+}

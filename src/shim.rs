@@ -756,3 +756,7 @@ fn monitor(c: &Container, l: &Launched, log: &mut LogWriter, attach: Option<Atta
 #[cfg(test)]
 #[path = "bug_pbt/shim_store.rs"]
 mod bug_pbt_store;
+
+#[cfg(test)]
+#[path = "bug_pbt/shim_g4b.rs"]
+mod bug_pbt_g4b;

@@ -3777,3 +3777,7 @@ mod tests {
         assert_eq!(compose_event(&bare, false), "2025-12-09 14:29:27.000000 container die abc");
     }
 }
+
+#[cfg(test)]
+#[path = "bug_pbt/compose_g4b.rs"]
+mod bug_pbt_g4b;

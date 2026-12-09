@@ -1,0 +1,31 @@
+{
+  "id": "A-44",
+  "commits": [
+    "08a175a"
+  ],
+  "source": "commit 08a175a hunk in src/security.rs resolve_user",
+  "title": "Numeric --user with no passwd entry ran with gid = uid instead of gid 0",
+  "contract": "runc user lookup: a uid without a passwd entry gets primary gid 0; a name or a uid with an entry takes the entry's gid; an explicit :group wins",
+  "status": "pbt",
+  "tests": [
+    "container_files::a44_prop_user_spec_resolves_like_runc"
+  ],
+  "examples": [
+    "container_files::a44_example_numeric_user_gid_0"
+  ],
+  "mutants": [
+    {
+      "name": "a44_gid_equals_uid",
+      "kind": "revert",
+      "test": "container_files::a44_prop_user_spec_resolves_like_runc",
+      "system": true,
+      "edits": [
+        {
+          "file": "src/security.rs",
+          "old": "        (None, Ok(n)) => (n, 0, \"/\".to_string(), String::new()),",
+          "new": "        (None, Ok(n)) => (n, n, \"/\".to_string(), String::new()),"
+        }
+      ]
+    }
+  ]
+}

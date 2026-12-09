@@ -1,0 +1,32 @@
+{
+  "id": "A-45",
+  "commits": [
+    "08a175a"
+  ],
+  "source": "commit 08a175a hunk in src/ops.rs merge_env; dockerd merge(userConf, imageConf)",
+  "title": "Env merge kept image order (overrides replaced in place) instead of user env first",
+  "contract": "dockerd: the user's Env in the user's order (bare KEY resolved from the client env, dropped if unset), followed by the image Env entries whose key the user did not set, in image order; a key's effective value is the user's last value",
+  "status": "pbt",
+  "tests": [
+    "ops::bug_pbt_g4b::a45_prop_user_env_first_then_unoverridden_image_env"
+  ],
+  "examples": [
+    "ops::bug_pbt_g4b::a45_example_override_moves_to_front"
+  ],
+  "mutants": [
+    {
+      "name": "a45_image_order_kept",
+      "kind": "revert",
+      "test": "ops::bug_pbt_g4b::a45_prop_user_env_first_then_unoverridden_image_env",
+      "edits": [
+        {
+          "file": "src/ops.rs",
+          "old": "    let mut out: Vec<String> = Vec::new();\n    for o in overrides {",
+          "new": "    let mut out: Vec<String> = base.to_vec();\n    for o in overrides {"
+        }
+      ],
+      "note": "pre-fix: out started as base.to_vec() and overrides replaced/appended in place (the base loop then adds nothing)"
+    }
+  ],
+  "note": "Docker keeps duplicate user keys verbatim while fdock collapses them (later wins in place); the property checks first-occurrence key order and the effective (last) value, which both satisfy. Image env with duplicate keys is not generated (fdock drops later duplicates; Docker keeps them) \u2014 not part of this bug."
+}

@@ -1298,3 +1298,7 @@ mod bug_pbt_store;
 #[cfg(test)]
 #[path = "bug_pbt/network.rs"]
 mod bug_pbt;
+
+#[cfg(test)]
+#[path = "bug_pbt/network_g4b.rs"]
+mod bug_pbt_g4b;

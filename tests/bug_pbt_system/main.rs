@@ -12,6 +12,8 @@ mod transfer_g6b;
 mod network;
 mod compose_g8;
 mod plugins_g8;
+mod container_files;
+mod lifecycle;
 
 #[test]
 #[ignore = "system: needs root and cgroup2 (scripts/bug_pbt_system.sh)"]

@@ -1556,3 +1556,7 @@ mod tests {
 #[cfg(test)]
 #[path = "bug_pbt/transfer_g6b.rs"]
 pub(crate) mod bug_pbt_g6b;
+
+#[cfg(test)]
+#[path = "bug_pbt/transfer_g4b.rs"]
+mod bug_pbt_g4b;

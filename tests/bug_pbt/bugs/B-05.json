@@ -1,0 +1,55 @@
+{
+  "id": "B-05",
+  "commits": [
+    "f25878f"
+  ],
+  "source": "commit message; src/runtime.rs write_etc_files and src/network.rs hosts_file",
+  "title": "/etc/hosts link entries came after the container's own line, with names as \"alias name id\"",
+  "contract": "Docker 29 /etc/hosts: preamble, --add-host entries, then one \"IP\\talias ID12 name\" line per link, then the container's own address lines",
+  "status": "pbt",
+  "tests": [
+    "network::bug_pbt_g4b::b05_prop_hosts_file_layout",
+    "container_files::b05_prop_generated_etc_files_match_docker"
+  ],
+  "examples": [
+    "network::bug_pbt_g4b::b05_example_link_before_own_line"
+  ],
+  "mutants": [
+    {
+      "name": "b05_links_after_own_lines",
+      "kind": "revert",
+      "test": "network::bug_pbt_g4b::b05_prop_hosts_file_layout",
+      "edits": [
+        {
+          "file": "src/network.rs",
+          "old": "    s.push_str(links);\n    let names",
+          "new": "    let names"
+        },
+        {
+          "file": "src/network.rs",
+          "old": "            s.push_str(&format!(\"{}\\t{}\\n\", e.ipv6, names));\n        }\n    }\n    s\n}",
+          "new": "            s.push_str(&format!(\"{}\\t{}\\n\", e.ipv6, names));\n        }\n    }\n    s.push_str(links);\n    s\n}"
+        }
+      ],
+      "note": "pre-fix: hosts_file(c, own) and the link lines appended after it"
+    },
+    {
+      "name": "b05_old_link_lines",
+      "kind": "revert",
+      "test": "container_files::b05_prop_generated_etc_files_match_docker",
+      "system": true,
+      "edits": [
+        {
+          "file": "src/runtime.rs",
+          "old": "links.push_str(&format!(\"{}\\t{} {} {}\\n\", ip, alias, &o.id[..12], o.name));",
+          "new": "links.push_str(&format!(\"{}\\t{} {} {}\\n\", ip, alias, o.name, &o.id[..12]));"
+        },
+        {
+          "file": "src/runtime.rs",
+          "old": "        network::hosts_file(c, own, &links)\n",
+          "new": "        network::hosts_file(c, own, \"\") + &links\n"
+        }
+      ]
+    }
+  ]
+}

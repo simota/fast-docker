@@ -2556,3 +2556,7 @@ mod bug_pbt;
 #[cfg(test)]
 #[path = "bug_pbt/api_g8.rs"]
 mod bug_pbt_g8;
+
+#[cfg(test)]
+#[path = "bug_pbt/api_g4b.rs"]
+mod bug_pbt_g4b;
