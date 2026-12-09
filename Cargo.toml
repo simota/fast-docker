@@ -23,6 +23,7 @@ sha2 = "0.10"
 hex = "0.4"
 flate2 = "1"
 tar = "0.4"
+xattr = "1.7"
 zstd = { version = "0.13", default-features = false }
 ureq = { version = "2", default-features = false, features = ["tls", "json"] }
 base64 = "0.22"
