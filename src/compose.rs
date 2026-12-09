@@ -872,6 +872,24 @@ impl Project {
         Ok(out)
     }
 
+    /// `order` (dependencies first, as from `order`) split into levels: a
+    /// service is one level above the highest of its dependencies in `order`.
+    /// Services in one level do not depend on each other, so they can be
+    /// handled concurrently, level by level (in reverse to stop).
+    fn levels(&self, order: &[String]) -> Vec<Vec<String>> {
+        let mut level: HashMap<&str, usize> = HashMap::new();
+        let mut out: Vec<Vec<String>> = Vec::new();
+        for s in order {
+            let l = self.deps(s).iter().filter_map(|(d, ..)| level.get(d.as_str()).map(|x| x + 1)).max().unwrap_or(0);
+            level.insert(s, l);
+            if out.len() <= l {
+                out.resize(l + 1, Vec::new());
+            }
+            out[l].push(s.clone());
+        }
+        out
+    }
+
     fn scale(&self, name: &str, overrides: &HashMap<String, usize>) -> usize {
         if let Some(n) = overrides.get(name) {
             return *n;
@@ -2388,16 +2406,22 @@ fn run(a: ComposeArgs) -> Result<i32> {
         }
         ComposeCmd::Stop { timeout, services } => {
             let order = c.p.select(&services, false)?;
-            for s in order.iter().rev() {
-                let ctrs: Vec<Ctr> = c.service_containers(s, false)?;
+            for level in c.p.levels(&order).iter().rev() {
+                let mut ctrs: Vec<Ctr> = Vec::new();
+                for s in level {
+                    ctrs.extend(c.service_containers(s, false)?);
+                }
                 c.for_each_parallel(ctrs, |c, ct| c.stop_container(ct, timeout))?;
             }
             Ok(0)
         }
         ComposeCmd::Restart { timeout, no_deps: _, services } => {
             let order = c.p.select(&services, false)?;
-            for s in &order {
-                let ctrs: Vec<Ctr> = c.service_containers(s, true)?;
+            for level in c.p.levels(&order) {
+                let mut ctrs: Vec<Ctr> = Vec::new();
+                for s in &level {
+                    ctrs.extend(c.service_containers(s, true)?);
+                }
                 c.for_each_parallel(ctrs, |c, ct| {
                     c.progress("Container", &ct.name, "Restarting");
                     let t = timeout.map(|t| format!("?t={}", t)).unwrap_or_default();
@@ -2671,7 +2695,7 @@ fn cmd_down(c: &Compose, volumes: bool, rmi: Option<&str>, remove_orphans: bool,
         eprintln!("WARN[0000] Found orphan containers ([{}]) for this project. If you removed or renamed this service in your compose file, you can run this command with the --remove-orphans flag to clean it up. ", orphans.iter().map(|x| x.name.clone()).collect::<Vec<_>>().join(" "));
     }
     let order = c.p.order(&c.p.services().keys().cloned().collect())?;
-    let mut groups: Vec<Vec<Ctr>> = order.iter().rev().map(|s| targets.iter().filter(|x| &x.service == s).cloned().collect()).collect();
+    let mut groups: Vec<Vec<Ctr>> = c.p.levels(&order).iter().rev().map(|l| targets.iter().filter(|x| l.contains(&x.service)).cloned().collect()).collect();
     groups.push(targets.iter().filter(|x| !known.contains(&x.service)).cloned().collect());
     for g in groups {
         c.for_each_parallel(g, |c, ct| {
@@ -3010,6 +3034,26 @@ mod tests {
     #[test]
     fn command_strings_split_like_a_shell() {
         assert_eq!(shell_split(r#"sh -c "echo hi; sleep 1" 'a b' c\ d"#).unwrap(), vec!["sh", "-c", "echo hi; sleep 1", "a b", "c d"]);
+    }
+
+    #[test]
+    fn levels_keep_dependencies_in_earlier_levels() {
+        let yaml = "services:\n  db: {image: x}\n  cache: {image: x}\n  api: {image: x, depends_on: [db, cache]}\n  web: {image: x, depends_on: {api: {condition: service_healthy}}}\n  side: {image: x, network_mode: \"service:db\"}\n  lone: {image: x}\n";
+        let doc: Value = serde_yaml::from_str(yaml).unwrap();
+        let p = Project { name: "p".into(), dir: PathBuf::from("."), files: vec![], env: BTreeMap::new(), doc, profiles: vec![] };
+        let all: BTreeSet<String> = p.services().keys().cloned().collect();
+        let order = p.order(&all).unwrap();
+        let levels = p.levels(&order);
+        assert_eq!(levels, vec![vec!["cache", "db", "lone"], vec!["api", "side"], vec!["web"]]);
+        // Every dependency is in an earlier level; a subset ignores services outside it.
+        let at = |s: &str| levels.iter().position(|l| l.iter().any(|x| x == s)).unwrap();
+        for s in &order {
+            for (d, ..) in p.deps(s) {
+                assert!(at(&d) < at(s), "{} before {}", d, s);
+            }
+        }
+        let sub: BTreeSet<String> = ["web".to_string(), "db".to_string()].into();
+        assert_eq!(p.levels(&p.order(&sub).unwrap()), vec![vec!["db", "web"]]);
     }
 
     #[test]
