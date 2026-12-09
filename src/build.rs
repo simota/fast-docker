@@ -688,7 +688,12 @@ pub fn cache_records() -> Vec<serde_json::Value> {
     for e in rd.flatten() {
         let Ok(cfg) = util::read_json::<ImageConfig>(&e.path()) else { continue };
         let name = e.file_name().to_string_lossy().to_string();
-        let modified = e.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos() as i128).unwrap_or(0);
+        let md = e.metadata().ok();
+        let nanos = |t: Option<std::time::SystemTime>| t.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos() as i128);
+        // mtime is refreshed on every cache hit; the birth time (where the
+        // filesystem keeps one) is the creation.
+        let modified = nanos(md.as_ref().and_then(|m| m.modified().ok())).unwrap_or(0);
+        let created = nanos(md.as_ref().and_then(|m| m.created().ok())).unwrap_or(modified);
         let last = cfg.history.last();
         let size = match (last, cfg.rootfs.diff_ids.last()) {
             (Some(h), Some(d)) if !h.empty_layer => image::layer_size(d),
@@ -701,7 +706,7 @@ pub fn cache_records() -> Vec<serde_json::Value> {
             "InUse": false,
             "Shared": false,
             "Size": size,
-            "CreatedAt": util::rfc3339(modified),
+            "CreatedAt": util::rfc3339(created),
             "LastUsedAt": util::rfc3339(modified),
             "UsageCount": 1,
         }));
@@ -726,6 +731,9 @@ pub struct CachePrune {
     pub none: bool,
     /// Keep this many bytes, deleting the least recently used records first.
     pub keep_storage: u64,
+    /// `(key, value)` conditions that must all hold (BuildKit filter
+    /// expressions): `id` prefix, `type` equality, `description` substring.
+    pub all_of: Vec<(String, String)>,
 }
 
 /// Filter keys moby accepts for build cache pruning.
@@ -740,7 +748,7 @@ impl CachePrune {
             .map(|u| crate::events::parse_time(u).ok_or_else(|| crate::errdefs::invalid_parameter(format!("invalid filter 'until={}'", u))))
             .transpose()?;
         let none = f.bool_value("inuse")? == Some(true) || f.bool_value("shared")? == Some(true) || f.bool_value("private")? == Some(false) || !f.values("parent").is_empty();
-        Ok(CachePrune { until, ids: f.values("id").to_vec(), types: f.values("type").to_vec(), descriptions: f.values("description").to_vec(), none, keep_storage })
+        Ok(CachePrune { until, ids: f.values("id").to_vec(), types: f.values("type").to_vec(), descriptions: f.values("description").to_vec(), none, keep_storage, all_of: Vec::new() })
     }
 
     /// Whether a [`cache_records`] entry is selected by the filters (the
@@ -759,6 +767,12 @@ impl CachePrune {
             && (self.ids.is_empty() || self.ids.iter().any(|i| name.starts_with(i.as_str())))
             && (self.types.is_empty() || self.types.contains(&s("Type")))
             && (self.descriptions.is_empty() || self.descriptions.iter().any(|d| s("Description").contains(d.as_str())))
+            && self.all_of.iter().all(|(k, v)| match k.as_str() {
+                "id" => name.starts_with(v.as_str()),
+                "type" => s("Type") == *v,
+                "description" => s("Description").contains(v.as_str()),
+                _ => false,
+            })
     }
 }
 
@@ -1014,8 +1028,12 @@ impl Builder<'_> {
         if self.opts.no_cache {
             return None;
         }
-        let cfg: ImageConfig = util::read_json(&self.cache_dir.join(key)).ok()?;
+        let path = self.cache_dir.join(key);
+        let cfg: ImageConfig = util::read_json(&path).ok()?;
         if cfg.rootfs.diff_ids.iter().all(|d| image::layer_dir(d).exists() && image::recover_layer_blob(d).unwrap_or(false)) {
+            // The record's mtime is its last use: age and size-budget pruning
+            // must see a hit as recent.
+            let _ = fs::File::options().write(true).open(&path).and_then(|f| f.set_modified(std::time::SystemTime::now()));
             Some(cfg)
         } else {
             None

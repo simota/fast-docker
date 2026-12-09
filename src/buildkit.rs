@@ -236,6 +236,7 @@ fn buildkit_version() -> Vec<u8> {
 /// cache record is ever in use.
 fn prune_request(req: &[u8]) -> Result<build::CachePrune> {
     let mut f = crate::filters::Filters::default();
+    let mut all_of = Vec::new();
     let mut keep_duration = 0i64;
     let mut keep_bytes = 0u64;
     let mut r = proto::Reader::new(req);
@@ -247,8 +248,14 @@ fn prune_request(req: &[u8]) -> Result<build::CachePrune> {
                     if op == "!=" {
                         return Err(crate::errdefs::invalid_parameter(format!("unsupported prune filter {:?}", cond)));
                     }
-                    if k != "until" {
-                        f.add(k.trim(), val.trim());
+                    let k = k.trim();
+                    match k {
+                        "until" => {}
+                        // Conditions in one expression all hold: keep them
+                        // apart from `Filters`, whose values of a key are
+                        // alternatives.
+                        "id" | "type" | "description" => all_of.push((k.to_string(), val.trim().to_string())),
+                        _ => f.add(k, val.trim()),
                     }
                 }
             }
@@ -258,6 +265,7 @@ fn prune_request(req: &[u8]) -> Result<build::CachePrune> {
         }
     }
     let mut p = build::CachePrune::from_filters(&f, keep_bytes)?;
+    p.all_of = all_of;
     if keep_duration > 0 {
         p.until = Some(util::now_nanos() - keep_duration as i128);
     }
@@ -1425,4 +1433,24 @@ pub fn serve_session(id: &str, r: Box<dyn Read + Send>, w: UnixStream) -> Result
     let res = h2::run_client(&conn, r);
     sessions().remove(id);
     res
+}
+
+#[cfg(test)]
+mod prune_request_tests {
+    use super::*;
+
+    #[test]
+    fn conditions_in_one_expression_all_hold() {
+        let req = Writer::new().str(1, "description~=compile,description~=release").done();
+        let p = prune_request(&req).unwrap();
+        let rec = |d: &str| serde_json::json!({"ID": "abc", "Type": "regular", "Description": d, "LastUsedAt": "2026-01-01T00:00:00Z"});
+        assert!(p.matches(&rec("compile release build")));
+        assert!(!p.matches(&rec("compile debug")));
+        assert!(!p.matches(&rec("release only")));
+        let req = Writer::new().str(1, "id~=ab,type==regular").done();
+        let p = prune_request(&req).unwrap();
+        assert!(p.matches(&rec("x")));
+        assert!(!prune_request(&Writer::new().str(1, "id~=zz").done()).unwrap().matches(&rec("x")));
+        assert!(prune_request(&Writer::new().str(1, "type!=regular").done()).is_err());
+    }
 }

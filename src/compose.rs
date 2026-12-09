@@ -2910,13 +2910,22 @@ fn cmd_cp(c: &Compose, all: bool, follow: bool, index: Option<usize>, source: &s
             v
         }
     };
+    // A tar stream on stdin can be read once: spool it so every replica
+    // gets the whole archive.
+    let spool = if !from_service && src_path == "-" && targets.len() > 1 {
+        let tmp = crate::transfer::tempfile_path::TempPath::new()?;
+        std::io::copy(&mut std::io::stdin().lock(), &mut std::fs::File::create(tmp.path())?).context("read archive from stdin")?;
+        Some(tmp)
+    } else {
+        None
+    };
     for ct in targets {
         let (src, dst) = if from_service { (format!("{}:{}", ct.name, src_path), dst_path.to_string()) } else { (src_path.to_string(), format!("{}:{}", ct.name, dst_path)) };
         let msg = format!("{} to {}", src, dst);
         if dst != "-" {
             c.progress("", &ct.name, &format!("Copying {}", msg));
         }
-        crate::transfer::cp_with(&src, &dst, follow).with_context(|| format!("copy {}", msg))?;
+        crate::transfer::cp_with_input(&src, &dst, follow, spool.as_ref().map(|t| t.path())).with_context(|| format!("copy {}", msg))?;
         if dst != "-" {
             c.progress("", &ct.name, &format!("Copied {}", msg));
         }

@@ -414,6 +414,12 @@ fn resolve_in_root(root: &Path, p: &str, follow: bool) -> (PathBuf, std::ffi::Os
 /// `docker cp`: between a container (`NAME:PATH`) and the host, or a tar
 /// stream (`-`). `follow` is `-L`: copy what a symlink source points to.
 pub fn cp_with(src: &str, dst: &str, follow: bool) -> Result<()> {
+    cp_with_input(src, dst, follow, None)
+}
+
+/// [`cp_with`] where a `-` source reads the tar stream from `input` (a file)
+/// instead of stdin, so one archive can be copied into several containers.
+pub fn cp_with_input(src: &str, dst: &str, follow: bool, input: Option<&Path>) -> Result<()> {
     match (split_container_path(src), split_container_path(dst)) {
         (Some((cname, cpath_s)), None) => {
             let c = container::find(cname)?;
@@ -443,6 +449,7 @@ pub fn cp_with(src: &str, dst: &str, follow: bool) -> Result<()> {
         (None, Some((cname, cpath_s))) => {
             let c = container::find(cname)?;
             // Resolve the host side before `with_rootfs`, which may change directory.
+            let input = input.map(Path::to_path_buf);
             let source = if src == "-" {
                 None
             } else {
@@ -455,7 +462,10 @@ pub fn cp_with(src: &str, dst: &str, follow: bool) -> Result<()> {
             with_rootfs(&c, move |root| {
                 let p = mounts::secure_join(root, &cpath_s);
                 match &source {
-                    None => image::unpack_tar(io::stdin(), &p),
+                    None => match &input {
+                        Some(f) => image::unpack_tar(fs::File::open(f)?, &p),
+                        None => image::unpack_tar(io::stdin(), &p),
+                    },
                     Some((from, name)) => copy_into(from, name, &p),
                 }
             })
