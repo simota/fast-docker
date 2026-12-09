@@ -285,7 +285,7 @@ pub fn create(opts: CreateOpts, err: &mut dyn Write) -> Result<Container> {
         None => container::generate_name(),
     };
     let _lock = util::lock_file(&container::containers_root().join(".names.lock"))?;
-    if let Some(other) = container::list_all()?.into_iter().find(|c| c.name == name) {
+    if let Some(other) = container::name_holder(&name)? {
         bail!(
             "Conflict. The container name \"/{}\" is already in use by container \"{}\". You have to remove (or rename) that container to be able to reuse that name.",
             name,
@@ -670,8 +670,8 @@ pub fn rename(c: &Container, new_name: &str) -> Result<()> {
     }
     container::validate_name(new_name).map_err(|e| anyhow!("Error when allocating new name: {}", e))?;
     let _l = util::lock_file(&container::containers_root().join(".names.lock"))?;
-    if container::list_all()?.iter().any(|o| o.name == new_name) {
-        let holder = container::list_all()?.into_iter().find(|o| o.name == new_name).map(|o| o.id).unwrap_or_default();
+    if let Some(holder) = container::name_holder(new_name)? {
+        let holder = holder.id;
         bail!("Error when allocating new name: Conflict. The container name \"/{}\" is already in use by container \"{}\". You have to remove (or rename) that container to be able to reuse that name.", new_name, holder);
     }
     let old = c.name.clone();

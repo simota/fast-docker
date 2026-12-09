@@ -407,16 +407,76 @@ pub fn list_all() -> Result<Vec<Container>> {
 }
 
 pub fn list_all_in(root: &Path) -> Result<Vec<Container>> {
-    let mut out = Vec::new();
-    if let Ok(rd) = fs::read_dir(root) {
-        for e in rd.flatten() {
-            if let Ok(c) = Container::load_in(root, &e.file_name().to_string_lossy()) {
-                out.push(c);
-            }
-        }
-    }
+    let mut out = load_many(&dir_entries(root), |n| Container::load_in(root, n).ok());
     out.sort_by_key(|c| std::cmp::Reverse(c.created));
     Ok(out)
+}
+
+/// The containers that may be running or restarting, ordered like
+/// [`list_all`]: every container whose status after loading is "running" or
+/// "restarting" is included (loading only ever downgrades those to
+/// "exited"), and others may be. Reads only `state.json` of the rest, so it
+/// costs one small file per stopped container instead of two.
+pub fn list_active() -> Result<Vec<Container>> {
+    list_active_in(&containers_root())
+}
+
+pub fn list_active_in(root: &Path) -> Result<Vec<Container>> {
+    let mut out = load_many(&dir_entries(root), |n| {
+        let st: State = util::read_json(&root.join(n).join("state.json")).ok()?;
+        if st.status != "running" && st.status != "restarting" {
+            return None;
+        }
+        Container::load_in(root, n).ok()
+    });
+    out.sort_by_key(|c| std::cmp::Reverse(c.created));
+    Ok(out)
+}
+
+fn dir_entries(root: &Path) -> Vec<String> {
+    match fs::read_dir(root) {
+        Ok(rd) => rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Applies `load` to every entry (dropping `None`s, keeping entry order),
+/// on several threads for large stores. The threads are joined before
+/// returning, so callers stay single-threaded.
+fn load_many(names: &[String], load_one: impl Fn(&str) -> Option<Container> + Sync) -> Vec<Container> {
+    const PER_THREAD: usize = 256;
+    const MAX_THREADS: usize = 8;
+    let load_one = &load_one;
+    let load = move |part: &[String]| part.iter().filter_map(|n| load_one(n)).collect::<Vec<_>>();
+    let cpus = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
+    let threads = (names.len() / PER_THREAD).min(cpus).min(MAX_THREADS);
+    if threads < 2 {
+        return load(names);
+    }
+    let chunk = names.len().div_ceil(threads);
+    std::thread::scope(|s| {
+        let mut handles = Vec::new();
+        let mut parts = names.chunks(chunk);
+        let first = parts.next().unwrap_or_default();
+        for part in parts {
+            match std::thread::Builder::new().spawn_scoped(s, move || load(part)) {
+                Ok(h) => handles.push(Ok(h)),
+                // No thread available (e.g. a pids limit): load it here.
+                Err(_) => handles.push(Err(part)),
+            }
+        }
+        let mut out = load(first);
+        for h in handles {
+            match h {
+                Ok(h) => match h.join() {
+                    Ok(v) => out.extend(v),
+                    Err(p) => std::panic::resume_unwind(p),
+                },
+                Err(part) => out.extend(load(part)),
+            }
+        }
+        out
+    })
 }
 
 /// Resolves a container reference the way Docker does: an exact ID or name
@@ -652,8 +712,45 @@ const NOUNS: &[&str] = &[
     "hypatia", "kepler", "newton", "pascal", "ramanujan", "tesla", "wozniak", "yalow", "bohr",
 ];
 
+/// The newest container whose name is `name` (what `list_all().find(name)`
+/// returns), loading only the containers the name index lists for it.
+/// Scans every container when the index is unavailable or cannot hold the
+/// name.
+pub fn name_holder(name: &str) -> Result<Option<Container>> {
+    name_holder_in(&containers_root(), name)
+}
+
+pub fn name_holder_in(root: &Path, name: &str) -> Result<Option<Container>> {
+    if !index::path_safe(name) || !index::ensure(root) {
+        return Ok(list_all_in(root)?.into_iter().find(|c| c.name == name));
+    }
+    let mut best: Option<Container> = None;
+    for id in index::list(&index::name_dir(root, name)) {
+        if let Ok(c) = Container::load_in(root, &id) {
+            if c.name == name && best.as_ref().is_none_or(|b| c.created > b.created) {
+                best = Some(c);
+            }
+        }
+    }
+    Ok(best)
+}
+
+/// Whether `id` is a stored container that counts as holding its network
+/// leases: running, or created and not yet started. Loads only that
+/// container (same answer as searching `list_all` for it, by I1: a
+/// container's directory is named after its ID).
+pub fn holds_leases(id: &str) -> bool {
+    if !index::path_safe(id) {
+        return false;
+    }
+    match Container::load(id) {
+        Ok(c) => c.id == id && (c.is_alive() || c.state.status == "created"),
+        Err(_) => false,
+    }
+}
+
 pub fn generate_name() -> String {
-    let all = list_all().unwrap_or_default();
+    let root = containers_root();
     for attempt in 0..100 {
         let id = util::random_id();
         let b = hex::decode(&id[..8]).unwrap_or_default();
@@ -664,7 +761,7 @@ pub fn generate_name() -> String {
         } else {
             format!("{}_{}{}", a, n, b[2] % 10)
         };
-        if !all.iter().any(|c| c.name == name) {
+        if !matches!(name_holder_in(&root, &name), Ok(Some(_))) {
             return name;
         }
     }
@@ -893,6 +990,9 @@ mod lookup_tests {
                     for k in w.keys() {
                         let fast = outcome(find_in(&w.root, &k));
                         prop_assert_eq!(&fast, &outcome(find_among(&all, &k)), "key {:?} after {:?}", k, op);
+                        // Name conflict checks (create/rename) must see exactly what a scan sees.
+                        let holder = name_holder_in(&w.root, &k).unwrap().map(|c| c.id);
+                        prop_assert_eq!(holder, all.iter().find(|c| c.name == k).map(|c| c.id.clone()), "holder {:?} after {:?}", k, op);
                     }
                 }
             }
@@ -903,6 +1003,49 @@ mod lookup_tests {
             }
             let _ = fs::remove_dir_all(&dir);
         }
+    }
+
+    #[test]
+    fn list_active_keeps_every_running_or_restarting_container() {
+        let dir = std::env::temp_dir().join(format!("fdock-active-{}", util::random_id()));
+        let root = dir.join("containers");
+        let me = std::process::id() as i32;
+        let my_start = util::process_start_time(me).unwrap();
+        // Enough containers for the threaded loader; every state kind repeats.
+        for i in 0..1100u64 {
+            let c = Container { id: hex_id("", 2 * i + 1), name: format!("c{}", i), created: (i as i128 * 7919) % 1000, ..Default::default() };
+            c.save_in(&root).unwrap();
+            let mut st = State::default();
+            match i % 7 {
+                0 => {
+                    st.status = "running".into();
+                    st.pid = me;
+                    st.pid_start = my_start;
+                }
+                1 => st.status = "running".into(), // dead pid: loads as exited
+                2 => {
+                    // A live monitor keeps it "restarting"; the next one is downgraded.
+                    st.status = "restarting".into();
+                    st.monitor_pid = if i % 2 == 0 { me } else { 0 };
+                }
+                3 => st.status = "exited".into(),
+                4 => st.status = "created".into(),
+                5 => continue, // no state.json
+                _ => {
+                    st.status = "running".into();
+                    st.pid = me;
+                    st.pid_start = my_start;
+                    st.paused = true;
+                }
+            }
+            util::write_json(&root.join(&c.id).join("state.json"), &st).unwrap();
+        }
+        fs::create_dir_all(root.join("junkdir")).unwrap();
+        let shown = |l: Vec<Container>| l.into_iter().filter(|c| c.running() || c.state.status == "restarting").map(|c| c.id).collect::<Vec<_>>();
+        let want = shown(list_all_in(&root).unwrap());
+        assert!(want.len() > 350, "{}", want.len());
+        assert_eq!(shown(list_active_in(&root).unwrap()), want);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

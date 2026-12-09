@@ -607,12 +607,12 @@ pub fn allocate(n: &Network, cid: &str, req4: Option<Ipv4Addr>, req6: Option<Ipv
     }
     let _l = net_lock()?;
     let mut leases: BTreeMap<String, String> = util::read_json(&leases_path(n)).unwrap_or_default();
-    let live: Vec<String> = container::list_all()?
-        .into_iter()
-        .filter(|c| c.is_alive() || c.state.status == "created" || c.id == cid)
-        .map(|c| c.id)
-        .collect();
-    leases.retain(|_, v| (live.contains(v) || crate::swarm::lease_owner_live(v)) && v != cid);
+    // Drop leases whose owner is gone. Only the owners are loaded (O(leases),
+    // not O(stored containers)); an owner with several leases is checked once.
+    let mut live: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
+    leases.retain(|_, v| {
+        v != cid && *live.entry(v.clone()).or_insert_with(|| container::holds_leases(v) || crate::swarm::lease_owner_live(v))
+    });
     let (base, len) = n.prefix();
     let base = u32::from(base);
     let size = 1u32 << (32 - len as u32);

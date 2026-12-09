@@ -581,7 +581,7 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
         ("GET", ["containers", "json"]) => {
             let all = req.qbool("all");
             let filter = filters::ContainerFilter::compile(Filters::from_query(req.q("filters"))?)?;
-            let list: Vec<Value> = container::list_all()?
+            let list: Vec<Value> = if all { container::list_all()? } else { container::list_active()? }
                 .iter()
                 .filter(|c| !crate::managed::is_internal(c))
                 .filter(|c| all || c.running() || c.state.status == "restarting")

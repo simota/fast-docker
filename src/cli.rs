@@ -1282,33 +1282,41 @@ fn each<F: FnMut(&Container) -> Result<()>>(names: &[String], mut f: F) -> Resul
     Ok(code)
 }
 
-fn ps_row(c: &Container, no_trunc: bool) -> Value {
-    let cmd = c.command_line();
-    let cmd = if !no_trunc && cmd.chars().count() > 20 {
-        format!("{}…", cmd.chars().take(19).collect::<String>())
-    } else {
-        cmd
+/// One `ps` row. `want`: the only fields the format reads (from
+/// [`format::plain_fields`]); `None` builds every field. Fields not wanted
+/// are left out, which also skips `Size` (a walk of the writable layer).
+fn ps_row(c: &Container, no_trunc: bool, want: Option<&[String]>) -> Value {
+    let field = |k: &str| want.is_none_or(|w| w.iter().any(|x| x == k));
+    let mut m = serde_json::Map::new();
+    let mut put = |k: &str, v: &dyn Fn() -> Value| {
+        if field(k) {
+            m.insert(k.to_string(), v());
+        }
     };
-    let created = util::rfc3339(c.created);
-    let created_at = format!("{} {} +0000 UTC", &created[..10], &created[11..19]);
-    let labels = c.spec.labels.iter().map(|(k, v)| format!("{}={}", k, v)).collect::<Vec<_>>().join(",");
-    let state = if c.running() && c.state.paused { "paused".to_string() } else { c.state.status.clone() };
-    json!({
-        "ID": if no_trunc { c.id.clone() } else { c.id[..12].to_string() },
-        "Image": c.spec.image,
-        "Command": format!("\"{}\"", cmd),
-        "CreatedAt": created_at,
-        "RunningFor": util::ago(c.created),
-        "Ports": c.ports_string(),
-        "Status": c.status_string(),
-        "State": state,
-        "Size": util::human_size(util::dir_size(&c.upper())),
-        "Names": c.name,
-        "Labels": labels,
-        "Mounts": c.spec.mounts.iter().map(|m| if m.kind == "volume" { m.name[..m.name.len().min(15)].to_string() } else { m.source.clone() }).collect::<Vec<_>>().join(","),
-        "Networks": c.network_names().join(","),
-        "LocalVolumes": c.spec.mounts.iter().filter(|m| m.kind == "volume").count().to_string(),
-    })
+    put("ID", &|| Value::from(if no_trunc { c.id.clone() } else { c.id[..12].to_string() }));
+    put("Image", &|| Value::from(c.spec.image.clone()));
+    put("Command", &|| {
+        let cmd = c.command_line();
+        let cmd = if !no_trunc && cmd.chars().count() > 20 { format!("{}…", cmd.chars().take(19).collect::<String>()) } else { cmd };
+        Value::from(format!("\"{}\"", cmd))
+    });
+    put("CreatedAt", &|| {
+        let created = util::rfc3339(c.created);
+        Value::from(format!("{} {} +0000 UTC", &created[..10], &created[11..19]))
+    });
+    put("RunningFor", &|| Value::from(util::ago(c.created)));
+    put("Ports", &|| Value::from(c.ports_string()));
+    put("Status", &|| Value::from(c.status_string()));
+    put("State", &|| Value::from(if c.running() && c.state.paused { "paused".to_string() } else { c.state.status.clone() }));
+    put("Size", &|| Value::from(util::human_size(util::dir_size(&c.upper()))));
+    put("Names", &|| Value::from(c.name.clone()));
+    put("Labels", &|| Value::from(c.spec.labels.iter().map(|(k, v)| format!("{}={}", k, v)).collect::<Vec<_>>().join(",")));
+    put("Mounts", &|| {
+        Value::from(c.spec.mounts.iter().map(|m| if m.kind == "volume" { m.name[..m.name.len().min(15)].to_string() } else { m.source.clone() }).collect::<Vec<_>>().join(","))
+    });
+    put("Networks", &|| Value::from(c.network_names().join(",")));
+    put("LocalVolumes", &|| Value::from(c.spec.mounts.iter().filter(|m| m.kind == "volume").count().to_string()));
+    Value::Object(m)
 }
 
 const PS_HEADERS: [(&str, &str); 14] = [
@@ -1331,10 +1339,11 @@ const PS_HEADERS: [(&str, &str); 14] = [
 #[allow(clippy::too_many_arguments)]
 fn cmd_ps(all: bool, quiet: bool, no_trunc: bool, latest: bool, last: Option<usize>, size: bool, filter: Vec<String>, fmt: Option<String>) -> Result<i32> {
     let filter = filters::ContainerFilter::compile(filters::Filters::from_cli(&filter)?)?;
-    let mut list: Vec<Container> = container::list_all()?
+    let every = all || latest || last.is_some();
+    let mut list: Vec<Container> = if every { container::list_all()? } else { container::list_active()? }
         .into_iter()
         .filter(|c| !crate::managed::is_internal(c))
-        .filter(|c| all || latest || last.is_some() || c.running() || c.state.status == "restarting")
+        .filter(|c| every || c.running() || c.state.status == "restarting")
         .filter(|c| filter.matches(c))
         .collect();
     if latest {
@@ -1344,12 +1353,14 @@ fn cmd_ps(all: bool, quiet: bool, no_trunc: bool, latest: bool, last: Option<usi
         list.truncate(n);
     }
     if quiet {
+        let mut s = String::new();
         for c in &list {
-            println!("{}", if no_trunc { &c.id[..] } else { c.short_id() });
+            s.push_str(if no_trunc { &c.id[..] } else { c.short_id() });
+            s.push('\n');
         }
+        print!("{}", s);
         return Ok(0);
     }
-    let rows: Vec<Value> = list.iter().map(|c| ps_row(c, no_trunc)).collect();
     let default = if size {
         "table {{.ID}}\t{{.Image}}\t{{.Command}}\t{{.RunningFor}}\t{{.Status}}\t{{.Ports}}\t{{.Names}}\t{{.Size}}"
     } else {
@@ -1357,6 +1368,8 @@ fn cmd_ps(all: bool, quiet: bool, no_trunc: bool, latest: bool, last: Option<usi
     };
     let f = fmt.unwrap_or_else(|| default.to_string());
     let f = if f == "table" { default.to_string() } else { f };
+    let want = format::plain_fields(&f);
+    let rows: Vec<Value> = list.iter().map(|c| ps_row(c, no_trunc, want.as_deref())).collect();
     print!("{}", format::render_list(&f, &rows, &PS_HEADERS)?);
     Ok(0)
 }

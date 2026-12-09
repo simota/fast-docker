@@ -182,14 +182,15 @@ fn parse_list(items: &[(bool, String, usize)], pos: &mut usize) -> Result<(Vec<N
 }
 
 fn lookup(v: &Value, path: &str) -> Value {
-    let mut cur = v.clone();
+    const NULL: Value = Value::Null;
+    let mut cur = v;
     for part in path.split('.').filter(|p| !p.is_empty()) {
-        cur = match &cur {
-            Value::Object(m) => m.get(part).cloned().unwrap_or(Value::Null),
-            _ => Value::Null,
+        cur = match cur {
+            Value::Object(m) => m.get(part).unwrap_or(&NULL),
+            _ => &NULL,
         };
     }
-    cur
+    cur.clone()
 }
 
 pub fn to_text(v: &Value) -> String {
@@ -241,25 +242,26 @@ fn lookup_checked(v: &Value, path: &str, tok: &str, ctx: &Ctx) -> Result<Value> 
     if !ctx.strict {
         return Ok(lookup(v, path));
     }
-    let mut cur = v.clone();
+    const NULL: Value = Value::Null;
+    let mut cur = v;
     let mut consumed = tok.len() - path.len();
     for part in path.split('.') {
         if part.is_empty() {
             consumed += 1;
             continue;
         }
-        cur = match &cur {
+        cur = match cur {
             Value::Object(m) => match m.get(part) {
-                Some(x) => x.clone(),
+                Some(x) => x,
                 None => {
                     return Err(anyhow::Error::new(MissingKey { token: tok.to_string(), key_offset: consumed.saturating_sub(1), key: part.to_string() }));
                 }
             },
-            _ => Value::Null,
+            _ => &NULL,
         };
         consumed += part.len() + 1;
     }
-    Ok(cur)
+    Ok(cur.clone())
 }
 
 fn eval_arg(tok: &str, dot: &Value, ctx: &Ctx) -> Result<Value> {
@@ -531,6 +533,32 @@ pub fn tabwrite(rows: &[Vec<String>]) -> String {
     out
 }
 
+/// The top-level fields a `render_list` format reads, when it reads nothing
+/// else: text plus `{{.Field}}` actions only. `None` when the format may read
+/// any field (`json`, whole-dot references, functions, control actions), so
+/// callers must then provide every field.
+pub fn plain_fields(format: &str) -> Option<Vec<String>> {
+    let body = format.strip_prefix("table").map(str::trim_start).unwrap_or(format);
+    if body == "json" || format == "json" {
+        return None;
+    }
+    let mut fields = Vec::new();
+    let mut rest = body;
+    while let Some(start) = rest.find("{{") {
+        let after = &rest[start + 2..];
+        let end = after.find("}}")?;
+        let action = after[..end].strip_prefix('-').unwrap_or(&after[..end]);
+        let action = action.strip_suffix('-').unwrap_or(action).trim();
+        let name = action.strip_prefix('.')?;
+        if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            return None;
+        }
+        fields.push(name.to_string());
+        rest = &after[end + 2..];
+    }
+    Some(fields)
+}
+
 pub fn render_list(format: &str, rows: &[Value], headers: &[(&str, &str)]) -> Result<String> {
     let (is_table, body) = match format.strip_prefix("table") {
         Some(rest) => (true, rest.trim_start().to_string()),
@@ -570,6 +598,17 @@ pub fn render_list(format: &str, rows: &[Value], headers: &[(&str, &str)]) -> Re
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn plain_fields_only_for_field_references() {
+        let f = |s: &str| plain_fields(s);
+        assert_eq!(f("table {{.ID}}\t{{ .Size }}"), Some(vec!["ID".to_string(), "Size".to_string()]));
+        assert_eq!(f("{{- .Names -}} x"), Some(vec!["Names".to_string()]));
+        assert_eq!(f("plain"), Some(vec![]));
+        for s in ["json", "table json", "{{json .}}", "{{.}}", "{{ . }}", "{{.Labels.x}}", "{{range .}}{{end}}", "{{$x := .}}", "{{.ID", "{{/* c */}}", "{{upper .ID}}", "{{.ID | json}}"] {
+            assert_eq!(f(s), None, "{}", s);
+        }
+    }
 
     #[test]
     fn basic() {

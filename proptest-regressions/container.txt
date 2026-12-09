@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc b58db899ece3dc4527b4051d4de2d8c38cb56667f0ba35998864403372065bab # shrinks to ops = [CrashSave { name: 0, prefix: 0, seed: 0, existing: None, step: 1 }, CrashSave { name: 0, prefix: 0, seed: 0, existing: None, step: 1 }, Create { name: 0, prefix: 0, seed: 0 }, Rename { target: 0, name: 1 }, Lookup]
+cc 06e795e1505a64924b0517074fc3f353fe619958aac15733fb1148db64a54107 # shrinks to ops = [Legacy { name: 5, prefix: 0, seed: 147503149611424440 }, Lookup, Create { name: 5, prefix: 0, seed: 11012889044403200820 }]
