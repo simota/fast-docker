@@ -2453,3 +2453,43 @@ fn df_usage(df: &mut Value) {
         df["BuildCacheUsage"] = usage(&cache, 0, total, total);
     }
 }
+
+// This driver keeps the benchmark on the production HTTP/logging path in
+// environments where main's rootless/container setup cannot be run. It is never
+// compiled into the fdock binary and never starts without an explicit socket.
+#[cfg(test)]
+mod log_benchmark {
+    #[test]
+    #[ignore = "long-running API benchmark server; used by scripts/bench_logs.py"]
+    fn serve_logs_benchmark() {
+        let inherited = std::env::var("FDOCK_BENCH_FDS").ok();
+        let socket = std::env::var("FDOCK_BENCH_SOCKET").ok();
+        if inherited.is_none() && socket.is_none() {
+            return;
+        }
+        assert!(std::env::var_os("FDOCK_ROOT").is_some(), "benchmark requires an isolated FDOCK_ROOT");
+        if let Some(inherited) = inherited {
+            use std::os::fd::FromRawFd;
+            let mut seen = std::collections::HashSet::new();
+            let state = super::server_state();
+            for value in inherited.split(',') {
+                let fd: i32 = value.parse().expect("numeric benchmark file descriptor");
+                assert!(fd >= 3 && seen.insert(fd), "unique non-standard benchmark file descriptor");
+                let mut kind: libc::c_int = 0;
+                let mut length = std::mem::size_of_val(&kind) as libc::socklen_t;
+                let valid = unsafe {
+                    libc::getsockopt(fd, libc::SOL_SOCKET, libc::SO_TYPE, (&mut kind as *mut libc::c_int).cast(), &mut length)
+                };
+                assert!(valid == 0 && kind == libc::SOCK_STREAM, "benchmark descriptor must be a stream socket");
+                // The benchmark parent transfers each unique inherited descriptor
+                // to this process; the production connection thread owns it.
+                let stream = unsafe { std::os::unix::net::UnixStream::from_raw_fd(fd) };
+                super::serve_stream(stream, state.clone());
+            }
+            loop {
+                std::thread::park();
+            }
+        }
+        super::serve(&socket.expect("benchmark socket path")).expect("benchmark API server");
+    }
+}
