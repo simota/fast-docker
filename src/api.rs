@@ -549,9 +549,10 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
                 df["Containers"] = json!(containers);
             }
             if want("volume") {
+                let used = ops::volumes_in_use();
                 let volumes: Vec<Value> = ops::list_volumes().iter().map(|v| {
                     let mut x = inspect::volume(v);
-                    x["UsageData"] = json!({"Size": util::dir_size(&ops::volumes_root().join(&v.name)), "RefCount": if ops::volume_in_use(&v.name).is_some() { 1 } else { 0 }});
+                    x["UsageData"] = json!({"Size": util::dir_size(&ops::volumes_root().join(&v.name)), "RefCount": if used.contains(&v.name) { 1 } else { 0 }});
                     x
                 }).collect();
                 df["Volumes"] = json!(volumes);
@@ -581,7 +582,7 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
         ("GET", ["containers", "json"]) => {
             let all = req.qbool("all");
             let filter = filters::ContainerFilter::compile(Filters::from_query(req.q("filters"))?)?;
-            let list: Vec<Value> = if all { container::list_all()? } else { container::list_live()? }
+            let list: Vec<Value> = filter.candidates(all)?
                 .iter()
                 .filter(|c| !crate::managed::is_internal(c))
                 .filter(|c| filter.matches(c))
@@ -1062,7 +1063,7 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
         }
         ("GET", ["networks"]) => {
             let filter = filters::NetworkFilter::compile(Filters::from_query(req.q("filters"))?)?;
-            let used: HashSet<String> = container::list_all()?.into_iter().flat_map(|c| c.network_names()).collect();
+            let used: HashSet<String> = if filter.needs_used() { container::list_all()?.into_iter().flat_map(|c| c.network_names()).collect() } else { HashSet::new() };
             let list: Vec<Value> = network::list()?
                 .iter()
                 .filter(|n| filter.matches(n, &used))
@@ -1133,9 +1134,10 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
         }
         ("GET", ["volumes"]) => {
             let filter = filters::VolumeFilter::compile(Filters::from_query(req.q("filters"))?)?;
+            let used = std::cell::OnceCell::new();
             let list: Vec<Value> = ops::list_volumes()
                 .iter()
-                .filter(|v| filter.matches(v, |n| ops::volume_in_use(n).is_some()))
+                .filter(|v| filter.matches(v, |n| used.get_or_init(ops::volumes_in_use).contains(n)))
                 .map(inspect::volume)
                 .collect();
             conn.json(200, &json!({"Volumes": list, "Warnings": []}))?;

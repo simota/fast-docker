@@ -82,10 +82,33 @@ fn own_networks(self_id: &str, initial: &[String]) -> Vec<String> {
     list.into_iter().filter(|n| n != crate::network::DEFAULT_NETWORK).collect()
 }
 
+/// Containers that were running with network endpoints when the store had
+/// generation `generation`. Loaded once per generation (and at least every
+/// [`PEERS_MAX_AGE`], for writers that do not bump the generation) instead
+/// of loading every stored container for every query.
+struct PeerCache {
+    generation: String,
+    loaded: std::time::Instant,
+    running: Vec<container::Container>,
+}
+
+static PEERS: std::sync::Mutex<Option<PeerCache>> = std::sync::Mutex::new(None);
+const PEERS_MAX_AGE: Duration = Duration::from_secs(1);
+
+/// Same answer as checking `running()` on every stored container: a
+/// container leaves "running" only through a state write (which changes the
+/// generation) or by its process dying, which `is_alive` re-checks per query.
 fn peers(networks: &[String]) -> Vec<Peer> {
+    let generation = container::store_generation();
+    let mut cache = PEERS.lock().unwrap_or_else(|e| e.into_inner());
+    let fresh = cache.as_ref().is_some_and(|c| c.generation == generation && c.loaded.elapsed() < PEERS_MAX_AGE);
+    if !fresh {
+        let running = container::list_live().unwrap_or_default().into_iter().filter(|c| c.running() && !c.state.endpoints.is_empty()).collect();
+        *cache = Some(PeerCache { generation, loaded: std::time::Instant::now(), running });
+    }
     let mut out = Vec::new();
-    for c in container::list_live().unwrap_or_default() {
-        if !c.running() {
+    for c in cache.as_ref().map(|c| &c.running[..]).unwrap_or_default() {
+        if !c.state.endpoints.iter().any(|ep| networks.contains(&ep.network)) || !c.running() {
             continue;
         }
         for ep in c.endpoints() {

@@ -51,7 +51,7 @@ for m in $MUTANTS; do
             index::remove_live(root, &self.id);' '        if false {
             index::remove_live(root, &self.id);' ;;
     stale_entry_on_rm) mutate $m '    index::remove_live(root, &c.id);
-    Ok(())' '    Ok(())' ;;
+    bump_generation(root);' '    bump_generation(root);' ;;
     no_live_migration) mutate $m '        if dir(root).join(LIVE_MARKER).exists() {' '        if true {' ;;
     running_only) mutate $m 'matches!(status, "running" | "restarting")' 'status == "running"' ;;
     unfiltered_entries) mutate $m '        .filter_map(|id| Container::load_in(root, id).ok())
@@ -61,11 +61,11 @@ for m in $MUTANTS; do
     Ok(out)
 }
 
-/// Resolves' '        .collect();
+/// Containers that have every label' '        .collect();
     Ok(out)
 }
 
-/// Resolves' ;;
+/// Containers that have every label' ;;
     *) echo "unknown mutant $m"; exit 2 ;;
   esac
   if (cd "$WORK" && cargo test --quiet container::live_tests >"$WORK/out.txt" 2>&1); then

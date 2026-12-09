@@ -285,7 +285,7 @@ pub fn create(opts: CreateOpts, err: &mut dyn Write) -> Result<Container> {
         None => container::generate_name(),
     };
     let _lock = util::lock_file(&container::containers_root().join(".names.lock"))?;
-    if let Some(other) = container::list_all()?.into_iter().find(|c| c.name == name) {
+    if let Some(other) = container::name_holder(&name)? {
         bail!(
             "Conflict. The container name \"/{}\" is already in use by container \"{}\". You have to remove (or rename) that container to be able to reuse that name.",
             name,
@@ -670,8 +670,8 @@ pub fn rename(c: &Container, new_name: &str) -> Result<()> {
     }
     container::validate_name(new_name).map_err(|e| anyhow!("Error when allocating new name: {}", e))?;
     let _l = util::lock_file(&container::containers_root().join(".names.lock"))?;
-    if container::list_all()?.iter().any(|o| o.name == new_name) {
-        let holder = container::list_all()?.into_iter().find(|o| o.name == new_name).map(|o| o.id).unwrap_or_default();
+    if let Some(holder) = container::name_holder(new_name)? {
+        let holder = holder.id;
         bail!("Error when allocating new name: Conflict. The container name \"/{}\" is already in use by container \"{}\". You have to remove (or rename) that container to be able to reuse that name.", new_name, holder);
     }
     let old = c.name.clone();
@@ -887,7 +887,7 @@ pub fn unmount_plugin_volumes(c: &Container) {
             let d = volume_driver_of(&m.name);
             if d != "local" {
                 let _ = crate::plugins::volume_unmount(&d, &m.name, &c.id);
-            } else if !container::list_all().unwrap_or_default().iter().any(|o| o.id != c.id && o.running() && o.spec.mounts.iter().any(|x| x.kind == "volume" && x.name == m.name)) {
+            } else if !container::list_live().unwrap_or_default().iter().any(|o| o.id != c.id && o.running() && o.spec.mounts.iter().any(|x| x.kind == "volume" && x.name == m.name)) {
                 let _ = unmount_local_volume(&m.name);
             }
         }
@@ -964,12 +964,20 @@ fn local_volume_metas() -> Vec<VolumeMeta> {
     out
 }
 
-pub fn volume_in_use(name: &str) -> Option<String> {
+/// Names of the volumes any container (running or not) mounts: one load of
+/// every container, for checking many volumes (`volume_in_use` per volume
+/// loads every container per volume).
+pub fn volumes_in_use() -> std::collections::HashSet<String> {
     container::list_all()
         .unwrap_or_default()
-        .into_iter()
-        .find(|c| c.spec.mounts.iter().any(|m| m.kind == "volume" && m.name == name))
-        .map(|c| c.id)
+        .iter()
+        .flat_map(|c| c.spec.mounts.iter().filter(|m| m.kind == "volume").map(|m| m.name.clone()))
+        .collect()
+}
+
+/// The newest container (running or not) that mounts volume `name`.
+pub fn volume_in_use(name: &str) -> Option<String> {
+    container::volume_users(name).unwrap_or_default().into_iter().next().map(|c| c.id)
 }
 
 pub fn remove_volume(name: &str, force: bool) -> Result<()> {
@@ -1050,8 +1058,10 @@ pub fn prune_networks(pf: &crate::filters::PruneFilter) -> Result<Vec<String>> {
 pub fn prune_volumes(all: bool, pf: &crate::filters::PruneFilter) -> Result<(Vec<String>, u64)> {
     let mut removed = Vec::new();
     let mut freed = 0;
+    let used = std::cell::OnceCell::new();
     for v in list_volumes() {
-        if (all || v.anonymous) && pf.labels_match(&v.labels) && volume_in_use(&v.name).is_none() {
+        // remove_volume re-checks that the volume is unused right before removing it.
+        if (all || v.anonymous) && pf.labels_match(&v.labels) && !used.get_or_init(volumes_in_use).contains(&v.name) {
             freed += util::dir_size(&volumes_root().join(&v.name));
             remove_volume(&v.name, false)?;
             removed.push(v.name);

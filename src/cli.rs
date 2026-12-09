@@ -1282,33 +1282,41 @@ fn each<F: FnMut(&Container) -> Result<()>>(names: &[String], mut f: F) -> Resul
     Ok(code)
 }
 
-fn ps_row(c: &Container, no_trunc: bool) -> Value {
-    let cmd = c.command_line();
-    let cmd = if !no_trunc && cmd.chars().count() > 20 {
-        format!("{}…", cmd.chars().take(19).collect::<String>())
-    } else {
-        cmd
+/// One `ps` row. `want`: the only fields the format reads (from
+/// [`format::plain_fields`]); `None` builds every field. Fields not wanted
+/// are left out, which also skips `Size` (a walk of the writable layer).
+fn ps_row(c: &Container, no_trunc: bool, want: Option<&[String]>) -> Value {
+    let field = |k: &str| want.is_none_or(|w| w.iter().any(|x| x == k));
+    let mut m = serde_json::Map::new();
+    let mut put = |k: &str, v: &dyn Fn() -> Value| {
+        if field(k) {
+            m.insert(k.to_string(), v());
+        }
     };
-    let created = util::rfc3339(c.created);
-    let created_at = format!("{} {} +0000 UTC", &created[..10], &created[11..19]);
-    let labels = c.spec.labels.iter().map(|(k, v)| format!("{}={}", k, v)).collect::<Vec<_>>().join(",");
-    let state = if c.running() && c.state.paused { "paused".to_string() } else { c.state.status.clone() };
-    json!({
-        "ID": if no_trunc { c.id.clone() } else { c.id[..12].to_string() },
-        "Image": c.spec.image,
-        "Command": format!("\"{}\"", cmd),
-        "CreatedAt": created_at,
-        "RunningFor": util::ago(c.created),
-        "Ports": c.ports_string(),
-        "Status": c.status_string(),
-        "State": state,
-        "Size": util::human_size(util::dir_size(&c.upper())),
-        "Names": c.name,
-        "Labels": labels,
-        "Mounts": c.spec.mounts.iter().map(|m| if m.kind == "volume" { m.name[..m.name.len().min(15)].to_string() } else { m.source.clone() }).collect::<Vec<_>>().join(","),
-        "Networks": c.network_names().join(","),
-        "LocalVolumes": c.spec.mounts.iter().filter(|m| m.kind == "volume").count().to_string(),
-    })
+    put("ID", &|| Value::from(if no_trunc { c.id.clone() } else { c.id[..12].to_string() }));
+    put("Image", &|| Value::from(c.spec.image.clone()));
+    put("Command", &|| {
+        let cmd = c.command_line();
+        let cmd = if !no_trunc && cmd.chars().count() > 20 { format!("{}…", cmd.chars().take(19).collect::<String>()) } else { cmd };
+        Value::from(format!("\"{}\"", cmd))
+    });
+    put("CreatedAt", &|| {
+        let created = util::rfc3339(c.created);
+        Value::from(format!("{} {} +0000 UTC", &created[..10], &created[11..19]))
+    });
+    put("RunningFor", &|| Value::from(util::ago(c.created)));
+    put("Ports", &|| Value::from(c.ports_string()));
+    put("Status", &|| Value::from(c.status_string()));
+    put("State", &|| Value::from(if c.running() && c.state.paused { "paused".to_string() } else { c.state.status.clone() }));
+    put("Size", &|| Value::from(util::human_size(util::dir_size(&c.upper()))));
+    put("Names", &|| Value::from(c.name.clone()));
+    put("Labels", &|| Value::from(c.spec.labels.iter().map(|(k, v)| format!("{}={}", k, v)).collect::<Vec<_>>().join(",")));
+    put("Mounts", &|| {
+        Value::from(c.spec.mounts.iter().map(|m| if m.kind == "volume" { m.name[..m.name.len().min(15)].to_string() } else { m.source.clone() }).collect::<Vec<_>>().join(","))
+    });
+    put("Networks", &|| Value::from(c.network_names().join(",")));
+    put("LocalVolumes", &|| Value::from(c.spec.mounts.iter().filter(|m| m.kind == "volume").count().to_string()));
+    Value::Object(m)
 }
 
 const PS_HEADERS: [(&str, &str); 14] = [
@@ -1332,7 +1340,7 @@ const PS_HEADERS: [(&str, &str); 14] = [
 fn cmd_ps(all: bool, quiet: bool, no_trunc: bool, latest: bool, last: Option<usize>, size: bool, filter: Vec<String>, fmt: Option<String>) -> Result<i32> {
     let filter = filters::ContainerFilter::compile(filters::Filters::from_cli(&filter)?)?;
     let every = all || latest || last.is_some();
-    let mut list: Vec<Container> = if every { container::list_all()? } else { container::list_live()? }
+    let mut list: Vec<Container> = filter.candidates(every)?
         .into_iter()
         .filter(|c| !crate::managed::is_internal(c))
         .filter(|c| filter.matches(c))
@@ -1344,12 +1352,14 @@ fn cmd_ps(all: bool, quiet: bool, no_trunc: bool, latest: bool, last: Option<usi
         list.truncate(n);
     }
     if quiet {
+        let mut s = String::new();
         for c in &list {
-            println!("{}", if no_trunc { &c.id[..] } else { c.short_id() });
+            s.push_str(if no_trunc { &c.id[..] } else { c.short_id() });
+            s.push('\n');
         }
+        print!("{}", s);
         return Ok(0);
     }
-    let rows: Vec<Value> = list.iter().map(|c| ps_row(c, no_trunc)).collect();
     let default = if size {
         "table {{.ID}}\t{{.Image}}\t{{.Command}}\t{{.RunningFor}}\t{{.Status}}\t{{.Ports}}\t{{.Names}}\t{{.Size}}"
     } else {
@@ -1357,6 +1367,8 @@ fn cmd_ps(all: bool, quiet: bool, no_trunc: bool, latest: bool, last: Option<usi
     };
     let f = fmt.unwrap_or_else(|| default.to_string());
     let f = if f == "table" { default.to_string() } else { f };
+    let want = format::plain_fields(&f);
+    let rows: Vec<Value> = list.iter().map(|c| ps_row(c, no_trunc, want.as_deref())).collect();
     print!("{}", format::render_list(&f, &rows, &PS_HEADERS)?);
     Ok(0)
 }
@@ -2164,7 +2176,7 @@ fn cmd_network(cmd: NetworkCmd) -> Result<i32> {
         }
         NetworkCmd::Ls { quiet, format: fmt, filter, no_trunc } => {
             let filter = filters::NetworkFilter::compile(filters::Filters::from_cli(&filter)?)?;
-            let used: HashSet<String> = container::list_all()?.into_iter().flat_map(|c| c.network_names()).collect();
+            let used: HashSet<String> = if filter.needs_used() { container::list_all()?.into_iter().flat_map(|c| c.network_names()).collect() } else { HashSet::new() };
             let rows: Vec<Value> = network::list()?
                 .into_iter()
                 .filter(|n| filter.matches(n, &used))
@@ -2244,9 +2256,10 @@ fn cmd_volume(cmd: VolumeCmd) -> Result<i32> {
         }
         VolumeCmd::Ls { quiet, format: fmt, filter } => {
             let filter = filters::VolumeFilter::compile(filters::Filters::from_cli(&filter)?)?;
+            let used = std::cell::OnceCell::new();
             let rows: Vec<Value> = ops::list_volumes()
                 .into_iter()
-                .filter(|v| filter.matches(v, |n| ops::volume_in_use(n).is_some()))
+                .filter(|v| filter.matches(v, |n| used.get_or_init(ops::volumes_in_use).contains(n)))
                 .map(|v| json!({"Driver": v.driver, "Name": v.name, "Mountpoint": ops::volume_mountpoint(&v), "Scope": "local", "Labels": v.labels.iter().map(|(k, x)| format!("{}={}", k, x)).collect::<Vec<_>>().join(",")}))
                 .collect();
             if quiet {
@@ -2335,6 +2348,7 @@ fn cmd_system(cmd: SystemCmd) -> Result<i32> {
             let (imgs, img_size) = crate::api::df_images()?;
             let cs = container::list_all()?;
             let vols = ops::list_volumes();
+            let used: std::collections::HashSet<&str> = cs.iter().flat_map(|c| c.spec.mounts.iter().filter(|m| m.kind == "volume").map(|m| m.name.as_str())).collect();
             let img_reclaim: u64 = imgs.iter().filter(|i| i["Containers"].as_u64() == Some(0)).map(|i| i["Size"].as_u64().unwrap_or(0).saturating_sub(i["SharedSize"].as_u64().unwrap_or(0))).sum();
             let c_size: u64 = cs.iter().map(|c| util::dir_size(&c.upper())).sum();
             let v_size: u64 = vols.iter().map(|v| util::dir_size(&ops::volumes_root().join(&v.name))).sum();
@@ -2342,7 +2356,7 @@ fn cmd_system(cmd: SystemCmd) -> Result<i32> {
                 vec!["TYPE".to_string(), "TOTAL".into(), "ACTIVE".into(), "SIZE".into(), "RECLAIMABLE".into()],
                 vec!["Images".into(), imgs.len().to_string(), imgs.iter().filter(|i| i["Containers"].as_u64().unwrap_or(0) > 0).count().to_string(), util::human_size(img_size), util::human_size(img_reclaim)],
                 vec!["Containers".into(), cs.len().to_string(), cs.iter().filter(|c| c.running()).count().to_string(), util::human_size(c_size), util::human_size(cs.iter().filter(|c| !c.running()).map(|c| util::dir_size(&c.upper())).sum())],
-                vec!["Local Volumes".into(), vols.len().to_string(), vols.iter().filter(|v| ops::volume_in_use(&v.name).is_some()).count().to_string(), util::human_size(v_size), util::human_size(vols.iter().filter(|v| ops::volume_in_use(&v.name).is_none()).map(|v| util::dir_size(&ops::volumes_root().join(&v.name))).sum())],
+                vec!["Local Volumes".into(), vols.len().to_string(), vols.iter().filter(|v| used.contains(v.name.as_str())).count().to_string(), util::human_size(v_size), util::human_size(vols.iter().filter(|v| !used.contains(v.name.as_str())).map(|v| util::dir_size(&ops::volumes_root().join(&v.name))).sum())],
                 vec!["Build Cache".into(), "0".into(), "0".into(), "0B".into(), "0B".into()],
             ];
             print!("{}", format::tabwrite(&rows));

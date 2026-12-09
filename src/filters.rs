@@ -179,6 +179,28 @@ impl ContainerFilter {
         Ok(ContainerFilter { before, since, ancestors, exited, is_task, f })
     }
 
+    /// The `label=k=v` clauses: every matching container has all of these
+    /// labels (each `label` value must be present), so listings can start
+    /// from the containers that have them.
+    pub fn required_labels(&self) -> Vec<(String, String)> {
+        self.f.values("label").iter().filter_map(|l| l.split_once('=')).map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+
+    /// Containers to test with [`Self::matches`]: every container that can
+    /// match (with `all`; otherwise every one that can be running or
+    /// restarting), loading as few as the filter allows.
+    pub fn candidates(&self, all: bool) -> anyhow::Result<Vec<Container>> {
+        let labels = self.required_labels();
+        if !labels.is_empty() {
+            return crate::container::list_labeled(&labels);
+        }
+        if all {
+            crate::container::list_all()
+        } else {
+            crate::container::list_live()
+        }
+    }
+
     pub fn matches(&self, c: &Container) -> bool {
         let f = &self.f;
         f.any("status", |v| c.state.status == v || (v == "paused" && c.state.paused))
@@ -292,6 +314,11 @@ impl NetworkFilter {
             }
         }
         Ok(NetworkFilter { dangling: f.bool_value("dangling")?, f })
+    }
+
+    /// Whether [`Self::matches`] reads `used` (only the `dangling` filter does).
+    pub fn needs_used(&self) -> bool {
+        self.dangling.is_some()
     }
 
     /// `used` holds the names of networks some container is attached to.
