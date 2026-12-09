@@ -31,7 +31,7 @@ cleanup() {
 cleanup
 $F create --name pa -l app=x -l tier=web "$IMAGE" true >/dev/null
 $F run --name pb -l app=x -l tier=db "$IMAGE" true >/dev/null
-$F run -d --name pc "$IMAGE" sleep 60 >/dev/null
+$F run -d --name pc -l app=x "$IMAGE" sleep 60 >/dev/null
 $F network create --label env=prod pn1 >/dev/null
 $F network create --label env=dev pn2 >/dev/null
 $F volume create --label env=prod pv1 >/dev/null
@@ -71,6 +71,7 @@ status() {
 same "ps status alternatives" ps -a --filter status=exited --filter status=running --format '{{.Names}}'
 same "ps every label must match" ps -a --filter label=app=x --filter label=tier=web --format '{{.Names}}'
 same "ps exited" ps -a --filter exited=0 --format '{{.Names}}'
+same "ps label lists only running without -a" ps --filter label=app=x --format '{{.Names}}'
 same "ps ancestor" ps -a --filter ancestor=$IMAGE --format '{{.Names}}'
 same "ps name" ps -a --filter name=^p[ab] --format '{{.Names}}'
 same "ps unknown key" ps -a --filter bogus=1
@@ -88,6 +89,8 @@ same "images reference" images --filter reference=$IMAGE --format '{{.Repository
 same "images reference none" images --filter reference=nomatch --format '{{.Repository}}'
 same "images label" images --filter label=nosuch=label --format '{{.Repository}}'
 same "images unknown key" images --filter bogus=1
+same "system df summary" system df --format '{{.Type}} {{.TotalCount}} {{.Active}} {{.Size}} {{.Reclaimable}}'
+same "system df json" system df --format json
 same "create bad restart" create -l parity=1 --restart bogus $IMAGE true
 same "create rm and restart" create -l parity=1 --rm --restart always $IMAGE true
 same "run rm and restart" run -l parity=1 --rm --restart always $IMAGE true
@@ -147,6 +150,8 @@ status "rm and restart" 400 -XPOST -H "$json" -d "{\"Image\":\"$IMAGE\",\"HostCo
 status "blkio weight" 400 -XPOST -H "$json" -d "{\"Image\":\"$IMAGE\",\"HostConfig\":{\"BlkioWeight\":70000}}" http://x/containers/create
 status "missing image" 404 -XPOST -H "$json" -d '{"Image":"nosuch-image"}' http://x/containers/create
 status "bad log driver" 400 -XPOST -H "$json" -d "{\"Image\":\"$IMAGE\",\"HostConfig\":{\"LogConfig\":{\"Type\":\"bogus\"}}}" http://x/containers/create
+status "build prune unknown key" 400 -XPOST 'http://x/build/prune?filters=%7B%22bogus%22%3A%5B%221%22%5D%7D'
+status "build prune bad keep-storage" 400 -XPOST 'http://x/build/prune?keep-storage=lots'
 status "prune unknown key" 400 -XPOST 'http://x/containers/prune?filters=%7B%22bogus%22%3A%5B%221%22%5D%7D'
 
 cleanup

@@ -347,6 +347,100 @@ enum ComposeCmd {
         down_project: bool,
         services: Vec<String>,
     },
+    /// Copy files/folders between a service container and the local filesystem
+    Cp {
+        /// Include containers created by the run command
+        #[arg(long)]
+        all: bool,
+        /// Archive mode (copy all uid/gid information)
+        #[arg(short = 'a', long)]
+        archive: bool,
+        /// Always follow symbol link in SRC_PATH
+        #[arg(short = 'L', long = "follow-link")]
+        follow_link: bool,
+        /// Index of the container if service has multiple replicas
+        #[arg(long)]
+        index: Option<usize>,
+        #[arg(value_name = "SERVICE:SRC_PATH|SRC_PATH|-")]
+        source: String,
+        #[arg(value_name = "DEST_PATH|-|SERVICE:DEST_PATH")]
+        destination: String,
+    },
+    /// Scale services
+    Scale {
+        /// Don't start linked services
+        #[arg(long = "no-deps")]
+        no_deps: bool,
+        #[arg(required = true, value_name = "SERVICE=REPLICAS")]
+        services: Vec<String>,
+    },
+    /// Display a live stream of container(s) resource usage statistics
+    Stats {
+        /// Show all containers (default shows just running)
+        #[arg(short = 'a', long)]
+        all: bool,
+        #[arg(long)]
+        format: Option<String>,
+        /// Disable streaming stats and only pull the first result
+        #[arg(long = "no-stream")]
+        no_stream: bool,
+        /// Do not truncate output
+        #[arg(long = "no-trunc")]
+        no_trunc: bool,
+        service: Option<String>,
+    },
+    /// Receive real time events from containers
+    Events {
+        /// Output events as a stream of json objects
+        #[arg(long)]
+        json: bool,
+        /// Show all events created since timestamp
+        #[arg(long)]
+        since: Option<String>,
+        /// Stream events until this timestamp
+        #[arg(long)]
+        until: Option<String>,
+        services: Vec<String>,
+    },
+    /// Push service images
+    Push {
+        /// Push what it can and ignores images with push failures
+        #[arg(long = "ignore-push-failures")]
+        ignore_push_failures: bool,
+        /// Also push images of services declared as dependencies
+        #[arg(long = "include-deps")]
+        include_deps: bool,
+        /// Push without printing progress information
+        #[arg(short = 'q', long)]
+        quiet: bool,
+        services: Vec<String>,
+    },
+    /// Export a service container's filesystem as a tar archive
+    Export {
+        /// index of the container if service has multiple replicas
+        #[arg(long)]
+        index: Option<usize>,
+        /// Write to a file, instead of STDOUT
+        #[arg(short = 'o', long)]
+        output: Option<String>,
+        service: String,
+    },
+    /// Attach local standard input, output, and error streams to a service's running container
+    Attach {
+        /// index of the container if service has multiple replicas
+        #[arg(long)]
+        index: Option<usize>,
+        /// Do not attach STDIN
+        #[arg(long = "no-stdin")]
+        no_stdin: bool,
+        /// Proxy all received signals to the process
+        #[arg(long = "sig-proxy", default_value_t = true, action = clap::ArgAction::Set, num_args = 0..=1, default_missing_value = "true")]
+        sig_proxy: bool,
+        /// Override the key sequence for detaching from a container
+        #[arg(long = "detach-keys")]
+        detach_keys: Option<String>,
+        service: String,
+    },
 }
 
 struct Api;
@@ -2217,6 +2311,21 @@ fn scale_map(v: &[String]) -> Result<HashMap<String, usize>> {
 }
 
 impl Compose {
+    /// The container `index` (1-based, default the first) of a service,
+    /// stopped ones too when `stopped`; one-off containers are not picked.
+    fn pick_container(&self, service: &str, index: Option<usize>, stopped: bool) -> Result<Ctr> {
+        self.p.service(service)?;
+        let ctrs = self.service_containers(service, stopped)?;
+        let found = match index.filter(|i| *i > 0) {
+            Some(i) => ctrs.into_iter().find(|x| x.number == i),
+            None => ctrs.into_iter().next(),
+        };
+        found.ok_or_else(|| match index {
+            Some(i) if i > 1 => anyhow!("service {:?} is not running container #{}", service, i),
+            _ => anyhow!("service {:?} is not running", service),
+        })
+    }
+
     fn selected_containers(&self, services: &[String], all: bool) -> Result<Vec<Ctr>> {
         for s in services {
             self.p.service(s)?;
@@ -2682,8 +2791,179 @@ fn run(a: ComposeArgs) -> Result<i32> {
             }
             Ok(code)
         }
+        ComposeCmd::Cp { all, archive: _, follow_link, index, source, destination } => cmd_cp(&c, all, follow_link, index, &source, &destination),
+        ComposeCmd::Scale { no_deps, services } => {
+            let scale = parse_scale_args(&services)?;
+            let mut names: Vec<String> = scale.keys().cloned().collect();
+            names.sort();
+            let selected = c.p.select(&names, !no_deps)?;
+            let touched = c.converge(&selected, &scale, false, false, false, false, false, None, false)?;
+            for s in &selected {
+                c.start_service(s, Some(&touched))?;
+            }
+            Ok(0)
+        }
+        ComposeCmd::Stats { all, format, no_stream, no_trunc, service } => {
+            if let Some(s) = &service {
+                c.p.service(s)?;
+            }
+            let pick = || -> Result<Vec<Container>> {
+                let ctrs = c.containers(all, None)?;
+                Ok(ctrs.iter().filter(|x| service.as_ref().is_none_or(|s| *s == x.service)).filter_map(|x| container::find(&x.id).ok()).filter(|x| all || x.running()).collect())
+            };
+            crate::cli::stats_loop(pick, no_stream, no_trunc, format)
+        }
+        ComposeCmd::Events { json, since, until, services } => cmd_events(&c, json, since.as_deref(), until.as_deref(), &services),
+        ComposeCmd::Push { ignore_push_failures, include_deps, quiet, services } => {
+            let selected = c.p.select(&services, include_deps)?;
+            for s in selected {
+                let svc = &c.p.services()[&s];
+                // Like docker compose: only images this project builds are pushed.
+                if svc["build"].is_null() || svc["image"].is_null() {
+                    if !quiet {
+                        c.progress("", &s, "Skipped");
+                    }
+                    continue;
+                }
+                let mut tags = vec![c.p.image(&s)];
+                tags.extend(str_list(&svc["build"]["tags"]));
+                for tag in tags {
+                    if !quiet {
+                        c.progress("", &tag, "Pushing");
+                    }
+                    match crate::transfer::push_to(&tag, true, &mut std::io::sink()) {
+                        Ok(()) => {
+                            if !quiet {
+                                c.progress("", &tag, "Pushed");
+                            }
+                        }
+                        Err(e) if ignore_push_failures => eprintln!("Pushing {}: {:#}", s, e),
+                        Err(e) => return Err(e.context(format!("pushing {} for service {}", tag, s))),
+                    }
+                }
+            }
+            Ok(0)
+        }
+        ComposeCmd::Export { index, output, service } => {
+            let ct = c.pick_container(&service, index, true)?;
+            if output.is_some() {
+                c.progress("", &ct.name, "Exporting");
+            }
+            crate::transfer::export(&ct.id, output.as_deref())?;
+            Ok(0)
+        }
+        ComposeCmd::Attach { index, no_stdin, sig_proxy: _, detach_keys: _, service } => {
+            let ct = c.pick_container(&service, index, false)?;
+            crate::cli::cmd_attach(&ct.id, no_stdin)
+        }
         ComposeCmd::Version { .. } | ComposeCmd::Ls { .. } => unreachable!(),
     }
+}
+
+/// `scale` arguments: `SERVICE=REPLICAS`, as docker compose words its errors.
+fn parse_scale_args(args: &[String]) -> Result<HashMap<String, usize>> {
+    args.iter()
+        .map(|a| {
+            let (k, n) = a.split_once('=').ok_or_else(|| anyhow!("invalid scale specifier: {}", a))?;
+            let n: usize = n.parse().map_err(|_| anyhow!("invalid scale specifier: can't parse replica value as int: {}", a))?;
+            Ok((k.to_string(), n))
+        })
+        .collect()
+}
+
+/// Splits a `compose cp` argument into service and path, as docker compose
+/// does: absolute paths and paths starting with `.` are local.
+fn split_cp_arg(arg: &str) -> (Option<&str>, &str) {
+    if arg.starts_with('/') {
+        return (None, arg);
+    }
+    match arg.split_once(':') {
+        Some((svc, path)) if !svc.starts_with('.') => (Some(svc), path),
+        _ => (None, arg),
+    }
+}
+
+fn cmd_cp(c: &Compose, all: bool, follow: bool, index: Option<usize>, source: &str, destination: &str) -> Result<i32> {
+    let (src_svc, src_path) = split_cp_arg(source);
+    let (dst_svc, dst_path) = split_cp_arg(destination);
+    let (service, from_service) = match (src_svc, dst_svc) {
+        (Some(_), Some(_)) => bail!("copying between services is not supported"),
+        (None, None) => bail!("unknown copy direction"),
+        (Some(s), None) => (s, true),
+        (None, Some(s)) => (s, false),
+    };
+    c.p.service(service)?;
+    let targets: Vec<Ctr> = match index.filter(|i| *i > 0) {
+        Some(_) => vec![c.pick_container(service, index, true)?],
+        None => {
+            let mut v: Vec<Ctr> = c.containers(true, if all { None } else { Some(false) })?.into_iter().filter(|x| x.service == service).collect();
+            v.sort_by_key(|x| (x.oneoff, x.number));
+            if v.is_empty() {
+                bail!("no container found for service {:?}", service);
+            }
+            // Reading picks one container; writing reaches every replica.
+            if from_service {
+                v.truncate(1);
+            }
+            v
+        }
+    };
+    for ct in targets {
+        let (src, dst) = if from_service { (format!("{}:{}", ct.name, src_path), dst_path.to_string()) } else { (src_path.to_string(), format!("{}:{}", ct.name, dst_path)) };
+        let msg = format!("{} to {}", src, dst);
+        if dst != "-" {
+            c.progress("", &ct.name, &format!("Copying {}", msg));
+        }
+        crate::transfer::cp_with(&src, &dst, follow).with_context(|| format!("copy {}", msg))?;
+        if dst != "-" {
+            c.progress("", &ct.name, &format!("Copied {}", msg));
+        }
+    }
+    Ok(0)
+}
+
+/// One `compose events` line: the container event without compose's own labels.
+fn compose_event(ev: &Value, json_out: bool) -> String {
+    let nanos = ev["timeNano"].as_i64().map(|n| n as i128).unwrap_or_else(|| ev["time"].as_i64().unwrap_or(0) as i128 * 1_000_000_000);
+    let attrs: BTreeMap<String, String> = ev["Actor"]["Attributes"]
+        .as_object()
+        .map(|o| o.iter().filter(|(k, _)| !k.starts_with("com.docker.compose.")).map(|(k, v)| (k.clone(), scalar(v))).collect())
+        .unwrap_or_default();
+    let service = scalar(&ev["Actor"]["Attributes"][L_SERVICE]);
+    let id = scalar(&ev["Actor"]["ID"]);
+    let action = scalar(&ev["Action"]);
+    if json_out {
+        return json!({"time": util::rfc3339(nanos), "type": "container", "service": service, "id": id, "action": action, "attributes": attrs}).to_string();
+    }
+    let ts = util::rfc3339(nanos);
+    let micros = ts.get(20..26).unwrap_or("000000");
+    let mut line = format!("{} {}.{:0<6} container {} {}", &ts[..10], &ts[11..19], micros, action, id);
+    if !attrs.is_empty() {
+        line.push_str(&format!(" ({})", attrs.iter().map(|(k, v)| format!("{}={}", k, v)).collect::<Vec<_>>().join(", ")));
+    }
+    line
+}
+
+fn cmd_events(c: &Compose, json_out: bool, since: Option<&str>, until: Option<&str>, services: &[String]) -> Result<i32> {
+    for s in services {
+        c.p.service(s)?;
+    }
+    let parse = |v: Option<&str>| v.map(|t| crate::events::parse_time(t).ok_or_else(|| anyhow!("invalid timestamp {:?}", t))).transpose();
+    let (since, until) = (parse(since)?, parse(until)?);
+    let mut f = crate::filters::Filters::default();
+    f.add("type", "container");
+    f.add("label", &format!("{}={}", L_PROJECT, c.p.name));
+    let filter = crate::events::Filter::new(f)?;
+    let follow = until.is_none_or(|u| u > util::now_nanos());
+    let mut out = std::io::stdout();
+    crate::events::read(since, until, follow, &filter, |ev| {
+        let attrs = &ev["Actor"]["Attributes"];
+        if attrs[L_ONEOFF].as_str() == Some("True") || (!services.is_empty() && !services.iter().any(|s| attrs[L_SERVICE].as_str() == Some(s.as_str()))) {
+            return true;
+        }
+        writeln!(out, "{}", compose_event(ev, json_out)).and_then(|_| out.flush()).is_ok()
+    });
+    Ok(0)
 }
 
 fn cmd_down(c: &Compose, volumes: bool, rmi: Option<&str>, remove_orphans: bool, timeout: Option<i64>, services: &[String]) -> Result<i32> {
@@ -3060,5 +3340,37 @@ mod tests {
     fn project_names_normalize() {
         assert_eq!(normalize_project_name("My.Proj_1"), "myproj_1");
         assert_eq!(normalize_project_name("-x"), "x");
+    }
+
+    #[test]
+    fn cp_arguments_split_like_docker_compose() {
+        assert_eq!(split_cp_arg("web:/etc/passwd"), (Some("web"), "/etc/passwd"));
+        assert_eq!(split_cp_arg("/abs:path"), (None, "/abs:path"));
+        assert_eq!(split_cp_arg("./rel:x"), (None, "./rel:x"));
+        assert_eq!(split_cp_arg("file.txt"), (None, "file.txt"));
+        assert_eq!(split_cp_arg("-"), (None, "-"));
+        assert_eq!(split_cp_arg("web:"), (Some("web"), ""));
+    }
+
+    #[test]
+    fn scale_arguments() {
+        let m = parse_scale_args(&["web=3".into(), "db=0".into()]).unwrap();
+        assert_eq!((m["web"], m["db"]), (3, 0));
+        assert_eq!(parse_scale_args(&["web".into()]).unwrap_err().to_string(), "invalid scale specifier: web");
+        assert_eq!(parse_scale_args(&["web=x".into()]).unwrap_err().to_string(), "invalid scale specifier: can't parse replica value as int: web=x");
+        assert!(parse_scale_args(&["web=-1".into()]).is_err());
+    }
+
+    #[test]
+    fn events_drop_compose_labels() {
+        let ev = json!({
+            "Type": "container", "Action": "start", "timeNano": 1_765_290_567_123_456_789i64,
+            "Actor": {"ID": "abc", "Attributes": {"name": "p-web-1", "image": "img", L_SERVICE: "web", L_PROJECT: "p", "app": "x"}}
+        });
+        assert_eq!(compose_event(&ev, false), "2025-12-09 14:29:27.123456 container start abc (app=x, image=img, name=p-web-1)");
+        let v: Value = serde_json::from_str(&compose_event(&ev, true)).unwrap();
+        assert_eq!(v, json!({"time": "2025-12-09T14:29:27.123456789Z", "type": "container", "service": "web", "id": "abc", "action": "start", "attributes": {"app": "x", "image": "img", "name": "p-web-1"}}));
+        let bare = json!({"Type": "container", "Action": "die", "time": 1_765_290_567i64, "Actor": {"ID": "abc", "Attributes": {}}});
+        assert_eq!(compose_event(&bare, false), "2025-12-09 14:29:27.000000 container die abc");
     }
 }

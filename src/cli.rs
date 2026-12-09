@@ -436,6 +436,29 @@ enum PluginCmd {
 
 #[derive(Subcommand)]
 #[command(defer = true)]
+enum BuilderCmd {
+    /// Remove build cache
+    Prune {
+        #[arg(short = 'a', long)]
+        all: bool,
+        #[arg(short = 'f', long)]
+        force: bool,
+        #[arg(long)]
+        filter: Vec<String>,
+        #[arg(long = "keep-storage", visible_alias = "reserved-space")]
+        keep_storage: Option<String>,
+    },
+    /// Show build cache disk usage
+    Du {
+        #[arg(long)]
+        verbose: bool,
+        #[arg(long)]
+        filter: Vec<String>,
+    },
+}
+
+#[derive(Subcommand)]
+#[command(defer = true)]
 enum SystemCmd {
     Prune {
         #[arg(short = 'a', long)]
@@ -447,7 +470,12 @@ enum SystemCmd {
         #[arg(long)]
         filter: Vec<String>,
     },
-    Df,
+    Df {
+        #[arg(short = 'v', long)]
+        verbose: bool,
+        #[arg(long)]
+        format: Option<String>,
+    },
     Info {
         #[arg(short = 'f', long)]
         format: Option<String>,
@@ -868,6 +896,8 @@ enum Cmd {
     Volume(VolumeCmd),
     #[command(subcommand)]
     System(SystemCmd),
+    #[command(subcommand, about = "Manage builds")]
+    Builder(BuilderCmd),
     #[command(name = "container-prune", hide = true)]
     ContainerPrune {
         #[arg(short = 'f', long)]
@@ -893,6 +923,10 @@ fn rewrite_args(mut args: Vec<String>) -> Vec<String> {
     let group = args[1].clone();
     let sub = args[2].clone();
     let (group, sub) = (group.as_str(), sub.as_str());
+    if group == "buildx" && matches!(sub, "prune" | "du") {
+        args[1] = "builder".into();
+        return args;
+    }
     let mapped: Option<&str> = match (group, sub) {
         ("container", "ls" | "list" | "ps") => Some("ps"),
         ("container", "rm" | "remove") => Some("rm"),
@@ -1565,7 +1599,7 @@ fn cmd_logs(name: &str, follow: bool, tail: Option<String>, timestamps: bool, de
     Ok(0)
 }
 
-fn cmd_attach(name: &str, no_stdin: bool) -> Result<i32> {
+pub fn cmd_attach(name: &str, no_stdin: bool) -> Result<i32> {
     let c = container::find(name)?;
     if !c.running() {
         bail!("You cannot attach to a stopped container, start it first");
@@ -1997,6 +2031,12 @@ fn cmd_stats(all: bool, no_stream: bool, no_trunc: bool, fmt: Option<String>, na
             names.iter().map(|n| container::find(n)).collect::<Result<Vec<_>>>()?
         })
     };
+    stats_loop(pick, no_stream, no_trunc, fmt)
+}
+
+/// The `stats` display: `pick` chooses the containers again on every refresh,
+/// so containers that start later appear (`compose stats` shares this).
+pub fn stats_loop(pick: impl Fn() -> Result<Vec<Container>>, no_stream: bool, no_trunc: bool, fmt: Option<String>) -> Result<i32> {
     let f = fmt.unwrap_or_else(|| "table {{.ID}}\t{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.MemPerc}}\t{{.NetIO}}\t{{.BlockIO}}\t{{.PIDs}}".into());
     let mut prev: BTreeMap<String, (u64, std::time::Instant)> = BTreeMap::new();
     for c in pick()? {
@@ -2018,6 +2058,253 @@ fn cmd_stats(all: bool, no_stream: bool, no_trunc: bool, fmt: Option<String>, na
         }
         print!("\x1b[2J\x1b[H{}", out);
         let _ = std::io::stdout().flush();
+    }
+}
+
+const DF_HEADERS: [(&str, &str); 5] = [("Type", "TYPE"), ("TotalCount", "TOTAL"), ("Active", "ACTIVE"), ("Size", "SIZE"), ("Reclaimable", "RECLAIMABLE")];
+const DF_IMAGE_HEADERS: [(&str, &str); 10] = [
+    ("Repository", "REPOSITORY"),
+    ("Tag", "TAG"),
+    ("ID", "IMAGE ID"),
+    ("Digest", "DIGEST"),
+    ("CreatedSince", "CREATED"),
+    ("CreatedAt", "CREATED AT"),
+    ("Size", "SIZE"),
+    ("SharedSize", "SHARED SIZE"),
+    ("UniqueSize", "UNIQUE SIZE"),
+    ("Containers", "CONTAINERS"),
+];
+const DF_VOLUME_HEADERS: [(&str, &str); 6] = [("Name", "VOLUME NAME"), ("Links", "LINKS"), ("Size", "SIZE"), ("Driver", "DRIVER"), ("Scope", "SCOPE"), ("Mountpoint", "MOUNTPOINT")];
+const DF_CACHE_HEADERS: [(&str, &str); 8] = [
+    ("ID", "CACHE ID"),
+    ("CacheType", "CACHE TYPE"),
+    ("Size", "SIZE"),
+    ("CreatedSince", "CREATED"),
+    ("LastUsedSince", "LAST USED"),
+    ("UsageCount", "USAGE"),
+    ("Shared", "SHARED"),
+    ("Description", "DESCRIPTION"),
+];
+
+/// `2026-12-09 14:28:12 +0000 UTC`, the docker CLI's `CreatedAt` rendering.
+fn go_time(nanos: i128) -> String {
+    let t = util::rfc3339(nanos);
+    format!("{} {} +0000 UTC", &t[..10], &t[11..19])
+}
+
+/// Reclaimable space as the docker CLI shows it: with its share of the total
+/// when the total is known.
+fn reclaimable(reclaim: u64, total: u64, with_percent: bool) -> String {
+    if with_percent && total > 0 {
+        format!("{} ({}%)", util::human_size_prec(reclaim, 4), reclaim * 100 / total)
+    } else {
+        util::human_size_prec(reclaim, 4)
+    }
+}
+
+fn df_items(df: &Value, key: &str) -> Vec<Value> {
+    df[key].as_array().cloned().unwrap_or_default()
+}
+
+/// The `system df` summary rows from a `GET /system/df` body, with the totals
+/// the API's usage summaries report (`df_usage`), so this CLI and a docker CLI
+/// on fdock's API agree.
+pub fn df_summary(df: &Value) -> Vec<Value> {
+    let n = |v: &Value, k: &str| v[k].as_i64().unwrap_or(0);
+    let images = df_items(df, "Images");
+    let layers = df["LayersSize"].as_u64().unwrap_or(0);
+    // What removing the unused images frees: their layers no other image
+    // shares. (The `GET /system/df` `ImageUsage` summary uses the same rule.)
+    let img_reclaim: u64 = images.iter().filter(|i| n(i, "Containers") == 0 && n(i, "SharedSize") != -1).map(|i| (n(i, "Size") - n(i, "SharedSize")).max(0) as u64).sum::<u64>().min(layers);
+
+    let containers = df_items(df, "Containers");
+    let active = |c: &Value| matches!(c["State"].as_str(), Some("running" | "paused" | "restarting"));
+    let c_total: u64 = containers.iter().map(|c| c["SizeRw"].as_u64().unwrap_or(0)).sum();
+    let c_reclaim: u64 = containers.iter().filter(|c| !active(c)).map(|c| c["SizeRw"].as_u64().unwrap_or(0)).sum();
+
+    let volumes = df_items(df, "Volumes");
+    let links = |v: &Value| v["UsageData"]["RefCount"].as_i64().unwrap_or(0);
+    let vsize = |v: &Value| v["UsageData"]["Size"].as_i64().unwrap_or(0).max(0) as u64;
+    let v_total: u64 = volumes.iter().map(vsize).sum();
+    let v_reclaim: u64 = volumes.iter().filter(|v| links(v) == 0).map(vsize).sum();
+
+    let cache = df_items(df, "BuildCache");
+    let shared = |b: &Value| b["Shared"].as_bool().unwrap_or(false);
+    let in_use = |b: &Value| b["InUse"].as_bool().unwrap_or(false);
+    let b_total: u64 = cache.iter().filter(|b| !shared(b)).map(|b| b["Size"].as_u64().unwrap_or(0)).sum();
+    let b_in_use: u64 = cache.iter().filter(|b| in_use(b) && !shared(b)).map(|b| b["Size"].as_u64().unwrap_or(0)).sum();
+
+    let row = |ty: &str, total: usize, active: usize, size: u64, reclaim: String| {
+        json!({"Type": ty, "TotalCount": total.to_string(), "Active": active.to_string(), "Size": util::human_size_prec(size, 4), "Reclaimable": reclaim})
+    };
+    vec![
+        row("Images", images.len(), images.iter().filter(|i| n(i, "Containers") > 0).count(), layers, reclaimable(img_reclaim, layers, true)),
+        row("Containers", containers.len(), containers.iter().filter(|c| active(c)).count(), c_total, reclaimable(c_reclaim, c_total, true)),
+        row("Local Volumes", volumes.len(), volumes.iter().filter(|v| links(v) > 0).count(), v_total, reclaimable(v_reclaim, v_total, true)),
+        row("Build Cache", cache.len(), cache.iter().filter(|b| in_use(b)).count(), b_total, reclaimable(b_total.saturating_sub(b_in_use), b_total, false)),
+    ]
+}
+
+/// The per-object rows of `system df -v`: images, containers, volumes and
+/// build cache records. `trunc` shortens IDs as the table does.
+#[allow(clippy::type_complexity)]
+fn df_verbose_rows(df: &Value, trunc: bool) -> Result<(Vec<Value>, Vec<Value>, Vec<Value>, Vec<Value>)> {
+    let short = |id: &str| if trunc { id.trim_start_matches("sha256:").chars().take(12).collect() } else { id.to_string() };
+    let images: Vec<Value> = df_items(df, "Images")
+        .iter()
+        .map(|i| {
+            let tag = i["RepoTags"].as_array().and_then(|t| t.first()).and_then(Value::as_str).filter(|t| *t != "<none>:<none>");
+            let (repo, tag) = tag.and_then(|t| t.rsplit_once(':')).filter(|(_, t)| !t.contains('/')).unwrap_or(("<none>", "<none>"));
+            let digest = i["RepoDigests"].as_array().and_then(|d| d.first()).and_then(Value::as_str).and_then(|d| d.split_once('@')).map(|(_, d)| d.to_string()).unwrap_or_default();
+            let size = i["Size"].as_i64().unwrap_or(0);
+            let shared = i["SharedSize"].as_i64().unwrap_or(0);
+            let created = i["Created"].as_i64().unwrap_or(0) as i128 * 1_000_000_000;
+            json!({
+                "Repository": repo,
+                "Tag": tag,
+                "ID": short(i["Id"].as_str().unwrap_or_default()),
+                "Digest": digest,
+                "CreatedSince": util::ago(created),
+                "CreatedAt": go_time(created),
+                "Size": util::human_size_prec(size.max(0) as u64, 3),
+                "SharedSize": if shared == -1 { "N/A".to_string() } else { util::human_size_prec(shared.max(0) as u64, 4) },
+                "UniqueSize": if shared == -1 { "N/A".to_string() } else { util::human_size_prec((size - shared).max(0) as u64, 4) },
+                "Containers": i["Containers"].as_i64().unwrap_or(0).to_string(),
+            })
+        })
+        .collect();
+    let sizes: std::collections::BTreeMap<String, u64> = df_items(df, "Containers").iter().map(|c| (c["Id"].as_str().unwrap_or_default().to_string(), c["SizeRw"].as_u64().unwrap_or(0))).collect();
+    let mut containers = Vec::new();
+    for (id, size) in &sizes {
+        let Ok(c) = container::find(id) else { continue };
+        let fields: Vec<String> = PS_HEADERS.iter().map(|(k, _)| k.to_string()).filter(|k| k != "Size").collect();
+        let mut row = ps_row(&c, !trunc, Some(&fields));
+        row["Size"] = json!(util::human_size_prec(*size, 3));
+        containers.push((c.created, row));
+    }
+    containers.sort_by_key(|c| std::cmp::Reverse(c.0));
+    let containers = containers.into_iter().map(|(_, r)| r).collect();
+    let volumes = df_items(df, "Volumes")
+        .iter()
+        .map(|v| {
+            let size = v["UsageData"]["Size"].as_i64().unwrap_or(-1);
+            json!({
+                "Name": v["Name"],
+                "Driver": v["Driver"],
+                "Scope": v["Scope"],
+                "Mountpoint": v["Mountpoint"],
+                "Labels": v["Labels"].as_object().map(|l| l.iter().map(|(k, x)| format!("{}={}", k, x.as_str().unwrap_or_default())).collect::<Vec<_>>().join(",")).unwrap_or_default(),
+                "Links": v["UsageData"]["RefCount"].as_i64().unwrap_or(0).to_string(),
+                "Size": if size < 0 { "N/A".to_string() } else { util::human_size_prec(size as u64, 3) },
+            })
+        })
+        .collect();
+    let when = |v: &Value| util::parse_rfc3339(v.as_str().unwrap_or_default()).map(util::ago).unwrap_or_default();
+    let cache = df_items(df, "BuildCache")
+        .iter()
+        .map(|b| {
+            json!({
+                "ID": short(b["ID"].as_str().unwrap_or_default()),
+                "CacheType": b["Type"],
+                "Size": util::human_size_prec(b["Size"].as_u64().unwrap_or(0), 3),
+                "CreatedSince": when(&b["CreatedAt"]),
+                "CreatedAt": b["CreatedAt"],
+                "LastUsedSince": when(&b["LastUsedAt"]),
+                "LastUsedAt": b["LastUsedAt"],
+                "UsageCount": b["UsageCount"].as_i64().unwrap_or(0).to_string(),
+                "Shared": b["Shared"].as_bool().unwrap_or(false).to_string(),
+                "InUse": b["InUse"].as_bool().unwrap_or(false).to_string(),
+                "Description": b["Description"],
+            })
+        })
+        .collect();
+    Ok((images, containers, volumes, cache))
+}
+
+fn cmd_df(verbose: bool, fmt: Option<&str>) -> Result<i32> {
+    let df = crate::api::system_df(&[])?;
+    let json_format = matches!(fmt, Some("json") | Some("{{json .}}"));
+    if !verbose {
+        let f = match fmt {
+            None | Some("") | Some("table") => "table {{.Type}}\t{{.TotalCount}}\t{{.Active}}\t{{.Size}}\t{{.Reclaimable}}",
+            Some(_) if json_format => "json",
+            Some(f) => f,
+        };
+        print!("{}", format::render_list(f, &df_summary(&df), &DF_HEADERS)?);
+        return Ok(0);
+    }
+    let table = matches!(fmt, None | Some("") | Some("table"));
+    let (images, containers, volumes, cache) = df_verbose_rows(&df, table)?;
+    if !table {
+        let all = json!({"Images": images, "Containers": containers, "Volumes": volumes, "BuildCache": cache});
+        if json_format {
+            println!("{}", serde_json::to_string(&all)?);
+        } else {
+            println!("{}", format::Template::new(fmt.unwrap_or_default())?.render(&all)?);
+        }
+        return Ok(0);
+    }
+    let mut out = String::from("Images space usage:\n\n");
+    out += &format::render_list("table {{.Repository}}\t{{.Tag}}\t{{.ID}}\t{{.CreatedSince}}\t{{.Size}}\t{{.SharedSize}}\t{{.UniqueSize}}\t{{.Containers}}", &images, &DF_IMAGE_HEADERS)?;
+    out += "\nContainers space usage:\n\n";
+    let mut c_headers = PS_HEADERS.to_vec();
+    c_headers.push(("LocalVolumes", "LOCAL VOLUMES"));
+    out += &format::render_list("table {{.ID}}\t{{.Image}}\t{{.Command}}\t{{.LocalVolumes}}\t{{.Size}}\t{{.RunningFor}}\t{{.Status}}\t{{.Names}}", &containers, &c_headers)?;
+    out += "\nLocal Volumes space usage:\n\n";
+    out += &format::render_list("table {{.Name}}\t{{.Links}}\t{{.Size}}", &volumes, &DF_VOLUME_HEADERS)?;
+    let builder: u64 = df_items(&df, "BuildCache").iter().filter(|b| !b["Shared"].as_bool().unwrap_or(false)).map(|b| b["Size"].as_u64().unwrap_or(0)).sum();
+    out += &format!("\nBuild cache usage: {}\n\n", util::human_size_prec(builder, 4));
+    out += &format::render_list("table {{.ID}}\t{{.CacheType}}\t{{.Size}}\t{{.CreatedSince}}\t{{.LastUsedSince}}\t{{.UsageCount}}\t{{.Shared}}", &cache, &DF_CACHE_HEADERS)?;
+    print!("{}", out);
+    Ok(0)
+}
+
+fn cmd_builder(cmd: BuilderCmd) -> Result<i32> {
+    match cmd {
+        BuilderCmd::Prune { all: _, force: _, filter, keep_storage } => {
+            let keep = keep_storage.as_deref().map(util::parse_bytes).transpose()?.unwrap_or(0).max(0) as u64;
+            let p = crate::build::CachePrune::from_filters(&filters::Filters::from_cli(&filter)?, keep)?;
+            let (deleted, freed) = crate::build::prune_cache(&p)?;
+            if !deleted.is_empty() {
+                println!("Deleted build cache objects:\n{}\n", deleted.join("\n"));
+            }
+            println!("Total reclaimed space: {}", util::human_size_prec(freed, 4));
+            Ok(0)
+        }
+        BuilderCmd::Du { verbose, filter } => {
+            // Same selection as `builder prune --filter`, so `du` previews what
+            // a prune with those filters would remove.
+            let p = crate::build::CachePrune::from_filters(&filters::Filters::from_cli(&filter)?, 0)?;
+            let mut records: Vec<Value> = crate::build::cache_records().into_iter().filter(|r| p.matches(r)).collect();
+            records.sort_by(|a, b| b["Size"].as_u64().cmp(&a["Size"].as_u64()).then_with(|| a["ID"].as_str().cmp(&b["ID"].as_str())));
+            let total: u64 = records.iter().map(|r| r["Size"].as_u64().unwrap_or(0)).sum();
+            let when = |v: &Value| util::parse_rfc3339(v.as_str().unwrap_or_default()).map(util::ago).unwrap_or_default();
+            if verbose {
+                for r in &records {
+                    let rows = vec![
+                        vec!["ID:".to_string(), format::to_text(&r["ID"])],
+                        vec!["Created at:".into(), format::to_text(&r["CreatedAt"])],
+                        vec!["Mutable:".into(), "false".into()],
+                        vec!["Reclaimable:".into(), (!r["InUse"].as_bool().unwrap_or(false)).to_string()],
+                        vec!["Shared:".into(), r["Shared"].as_bool().unwrap_or(false).to_string()],
+                        vec!["Size:".into(), util::human_size_prec(r["Size"].as_u64().unwrap_or(0), 4)],
+                        vec!["Description:".into(), format::to_text(&r["Description"])],
+                        vec!["Usage count:".into(), format::to_text(&r["UsageCount"])],
+                        vec!["Last used:".into(), when(&r["LastUsedAt"])],
+                        vec!["Type:".into(), format::to_text(&r["Type"])],
+                    ];
+                    println!("{}", format::tabwrite(&rows));
+                }
+            } else {
+                let mut rows = vec![vec!["ID".to_string(), "RECLAIMABLE".into(), "SIZE".into(), "LAST ACCESSED".into()]];
+                for r in &records {
+                    rows.push(vec![format::to_text(&r["ID"]), (!r["InUse"].as_bool().unwrap_or(false)).to_string(), util::human_size_prec(r["Size"].as_u64().unwrap_or(0), 4), when(&r["LastUsedAt"])]);
+                }
+                print!("{}", format::tabwrite(&rows));
+            }
+            print!("{}", format::tabwrite(&[vec!["Reclaimable:".to_string(), util::human_size_prec(total, 4)], vec!["Total:".into(), util::human_size_prec(total, 4)]]));
+            Ok(0)
+        }
     }
 }
 
@@ -2341,27 +2628,20 @@ fn cmd_system(cmd: SystemCmd) -> Result<i32> {
             if !i.is_empty() {
                 println!("Deleted Images:\n{}\n", i.join("\n"));
             }
-            println!("Total reclaimed space: {}", util::human_size(f1 + f2 + f3));
+            // Like docker, `system prune` also clears the build cache (all of
+            // it with `-a`); its `until` filter applies there too.
+            let mut cache_filter = filters::Filters::default();
+            for u in pf.filters().values("until") {
+                cache_filter.add("until", u);
+            }
+            let (cache, f4) = crate::build::prune_cache(&crate::build::CachePrune::from_filters(&cache_filter, 0)?)?;
+            if !cache.is_empty() {
+                println!("Deleted build cache objects:\n{}\n", cache.join("\n"));
+            }
+            println!("Total reclaimed space: {}", util::human_size(f1 + f2 + f3 + f4));
             Ok(0)
         }
-        SystemCmd::Df => {
-            let (imgs, img_size) = crate::api::df_images()?;
-            let cs = container::list_all()?;
-            let vols = ops::list_volumes();
-            let used: std::collections::HashSet<&str> = cs.iter().flat_map(|c| c.spec.mounts.iter().filter(|m| m.kind == "volume").map(|m| m.name.as_str())).collect();
-            let img_reclaim: u64 = imgs.iter().filter(|i| i["Containers"].as_u64() == Some(0)).map(|i| i["Size"].as_u64().unwrap_or(0).saturating_sub(i["SharedSize"].as_u64().unwrap_or(0))).sum();
-            let c_size: u64 = cs.iter().map(|c| util::dir_size(&c.upper())).sum();
-            let v_size: u64 = vols.iter().map(|v| util::dir_size(&ops::volumes_root().join(&v.name))).sum();
-            let rows = vec![
-                vec!["TYPE".to_string(), "TOTAL".into(), "ACTIVE".into(), "SIZE".into(), "RECLAIMABLE".into()],
-                vec!["Images".into(), imgs.len().to_string(), imgs.iter().filter(|i| i["Containers"].as_u64().unwrap_or(0) > 0).count().to_string(), util::human_size(img_size), util::human_size(img_reclaim)],
-                vec!["Containers".into(), cs.len().to_string(), cs.iter().filter(|c| c.running()).count().to_string(), util::human_size(c_size), util::human_size(cs.iter().filter(|c| !c.running()).map(|c| util::dir_size(&c.upper())).sum())],
-                vec!["Local Volumes".into(), vols.len().to_string(), vols.iter().filter(|v| used.contains(v.name.as_str())).count().to_string(), util::human_size(v_size), util::human_size(vols.iter().filter(|v| !used.contains(v.name.as_str())).map(|v| util::dir_size(&ops::volumes_root().join(&v.name))).sum())],
-                vec!["Build Cache".into(), "0".into(), "0".into(), "0B".into(), "0B".into()],
-            ];
-            print!("{}", format::tabwrite(&rows));
-            Ok(0)
-        }
+        SystemCmd::Df { verbose, format: fmt } => cmd_df(verbose, fmt.as_deref()),
         SystemCmd::Info { format: fmt } => cmd_info(fmt),
         SystemCmd::Service { socket, authorization_plugin, experimental } => {
             EXPERIMENTAL.store(experimental, std::sync::atomic::Ordering::Relaxed);
@@ -2528,7 +2808,7 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
         Cmd::Top { container: name, .. } => cmd_top(&name),
         Cmd::Stats { all, no_stream, no_trunc, format, containers } => cmd_stats(all, no_stream, no_trunc, format, containers),
         Cmd::Attach { no_stdin, container: name, .. } => cmd_attach(&name, no_stdin),
-        Cmd::Cp { src, dst, .. } => crate::transfer::cp(&src, &dst).map(|_| 0),
+        Cmd::Cp { src, dst, follow, .. } => crate::transfer::cp_with(&src, &dst, follow).map(|_| 0),
         Cmd::Diff { container: name } => crate::transfer::diff(&name).map(|_| 0),
         Cmd::Commit { author, message, change, container: name, repository, .. } => {
             let id = crate::transfer::commit(&name, repository.as_deref(), author, message, &change)?;
@@ -2613,6 +2893,7 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
         Cmd::Network(n) => cmd_network(n),
         Cmd::Volume(v) => cmd_volume(v),
         Cmd::System(s) => cmd_system(s),
+        Cmd::Builder(b) => cmd_builder(b),
         Cmd::ContainerPrune { filter, .. } => {
             let (c, freed) = ops::prune_containers(&prune_filter(&filter)?)?;
             if !c.is_empty() {
@@ -2692,5 +2973,29 @@ mod tests {
         assert_eq!(a, vec!["fdock", "ps", "-a"]);
         let a = rewrite_args(vec!["fdock".into(), "image".into(), "inspect".into(), "x".into()]);
         assert_eq!(a, vec!["fdock", "inspect", "--type=image", "x"]);
+    }
+
+    #[test]
+    fn df_summary_matches_docker_rules() {
+        let df = json!({
+            "LayersSize": 1000,
+            "Images": [
+                {"Size": 600, "SharedSize": 400, "Containers": 1},
+                {"Size": 500, "SharedSize": 400, "Containers": 0},
+                {"Size": 300, "SharedSize": 0, "Containers": 0},
+            ],
+            "Containers": [{"State": "running", "SizeRw": 100}, {"State": "paused", "SizeRw": 50}, {"State": "exited", "SizeRw": 50}],
+            "Volumes": [{"UsageData": {"Size": 10, "RefCount": 1}}, {"UsageData": {"Size": 30, "RefCount": 0}}, {"UsageData": {"Size": -1, "RefCount": 0}}],
+            "BuildCache": [{"Size": 2000, "InUse": false, "Shared": false}, {"Size": 500, "InUse": true, "Shared": false}, {"Size": 70, "Shared": true}],
+        });
+        let rows = df_summary(&df);
+        let cells: Vec<Vec<String>> = rows.iter().map(|r| ["Type", "TotalCount", "Active", "Size", "Reclaimable"].iter().map(|k| r[k].as_str().unwrap().to_string()).collect()).collect();
+        assert_eq!(cells[0], ["Images", "3", "1", "1kB", "400B (40%)"]);
+        assert_eq!(cells[1], ["Containers", "3", "2", "200B", "50B (25%)"]);
+        assert_eq!(cells[2], ["Local Volumes", "3", "1", "40B", "30B (75%)"]);
+        assert_eq!(cells[3], ["Build Cache", "3", "1", "2.5kB", "2kB"]);
+        let empty = df_summary(&json!({}));
+        assert_eq!(empty[1]["Reclaimable"], "0B");
+        assert_eq!(empty[3]["TotalCount"], "0");
     }
 }

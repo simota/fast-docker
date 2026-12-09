@@ -527,39 +527,7 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
         }
         ("GET", ["system", "df"]) => {
             let types: Vec<&str> = req.query.iter().filter(|(k, _)| k.as_str() == "type").map(|(_, v)| v.as_str()).collect();
-            let want = |t: &str| types.is_empty() || types.contains(&t);
-            let mut df = json!({});
-            if want("image") {
-                let (images, layers_size) = df_images()?;
-                df["LayersSize"] = json!(layers_size);
-                df["Images"] = json!(images);
-            }
-            if want("container") {
-                let containers: Vec<Value> = container::list_all()?
-                    .iter()
-                    .map(|c| {
-                        let mut v = container_summary(c);
-                        if let Some(o) = v.as_object_mut() {
-                            o.remove("ImageManifestDescriptor");
-                        }
-                        inspect::add_size(c, &mut v);
-                        v
-                    })
-                    .collect();
-                df["Containers"] = json!(containers);
-            }
-            if want("volume") {
-                let used = ops::volumes_in_use();
-                let volumes: Vec<Value> = ops::list_volumes().iter().map(|v| {
-                    let mut x = inspect::volume(v);
-                    x["UsageData"] = json!({"Size": util::dir_size(&ops::volumes_root().join(&v.name)), "RefCount": if used.contains(&v.name) { 1 } else { 0 }});
-                    x
-                }).collect();
-                df["Volumes"] = json!(volumes);
-            }
-            if want("build-cache") {
-                df["BuildCache"] = json!(crate::build::cache_records());
-            }
+            let mut df = system_df(&types)?;
             if inspect::api_at_least(52) {
                 df_usage(&mut df);
             }
@@ -970,9 +938,11 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
             return Ok(Next::Close);
         }
         ("POST", ["build", "prune"]) => {
-            let deleted: Vec<Value> = crate::build::cache_records().into_iter().map(|r| r["ID"].clone()).collect();
-            let _ = image::remove_tree(&crate::build::cache_dir());
-            let freed = image::gc_layers()?;
+            // `reserved-space` replaced `keep-storage` in API 1.48; both mean
+            // "keep this many bytes of cache".
+            let keep = ["reserved-space", "keep-storage"].iter().find_map(|k| req.q(k).filter(|v| !v.is_empty())).map(|v| v.parse::<u64>().map_err(|_| crate::errdefs::invalid_parameter(format!("invalid keep-storage value {:?}", v)))).transpose()?.unwrap_or(0);
+            let p = crate::build::CachePrune::from_filters(&Filters::from_query(req.q("filters"))?, keep)?;
+            let (deleted, freed) = crate::build::prune_cache(&p)?;
             conn.json(200, &json!({"CachesDeleted": deleted, "SpaceReclaimed": freed}))?;
         }
         (_, ["images", rest @ ..]) if !rest.is_empty() => {
@@ -1207,6 +1177,46 @@ fn container_summary(c: &Container) -> Value {
         v["Health"] = inspect::health_summary(c);
     }
     v
+}
+
+/// The `GET /system/df` body without the API-version dependent usage
+/// summaries; `types` (`image`, `container`, `volume`, `build-cache`) limits
+/// it to those sections, empty means all. `system df` renders this same data.
+pub fn system_df(types: &[&str]) -> Result<Value> {
+    let want = |t: &str| types.is_empty() || types.contains(&t);
+    let mut df = json!({});
+    if want("image") {
+        let (images, layers_size) = df_images()?;
+        df["LayersSize"] = json!(layers_size);
+        df["Images"] = json!(images);
+    }
+    if want("container") {
+        let containers: Vec<Value> = container::list_all()?
+            .iter()
+            .map(|c| {
+                let mut v = container_summary(c);
+                if let Some(o) = v.as_object_mut() {
+                    o.remove("ImageManifestDescriptor");
+                }
+                inspect::add_size(c, &mut v);
+                v
+            })
+            .collect();
+        df["Containers"] = json!(containers);
+    }
+    if want("volume") {
+        let used = ops::volumes_in_use();
+        let volumes: Vec<Value> = ops::list_volumes().iter().map(|v| {
+            let mut x = inspect::volume(v);
+            x["UsageData"] = json!({"Size": util::dir_size(&ops::volumes_root().join(&v.name)), "RefCount": if used.contains(&v.name) { 1 } else { 0 }});
+            x
+        }).collect();
+        df["Volumes"] = json!(volumes);
+    }
+    if want("build-cache") {
+        df["BuildCache"] = json!(crate::build::cache_records());
+    }
+    Ok(df)
 }
 
 pub fn df_images() -> Result<(Vec<Value>, u64)> {
@@ -2431,15 +2441,18 @@ fn df_usage(df: &mut Value) {
     }
     let items = |df: &Value, k: &str| -> Option<Vec<Value>> { df.get(k).and_then(|v| v.as_array()).cloned() };
     if let Some(images) = items(df, "Images") {
-        let total: u64 = images.iter().map(|i| i["Size"].as_u64().unwrap_or(0)).sum();
+        // Layers shared by several images count once, as in `LayersSize`.
+        let total: u64 = df["LayersSize"].as_u64().unwrap_or_else(|| images.iter().map(|i| i["Size"].as_u64().unwrap_or(0)).sum());
         let reclaim: u64 = images.iter().filter(|i| i["Containers"].as_u64() == Some(0)).map(|i| i["Size"].as_u64().unwrap_or(0).saturating_sub(i["SharedSize"].as_u64().unwrap_or(0))).sum();
         let active = images.iter().filter(|i| i["Containers"].as_u64().unwrap_or(0) > 0).count();
         df["ImageUsage"] = usage(&images, active, reclaim, total);
     }
     if let Some(containers) = items(df, "Containers") {
         let total: u64 = containers.iter().map(|c| c["SizeRw"].as_u64().unwrap_or(0)).sum();
-        let reclaim: u64 = containers.iter().filter(|c| c["State"] != "running").map(|c| c["SizeRw"].as_u64().unwrap_or(0)).sum();
-        let active = containers.iter().filter(|c| c["State"] == "running").count();
+        // Paused and restarting containers hold their writable layer too.
+        let live = |c: &Value| matches!(c["State"].as_str(), Some("running" | "paused" | "restarting"));
+        let reclaim: u64 = containers.iter().filter(|c| !live(c)).map(|c| c["SizeRw"].as_u64().unwrap_or(0)).sum();
+        let active = containers.iter().filter(|c| live(c)).count();
         df["ContainerUsage"] = usage(&containers, active, reclaim, total);
     }
     if let Some(volumes) = items(df, "Volumes") {

@@ -229,6 +229,41 @@ fn buildkit_version() -> Vec<u8> {
     Writer::new().str(1, "github.com/moby/buildkit").str(2, BUILDKIT_VERSION).str(3, env!("CARGO_PKG_VERSION")).done()
 }
 
+/// A `moby.buildkit.v1.PruneRequest`: `filter` (1, each a comma-separated
+/// list of `key==value`, `key~=value` or bare `key` conditions, all of which
+/// must hold), `keepDuration` (3, nanoseconds of recent use to keep) and
+/// `reservedSpace`/`keepBytes` (4). `all` (2) selects nothing extra: no fdock
+/// cache record is ever in use.
+fn prune_request(req: &[u8]) -> Result<build::CachePrune> {
+    let mut f = crate::filters::Filters::default();
+    let mut keep_duration = 0i64;
+    let mut keep_bytes = 0u64;
+    let mut r = proto::Reader::new(req);
+    while let Some((field, v)) = r.next()? {
+        match field {
+            1 => {
+                for cond in v.string().split(',').map(str::trim).filter(|c| !c.is_empty()) {
+                    let (k, op, val) = ["!=", "==", "~=", "="].iter().find_map(|op| cond.split_once(op).map(|(k, v)| (k, *op, v))).unwrap_or((cond, "==", "true"));
+                    if op == "!=" {
+                        return Err(crate::errdefs::invalid_parameter(format!("unsupported prune filter {:?}", cond)));
+                    }
+                    if k != "until" {
+                        f.add(k.trim(), val.trim());
+                    }
+                }
+            }
+            3 => keep_duration = v.uint() as i64,
+            4 => keep_bytes = v.uint(),
+            _ => {}
+        }
+    }
+    let mut p = build::CachePrune::from_filters(&f, keep_bytes)?;
+    if keep_duration > 0 {
+        p.until = Some(util::now_nanos() - keep_duration as i128);
+    }
+    Ok(p)
+}
+
 fn usage_records() -> Vec<(PathBuf, Vec<u8>)> {
     let mut out = Vec::new();
     let Ok(rd) = fs::read_dir(build::cache_dir()) else { return out };
@@ -358,12 +393,19 @@ fn dispatch(s: &mut Stream, path: &str) -> Result<()> {
                 Ok(w.done())
             }),
             "Prune" => {
-                s.recv()?;
+                let req = s.recv()?;
+                let selected: std::collections::HashSet<PathBuf> = build::select_cache(&prune_request(&req.unwrap_or_default())?).into_iter().map(|(p, _)| p).collect();
+                let mut removed = false;
                 for (p, r) in usage_records() {
-                    fs::remove_file(&p)?;
-                    s.send(&r)?;
+                    if selected.contains(&p) {
+                        fs::remove_file(&p)?;
+                        removed = true;
+                        s.send(&r)?;
+                    }
                 }
-                image::gc_layers()?;
+                if removed {
+                    image::gc_layers()?;
+                }
                 Ok(())
             }
             _ => Err(h2::Status { code: h2::UNIMPLEMENTED, message: format!("unknown method {}", path) }.into()),
