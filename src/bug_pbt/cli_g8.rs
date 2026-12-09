@@ -50,7 +50,7 @@ fn f30_example_rmi_with_unreadable_user() {
     crate::ops::bug_pbt_g8::in_child("cli::bug_pbt_g8::f30_example_rmi_with_unreadable_user", || {
         let spec = StoreSpec { volumes: vec![false], containers: vec![CtrSpec { mounts: vec![], image: 0, running: false, paused: false, network: 0 }], warm: true };
         fresh_root(&util::root(), "ex");
-        build(&spec);
+        build_store(&spec);
         image_setup(&ReposSpec { tags: vec![Some(0)], variants: vec![vec![]] });
         inject(&spec, &Fault::State(0, Damage::Corrupt));
         assert!(rmi(0).is_err());

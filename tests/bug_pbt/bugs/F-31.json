@@ -1,0 +1,31 @@
+{
+  "id": "F-31",
+  "commits": [
+    "63dd5bc"
+  ],
+  "source": "docs/store-consistency.md (acceptance condition 5: read failures cannot authorize destructive decisions); hunks of 63dd5bc in src/managed.rs (disable: if let Ok(c) = Container::load(..))",
+  "title": "plugin disable/remove proceeded when the plugin's container could not be read",
+  "contract": "Under a fault in the plugin container's record or elsewhere in the store, plugin disable and plugin rm -f fail leaving the store unchanged or behave as on the intact store; a missing container still allows disable",
+  "status": "pbt",
+  "tests": [
+    "managed::bug_pbt_g8::f31_prop_plugin_disable_and_remove_fail_closed"
+  ],
+  "examples": [
+    "managed::tests::container_read_failures_prevent_plugin_disable_and_removal",
+    "managed::tests::missing_container_still_allows_plugin_disable"
+  ],
+  "mutants": [
+    {
+      "name": "f31_read_error_means_no_container",
+      "kind": "revert",
+      "test": "managed::bug_pbt_g8::f31_prop_plugin_disable_and_remove_fail_closed",
+      "edits": [
+        {
+          "file": "src/managed.rs",
+          "old": "    match Container::load(&p.container_id()) {\n        Ok(c) => crate::ops::remove(&c, true, false)?,\n        Err(e) if e.downcast_ref::<std::io::Error>().is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound) => {}\n        Err(e) => return Err(e),\n    }",
+          "new": "    if let Ok(c) = Container::load(&p.container_id()) {\n        crate::ops::remove(&c, true, false)?;\n    }"
+        }
+      ]
+    }
+  ]
+}

@@ -158,7 +158,7 @@ fn damage(path: &Path, d: Damage) {
 
 /// Writes the store of `spec` below the current FDOCK_ROOT; returns the
 /// containers' handles (as created).
-pub(crate) fn build(spec: &StoreSpec) -> Vec<Container> {
+pub(crate) fn build_store(spec: &StoreSpec) -> Vec<Container> {
     let root = util::root();
     for (i, anon) in spec.volumes.iter().enumerate() {
         let dir = volumes_root().join(vol_name(i));
@@ -340,7 +340,7 @@ pub(crate) fn fail_closed_as<T: PartialEq + std::fmt::Debug>(
     atomic: bool,
 ) -> std::result::Result<Clean<T>, TestCaseError> {
     let a = fresh_root(base, "faulted");
-    let handles = build(spec);
+    let handles = build_store(spec);
     setup(spec);
     inject(spec, f);
     let a0 = snapshot(&a);
@@ -348,7 +348,7 @@ pub(crate) fn fail_closed_as<T: PartialEq + std::fmt::Debug>(
     let a1 = snapshot(&a);
 
     let b = fresh_root(base, "clean");
-    let handles = build(spec);
+    let handles = build_store(spec);
     setup(spec);
     let b0 = snapshot(&b);
     let rb = op(&handles).map_err(|e| format!("{:#}", e));
@@ -450,7 +450,7 @@ fn f25_example_unreadable_user_keeps_its_volume() {
         let spec = StoreSpec { volumes: vec![true], containers: vec![CtrSpec { mounts: vec![0], image: 0, running: false, paused: false, network: 0 }], warm: true };
         let base = util::root();
         fresh_root(&base, "ex");
-        build(&spec);
+        build_store(&spec);
         inject(&spec, &Fault::State(0, Damage::Corrupt));
         assert!(remove_volume("vol0", false).is_err());
         assert!(prune_volumes(true, &crate::filters::PruneFilter::default()).is_err());
@@ -494,7 +494,7 @@ fn f26_example_dangling_listing_with_unreadable_user() {
     in_child("ops::bug_pbt_g8::f26_example_dangling_listing_with_unreadable_user", || {
         let spec = StoreSpec { volumes: vec![false], containers: vec![CtrSpec { mounts: vec![0], image: 0, running: false, paused: false, network: 0 }], warm: true };
         fresh_root(&util::root(), "ex");
-        build(&spec);
+        build_store(&spec);
         inject(&spec, &Fault::Config(0, Damage::Directory));
         assert!(filtered_volumes(&volume_filter(Some(true))).is_err());
         assert!(crate::api::system_df(&["volume"]).is_err());
@@ -511,13 +511,13 @@ fn f27_prop_local_volume_unmount_fails_closed() {
                 Ok(hs.iter().flat_map(|c| c.spec.mounts.iter().map(move |m| may_unmount_local(container::list_live(), c, &m.name))).collect())
             };
             let a = fresh_root(&base, "faulted");
-            let ha = build(&spec);
+            let ha = build_store(&spec);
             inject(&spec, &f);
             let a0 = snapshot(&a);
             let got = decide(&ha).unwrap();
             prop_assert_eq!(delta(&a0, &snapshot(&a)), BTreeMap::new());
             fresh_root(&base, "clean");
-            let hb = build(&spec);
+            let hb = build_store(&spec);
             let clean = decide(&hb).unwrap();
             // Model: no other running container mounts the volume.
             let model: Vec<bool> = spec.containers.iter().enumerate().flat_map(|(i, c)| c.mounts.iter().map(move |v| (i, *v))).map(|(i, v)| {
@@ -539,7 +539,7 @@ fn f27_example_unreadable_running_user_keeps_mount() {
         let user = CtrSpec { mounts: vec![0], image: 0, running: true, paused: false, network: 0 };
         let spec = StoreSpec { volumes: vec![false], containers: vec![user.clone(), user], warm: true };
         fresh_root(&util::root(), "ex");
-        let hs = build(&spec);
+        let hs = build_store(&spec);
         inject(&spec, &Fault::State(1, Damage::Corrupt));
         assert!(!may_unmount_local(container::list_live(), &hs[0], "vol0"));
     });
