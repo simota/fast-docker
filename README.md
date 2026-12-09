@@ -12,6 +12,7 @@ Commands
 - E2E suites (inside `scripts/dev.sh bash`): `tests/e2e.sh`, `tests/e2e_build.sh`, `tests/e2e_api.sh`, `tests/e2e_net.sh`, `tests/e2e_checkpoint.sh` (needs `criu`), `tests/e2e_plugin.sh` (needs `python3`; fixtures in `tests/plugin/`), `tests/e2e_buildkit.sh` (needs the `docker-buildx` CLI plugin), `tests/e2e_swarm.sh` (drives swarm through `docker-cli`), `tests/e2e_swarm_multi.sh` (nodes in network namespaces; external CA fixture in `tests/swarm/`), `tests/compat/diff.py REF_DOCKER_HOST FDOCK_DOCKER_HOST` (runs the same docker CLI cases against a reference Docker engine and fdock and diffs normalized output), `tests/e2e_rootless.sh` (run as a non-root user with `/etc/subuid` entries, `uidmap` and `slirp4netns`)
 - Benchmark: `N=20 scripts/bench.sh fdock` / `N=20 scripts/bench.sh docker`
 - Heavy-workload benchmark (pull, build, streaming, cp, save/load): `scripts/bench_heavy.sh fdock` / `scripts/bench_heavy.sh docker`
+- Container lookup benchmark (N containers, CLI and API, vs a baseline binary): `scripts/bench_lookup.py --baseline OLD --candidate NEW --rootfs-tar ROOTFS.tar`; design, results and invariants in `docs/container-lookup.md`; lookup index checks: `cargo test container::lookup_tests`, `tests/mutants_lookup.sh`, `tests/compat/lookup_stress.py`, CLI help parity: `tests/compat/cli_help_diff.py OLD NEW`
 - Docker Engine API socket: `fdock system service --socket /var/run/fdock.sock`, then `DOCKER_HOST=unix:///var/run/fdock.sock docker ...`
 
 Source map
@@ -21,6 +22,7 @@ Source map
 - `src/vmguest.rs`, `src/vmproto.rs` — VM guest init and vsock agent; frame protocol shared with the host
 - `scripts/vm-assets.sh` — VM kernel and initramfs (Alpine `linux-virt`, minirootfs, guest `fdock`)
 - `src/api.rs` — Docker Engine API server
+- `src/container.rs` — container records, `find` and the lookup index (`containers/.idx`: by name and by ID prefix)
 - `src/ops.rs` — create (with `validate_create`, the daemon-side checks shared by `run`/`create` and `POST /containers/create`) / start / stop / kill / rm / volumes / prune
 - `src/filters.rs` — list and prune filters (`--filter k=v` and `?filters=`): accepted keys, value validation and matching for containers, images, networks, volumes and prunes, shared by the CLI and the API
 - `src/errdefs.rs` — typed error classes the API maps to status codes (`InvalidParameter` → 400)

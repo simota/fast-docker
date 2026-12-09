@@ -173,6 +173,18 @@ def main() -> int:
                 return cli_once(bins[who], key, env)
             return api_once(socks[who], key)
 
+        if "cli" in a.modes:
+            # Process-spawn floor of this harness: no binary can go below it.
+            floor = {}
+            for label, cmd in (("true", ["true"]), ("candidate --version", [a.candidate, "--version"])):
+                ts = []
+                for _ in range(a.cand_runs):
+                    t = time.perf_counter()
+                    subprocess.run(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                    ts.append(time.perf_counter() - t)
+                floor[label] = summary(ts)
+                print(f"cli floor {label:20} {floor[label]['median_ms']:.3f}ms", flush=True)
+            result["cli_floor"] = floor
         for mode in a.modes.split(","):
             out = {}
             for kind, key in {**keys, **miss}.items():
