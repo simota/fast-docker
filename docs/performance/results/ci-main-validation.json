@@ -1,0 +1,25 @@
+{
+  "run_id": 48204042275,
+  "head_sha": "e6984107a82501e67fc753966f173303fb63ee2f",
+  "jobs": [
+    {
+      "id": 147963302792,
+      "name": "cli-api-parity",
+      "status": "completed",
+      "conclusion": "failure",
+      "runner_id": 0,
+      "steps": [],
+      "html_url": "https://github.com/simota/fast-docker/actions/runs/48204042275/job/147963302792"
+    },
+    {
+      "id": 147963303062,
+      "name": "check",
+      "status": "completed",
+      "conclusion": "failure",
+      "runner_id": 0,
+      "steps": [],
+      "html_url": "https://github.com/simota/fast-docker/actions/runs/48204042275/job/147963303062"
+    }
+  ],
+  "note": "The merged main revision also failed before runner assignment or steps; deployment gates remain unverified."
+}

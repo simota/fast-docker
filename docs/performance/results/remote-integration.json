@@ -1,0 +1,11 @@
+{
+  "code_pr": "https://github.com/simota/fast-docker/pull/2",
+  "merged": true,
+  "merged_at": "2026-12-09T01:20:47Z",
+  "measured_code_commit": "8b4cb76f9692a715ffd3f80a0917b2ad622d93b3",
+  "observed_main_commit": "e6984107a82501e67fc753966f173303fb63ee2f",
+  "measured_tree": "c1b7ae770607367962fac0b86ffc073c84b7c19c",
+  "observed_main_tree": "c1b7ae770607367962fac0b86ffc073c84b7c19c",
+  "tree_identical": true,
+  "note": "Remote main advanced during this task through PR #2. Its complete tree equals the measured code tree. Existing merge is preserved; measurement evidence is a separate documentation change."
+}

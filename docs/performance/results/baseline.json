@@ -1,0 +1,4505 @@
+{
+  "schema_version": 1,
+  "started_utc": "2026-12-09T00:32:44.103124+00:00",
+  "command": [
+    "scripts/bench_logs.py",
+    "--baseline",
+    "target/perf-baseline/fdock-tests",
+    "--test-server",
+    "--socketpair",
+    "--rows",
+    "10000,500000,2000000",
+    "--tails",
+    "100,all",
+    "--concurrency",
+    "1,4",
+    "--trials",
+    "3",
+    "--output",
+    "docs/performance/results/baseline.json",
+    "--baseline-revision",
+    "9e7ae88e7c5e04555f68ba1ffb794c47b756458d",
+    "--build-label",
+    "cargo test --locked --release; rustc 1.100.1; opt-level=3 fat-LTO codegen-units=1; identical test-only driver",
+    "--work-dir",
+    "target",
+    "--keep-fixtures"
+  ],
+  "script_sha256": "32f5823d30f5cf5ded0c26d27ffcb59f6cbc9e344807178cf8165d96968ed2e4",
+  "git_head_at_execution": "9e7ae88e7c5e04555f68ba1ffb794c47b756458d",
+  "git_status_at_execution": "M src/api.rs\n M src/logs.rs\n?? docs/\n?? scripts/bench_logs.py",
+  "environment": {
+    "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+    "machine": "x86_64",
+    "python": "3.12.16 (main, Oct 26 2026, 14:08:45) [Clang 23.1.3 ]",
+    "cpu_model": "AMD EPYC 9V74 80-Core Processor",
+    "logical_cpus": 9,
+    "cpu_affinity": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8
+    ],
+    "cpu_max": null,
+    "memory_max": null,
+    "meminfo": "MemTotal:       10206448 kB\nMemFree:         8210868 kB\nMemAvailable:    9440064 kB\nBuffers:           10928 kB\nCached:          1294820 kB\nSwapCached:            0 kB\nActive:           669936 kB\nInactive:         680996 kB\nActive(anon):        156 kB\nInactive(anon):    74952 kB\nActive(file):     669780 kB\nInactive(file):   606044 kB\nUnevictable:       29944 kB\nMlocked:               0 kB\nSwapTotal:             0 kB\nSwapFree:              0 kB\nDirty:             26672 kB\nWriteback:             0 kB\nAnonPages:         75380 kB\nMapped:            69176 kB\nShmem:                24 kB\nKReclaimable:     267072 kB\nSlab:             333644 kB\nSReclaimable:     267072 kB\nSUnreclaim:        66572 kB\nKernelStack:        3896 kB\nPageTables:         4616 kB\nSecPageTables:         0 kB\nNFS_Unstable:          0 kB\nBounce:                0 kB\nWritebackTmp:          0 kB\nCommitLimit:     5103224 kB\nCommitted_AS:     555276 kB\nVmallocTotal:   34359738367 kB\nVmallocUsed:        5160 kB\nVmallocChunk:          0 kB\nPercpu:             2880 kB\nAnonHugePages:         0 kB\nShmemHugePages:        0 kB\nShmemPmdMapped:        0 kB\nFileHugePages:      6144 kB\nFilePmdMapped:         0 kB\nBalloon:               0 kB\nHugePages_Total:       0\nHugePages_Free:        0\nHugePages_Rsvd:        0\nHugePages_Surp:        0\nHugepagesize:       2048 kB\nHugetlb:               0 kB\nDirectMap4k:      282624 kB\nDirectMap2M:     6135808 kB\nDirectMap1G:    20971520 kB",
+    "filesystem": "ext2/ext3",
+    "mounts": "151 72 0:48 / / rw,nosuid,nodev,relatime - tmpfs tmpfs rw,mode=755,uid=1000,gid=1000\n152 151 0:49 / /dev rw,nosuid,nodev,relatime - tmpfs tmpfs rw,mode=755,uid=1000,gid=1000\n153 152 0:31 /null /dev/null rw,nosuid - tmpfs tmpfs rw,size=65536k,mode=755\n154 152 0:31 /zero /dev/zero rw,nosuid - tmpfs tmpfs rw,size=65536k,mode=755\n155 152 0:31 /full /dev/full rw,nosuid - tmpfs tmpfs rw,size=65536k,mode=755\n156 152 0:31 /random /dev/random rw,nosuid - tmpfs tmpfs rw,size=65536k,mode=755\n157 152 0:31 /urandom /dev/urandom rw,nosuid - tmpfs tmpfs rw,size=65536k,mode=755\n158 152 0:31 /tty /dev/tty rw,nosuid - tmpfs tmpfs rw,size=65536k,mode=755\n159 152 0:50 / /dev/pts rw,nosuid,noexec,relatime - devpts devpts rw,mode=620,ptmxmode=666\n160 151 0:27 /usr/bin /bin ro,nosuid,nodev,relatime - overlay overlay rw,lowerdir=/run/kata-containers/erofs-multi-layer/90683907401e44b6bc9215721ae99cc4/lower-0,upperdir=/run/kata-containers/erofs-multi-layer/90683907401e44b6bc9215721ae99cc4/upper/upper,workdir=/run/kata-containers/erofs-multi-layer/90683907401e44b6bc9215721ae99cc4/upper/work,index=off,metacopy=off\n161 151 0:27 /etc /etc ro,nosuid,nodev,relatime - overlay overlay rw,lowerdir=/run/kata-containers/erofs-multi-layer/90683907401e44b6bc9215721ae99cc4/lower-0,upperdir=/run/kata-containers/erofs-multi-layer/90683907401e44b6bc9215721ae99cc4/upper/upper,workdir=/run/kata-containers/erofs-multi-layer/90683907401e44b6bc9215721ae99cc4/upper/work,index=off,metacopy=off\n162 151 254:48 /.arcade-git/aggregate-skills /home/agent/.codex/.arcade-git/aggregate-skills ro,nosuid,nodev,relatime - ext4 /dev/vdd rw\n163 151 254:48 /plugins/cache /home/agent/.codex/plugins/cache ro,nosuid,nodev,relatime - ext4 /dev/vdd rw\n164 151 254:48 /skills /home/agent/.codex/skills ro,nosuid,nodev,relatime - ext4 /dev/vdd rw\n165 164 254:48 /skills/remote-skills /home/agent/.codex/skills/remote-skills ro,nosuid,nodev,relatime - ext4 /dev/vdd rw\n166 165 254:48 /skills/remote-skills /home/agent/.codex/skills/remote-skills ro,nosuid,nodev,relatime - ext4 /dev/vdd rw\n167 151 0:27 /opt/codex/bin/codex /home/agent/.codex/tmp/arg0-linux/codex-arg0LU0ceo/codex-linux-sandbox ro,nosuid,nodev,relatime - overlay overlay rw,lowerdir=/run/kata-containers/erofs-multi-layer/90683907401e44b6bc9215721ae99cc4/lower-0,upperdir=/run/kata-containers/erofs-multi-layer/90683907401e44b6bc9215721ae99cc4/upper/upper,workdir=/run/kata-containers/erofs-multi-layer/90683907401e44b6bc9215721ae99cc4/upper/work,index=off,metacopy=off\n168 151 0:27 /usr/lib /lib ro,nosuid,nodev,relatime - overlay overlay rw,lowerdir=/run/kata-containers/erofs-multi-layer/90683907401e44b6bc9215721ae99cc4/lower-0,upperdir=/run/kata-containers/erofs-multi-layer/90683907401e44b6bc9215721ae99cc4/upper/upper,workdir=/run/kata-containers/erofs-multi-layer/90683907401e44b6bc9215721ae99cc4/upper/work,index=off,metacopy=off\n169 151 0:27 /usr/lib64 /lib64 ro,nosuid,nodev,relatime - overlay overlay rw,lowerdir=/run/kata-containers/erofs-multi-layer/90683907401e44b6bc9215721ae99cc4/lower-0,upperdir=/run/kata-containers/erofs-multi-layer/90683907401e44b6bc9215721ae99cc4/upper/upper,workdir=/run/kata-containers/erofs-multi-layer/90683907401e44b6bc9215721ae99cc4/upper/work,index=off,metacopy=off\n170 151 0:27 /opt/codex /opt/codex ro,nosuid,nodev,relatime - overlay overlay rw,lowerdir=/run/kata-containers/erofs-multi-layer/90683907401e44b6bc9215721ae99cc4/lower-0,upperdir=/run/kata-containers/erofs-multi-layer/90683907401e44b6bc9215721ae99cc4/upper/upper,workdir=/run/kata-containers/erofs-multi-layer/90683907401e44b6bc9215721ae99cc4/upper/work,index=off,metacopy=off\n171 170 0:43 / /opt/codex/browsers ro,nosuid,nodev,relatime - tmpfs tmpfs rw,mode=755,uid=1000,gid=1000\n172 151 0:27 /usr/sbin /sbin ro,nosuid,nodev,relatime - overlay overlay rw,lowerdir=/run/kata-containers/erofs-multi-layer/90683907401e44b6bc9215721ae99cc4/lower-0,upperdir=/run/kata-containers/erofs-multi-layer/90683907401e44b6bc9215721ae99cc4/upper/upper,workdir=/run/kata-containers/erofs-multi-layer/90683907401e44b6bc9215721ae99cc4/upper/work,index=off,metacopy=off\n173 151 0:27 /usr /usr ro,nosuid,nodev,relatime - overlay overlay rw,lowerdir=/run/kata-containers/erofs-multi-layer/90683907401e44b6bc9215721ae99cc4/lower-0,upperdir=/run/kata-containers/erofs-multi-layer/90683907401e44b6bc9215721ae99cc4/upper/upper,workdir=/run/kata-containers/erofs-multi-layer/90683907401e44b6bc9215721ae99cc4/upper/work,index=off,metacopy=off\n174 151 254:16 /scratch/429ec1acbdd0 /workspace/scratch/429ec1acbdd0 ro,nosuid,nodev,relatime - ext4 /dev/vdb rw\n175 174 254:16 /scratch/429ec1acbdd0 /workspace/scratch/429ec1acbdd0 rw,nosuid,nodev,relatime - ext4 /dev/vdb rw\n176 175 254:16 /scratch/429ec1acbdd0/.codex /workspace/scratch/429ec1acbdd0/.codex ro,nosuid,nodev,relatime - ext4 /dev/vdb rw\n177 175 0:51 / /workspace/scratch/429ec1acbdd0/.git ro,nosuid,nodev,relatime - tmpfs tmpfs rw,mode=555,uid=1000,gid=1000\n178 175 0:52 / /workspace/scratch/429ec1acbdd0/.agents ro,nosuid,nodev,relatime - tmpfs tmpfs rw,mode=555,uid=1000,gid=1000\n179 175 0:53 / /workspace/scratch/429ec1acbdd0/.aws ro,nosuid,nodev,relatime - tmpfs tmpfs rw,mode=555,uid=1000,gid=1000\n180 166 254:48 /skills/remote-skills /home/agent/.codex/skills/remote-skills rw,nosuid,nodev,relatime - ext4 /dev/vdd rw\n181 180 254:48 /skills/remote-skills/.git /home/agent/.codex/skills/remote-skills/.git ro,nosuid,nodev,relatime - ext4 /dev/vdd rw\n182 180 0:54 / /home/agent/.codex/skills/remote-skills/.agents ro,nosuid,nodev,relatime - tmpfs tmpfs rw,mode=555,uid=1000,gid=1000\n183 180 0:55 / /home/agent/.codex/skills/remote-skills/.codex ro,nosuid,nodev,relatime - tmpfs tmpfs rw,mode=555,uid=1000,gid=1000\n184 180 0:56 / /home/agent/.codex/skills/remote-skills/.aws ro,nosuid,nodev,relatime - tmpfs tmpfs rw,mode=555,uid=1000,gid=1000\n185 162 254:48 /.arcade-git/aggregate-skills /home/agent/.codex/.arcade-git/aggregate-skills rw,nosuid,nodev,relatime - ext4 /dev/vdd rw\n186 185 0:57 / /home/agent/.codex/.arcade-git/aggregate-skills/.git ro,nosuid,nodev,relatime - tmpfs tmpfs rw,mode=555,uid=1000,gid=1000\n187 185 0:58 / /home/agent/.codex/.arcade-git/aggregate-skills/.agents ro,nosuid,nodev,relatime - tmpfs tmpfs rw,mode=555,uid=1000,gid=1000\n188 185 0:59 / /home/agent/.codex/.arcade-git/aggregate-skills/.codex ro,nosuid,nodev,relatime - tmpfs tmpfs rw,mode=555,uid=1000,gid=1000\n189 185 0:60 / /home/agent/.codex/.arcade-git/aggregate-skills/.aws ro,nosuid,nodev,relatime - tmpfs tmpfs rw,mode=555,uid=1000,gid=1000\n190 151 0:61 / /proc rw,nosuid,nodev,noexec,relatime - proc proc rw",
+    "rustc_version": "rustc 1.100.1 (20ddd0171 2026-11-25)\nbinary: rustc\ncommit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf\ncommit-date: 2026-11-25\nhost: x86_64-unknown-linux-gnu\nrelease: 1.100.1\nLLVM version: 23.1.5"
+  },
+  "configuration": {
+    "baseline": "target/perf-baseline/fdock-tests",
+    "candidate": null,
+    "test_server": true,
+    "socketpair": true,
+    "rows": [
+      10000,
+      500000,
+      2000000
+    ],
+    "tails": [
+      100,
+      "all"
+    ],
+    "concurrency": [
+      1,
+      4
+    ],
+    "trials": 3,
+    "rotations": 3,
+    "cache": "warm",
+    "stream": "both",
+    "since": null,
+    "until": null,
+    "timestamps": false,
+    "details": false,
+    "timeout": 180.0,
+    "output": "/workspace/scratch/429ec1acbdd0/fast-docker/docs/performance/results/baseline.json",
+    "work_dir": "target",
+    "keep_fixtures": true,
+    "baseline_revision": "9e7ae88e7c5e04555f68ba1ffb794c47b756458d",
+    "candidate_revision": null,
+    "build_label": "cargo test --locked --release; rustc 1.100.1; opt-level=3 fat-LTO codegen-units=1; identical test-only driver"
+  },
+  "binaries": {
+    "baseline": {
+      "path": "/workspace/scratch/429ec1acbdd0/fast-docker/target/perf-baseline/fdock-tests",
+      "sha256": "0f4f1a7da99f6970bff64ce4720b2b3197465b37ce82da061851719071c4e615",
+      "bytes": 12584240,
+      "source_revision_user_supplied": "9e7ae88e7c5e04555f68ba1ffb794c47b756458d"
+    }
+  },
+  "scope": {
+    "request": "request send on preconnected socketpair through production HTTP routing, container metadata, all requested log payload, and EOF",
+    "first_log_payload": "first received byte after HTTP headers and the first 8-byte multiplex header",
+    "server": "production serve_stream/server_state through preconnected socketpairs, the same path as Compose; excludes listen/connect and main/CLI/rootless initialization",
+    "startup": "separately measured process spawn to successful API ping; includes readiness polling resolution up to 5 ms",
+    "resource": "fresh server process per trial; /proc process CPU and I/O deltas; lifetime VmHWM after verified responses",
+    "load": "closed batch: all readers ready before shared barrier; one preconnected anonymous Unix socketpair per request",
+    "validation": "whole-wire SHA-256 and exact wire size prove all generated frame/stream/order/content/count expectations",
+    "build_configuration": "user-supplied shared label, not independently verified",
+    "warmup": "no log-request warmup; readiness ping only; process/code-cache effects not equivalent to machine cold startup",
+    "cache": "each log file fully read before each trial; page-cache warm; equal conditioning for both variants",
+    "filesystem_limit": "tmpfs results measure memory-backed file I/O, not physical disk cold-read latency; see environment.filesystem",
+    "statistics": "all raw samples retained; median/min/max only; concurrent response samples share a trial and are not independent"
+  },
+  "work_directory": "/workspace/scratch/429ec1acbdd0/fast-docker/target/flb-7psk8mf9",
+  "fixtures": [
+    {
+      "version": 1,
+      "rows": 10000,
+      "root": "/workspace/scratch/429ec1acbdd0/fast-docker/target/flb-7psk8mf9/root-10000",
+      "container_id": "2d86e48186233474847638bef0edd771d7f646e20e9eab2f593fa0e8fdf8e089",
+      "rotated_files": 3,
+      "files": [
+        {
+          "path": "containers/2d86e48186233474847638bef0edd771d7f646e20e9eab2f593fa0e8fdf8e089/2d86e48186233474847638bef0edd771d7f646e20e9eab2f593fa0e8fdf8e089-json.log.3",
+          "records": 2500,
+          "bytes": 434785,
+          "sha256": "9d18abe6ac54fa5f5f5193c0d17111dbc192244fae98918ae7c06a88ac8c07e2"
+        },
+        {
+          "path": "containers/2d86e48186233474847638bef0edd771d7f646e20e9eab2f593fa0e8fdf8e089/2d86e48186233474847638bef0edd771d7f646e20e9eab2f593fa0e8fdf8e089-json.log.2",
+          "records": 2500,
+          "bytes": 434740,
+          "sha256": "93fdc014afebda7712b8569f93d0e5bee9aea2cf00ec0148127b7d2f57e9a238"
+        },
+        {
+          "path": "containers/2d86e48186233474847638bef0edd771d7f646e20e9eab2f593fa0e8fdf8e089/2d86e48186233474847638bef0edd771d7f646e20e9eab2f593fa0e8fdf8e089-json.log.1",
+          "records": 2500,
+          "bytes": 434741,
+          "sha256": "bee49f75677d2d79877f90f12dbc159f091d4ffd33498942adef1e8869b588fe"
+        },
+        {
+          "path": "containers/2d86e48186233474847638bef0edd771d7f646e20e9eab2f593fa0e8fdf8e089/2d86e48186233474847638bef0edd771d7f646e20e9eab2f593fa0e8fdf8e089-json.log",
+          "records": 2500,
+          "bytes": 434740,
+          "sha256": "9cd525a35bbc20230ed33f339eae1ad6f285e7544a74b6dcc002b3ff15febdb9"
+        }
+      ],
+      "oracles": {
+        "100": {
+          "wire_bytes": 10440,
+          "records": 100,
+          "payload_bytes": 9640,
+          "newlines": 100,
+          "stdout_records": 80,
+          "stderr_records": 20,
+          "wire_sha256": "835b946a8c6fe5c6c89f980d28d0a851803a772687de4a9d96cfa8b84c2a9d2c"
+        },
+        "all": {
+          "wire_bytes": 1044000,
+          "records": 10000,
+          "payload_bytes": 964000,
+          "newlines": 10000,
+          "stdout_records": 8000,
+          "stderr_records": 2000,
+          "wire_sha256": "8cbc9b76841e49c11c1f2ba70d5ea489e010a302e1e815effe0e9874716f8750"
+        }
+      },
+      "config_sha256": "51d30089aa6ef59919d130c228e9b9433b41e2eb24d5a339c1c43ac0b0be418f",
+      "state_sha256": "396f2ffa5d2836a529f113d655e953df3b6b5681674b90bac4e714f7336cba41"
+    },
+    {
+      "version": 1,
+      "rows": 500000,
+      "root": "/workspace/scratch/429ec1acbdd0/fast-docker/target/flb-7psk8mf9/root-500000",
+      "container_id": "f452d5e553a20f4693a9178dd4e515a581216ab1d55eeb7a610132da4d97eceb",
+      "rotated_files": 3,
+      "files": [
+        {
+          "path": "containers/f452d5e553a20f4693a9178dd4e515a581216ab1d55eeb7a610132da4d97eceb/f452d5e553a20f4693a9178dd4e515a581216ab1d55eeb7a610132da4d97eceb-json.log.3",
+          "records": 125000,
+          "bytes": 21737376,
+          "sha256": "72ab531603149124acf8463d63827de1ae1bfe43597eae1c12c8755d4e6a6d3f"
+        },
+        {
+          "path": "containers/f452d5e553a20f4693a9178dd4e515a581216ab1d55eeb7a610132da4d97eceb/f452d5e553a20f4693a9178dd4e515a581216ab1d55eeb7a610132da4d97eceb-json.log.2",
+          "records": 125000,
+          "bytes": 21737331,
+          "sha256": "405e5bd583f1d382c4c4b1552d2302b82ad817293973b3ab64facaef580a85fa"
+        },
+        {
+          "path": "containers/f452d5e553a20f4693a9178dd4e515a581216ab1d55eeb7a610132da4d97eceb/f452d5e553a20f4693a9178dd4e515a581216ab1d55eeb7a610132da4d97eceb-json.log.1",
+          "records": 125000,
+          "bytes": 21737331,
+          "sha256": "92f010227fa34d8db102205a8da8f72785bb15110e0b58fb7378004e6c5d6acd"
+        },
+        {
+          "path": "containers/f452d5e553a20f4693a9178dd4e515a581216ab1d55eeb7a610132da4d97eceb/f452d5e553a20f4693a9178dd4e515a581216ab1d55eeb7a610132da4d97eceb-json.log",
+          "records": 125000,
+          "bytes": 21737332,
+          "sha256": "164cbf5d569d66266b456f4cea299fd08da11458ee81dc3ade451897ccf9e793"
+        }
+      ],
+      "oracles": {
+        "100": {
+          "wire_bytes": 10440,
+          "records": 100,
+          "payload_bytes": 9640,
+          "newlines": 100,
+          "stdout_records": 80,
+          "stderr_records": 20,
+          "wire_sha256": "f9571b741222241a3c937fee8ec33b9e3726599787078c88a49c530e257be508"
+        },
+        "all": {
+          "wire_bytes": 52200000,
+          "records": 500000,
+          "payload_bytes": 48200000,
+          "newlines": 500000,
+          "stdout_records": 400000,
+          "stderr_records": 100000,
+          "wire_sha256": "576c40447a91fd8235cefde3e6ba100bb3d51c9462eed0436181bcd67d7523c8"
+        }
+      },
+      "config_sha256": "4005299c9721507c3037f0c8c23b58b00891e12e1fcd0e3c9cec138e7aea62b9",
+      "state_sha256": "396f2ffa5d2836a529f113d655e953df3b6b5681674b90bac4e714f7336cba41"
+    },
+    {
+      "version": 1,
+      "rows": 2000000,
+      "root": "/workspace/scratch/429ec1acbdd0/fast-docker/target/flb-7psk8mf9/root-2000000",
+      "container_id": "a14c48686266e7b612a4283f7cced2c8e1d516fab426c346d80f9ce99c0423f0",
+      "rotated_files": 3,
+      "files": [
+        {
+          "path": "containers/a14c48686266e7b612a4283f7cced2c8e1d516fab426c346d80f9ce99c0423f0/a14c48686266e7b612a4283f7cced2c8e1d516fab426c346d80f9ce99c0423f0-json.log.3",
+          "records": 500000,
+          "bytes": 86949370,
+          "sha256": "d0286edff103dc382f4a16499854d2553ea9d1f1d224a9ad5661d63d9873969b"
+        },
+        {
+          "path": "containers/a14c48686266e7b612a4283f7cced2c8e1d516fab426c346d80f9ce99c0423f0/a14c48686266e7b612a4283f7cced2c8e1d516fab426c346d80f9ce99c0423f0-json.log.2",
+          "records": 500000,
+          "bytes": 86949369,
+          "sha256": "5e27b486042fab7bad710ee2272a0bf82cd83b425048a7ffa4e6385e9b5c85fe"
+        },
+        {
+          "path": "containers/a14c48686266e7b612a4283f7cced2c8e1d516fab426c346d80f9ce99c0423f0/a14c48686266e7b612a4283f7cced2c8e1d516fab426c346d80f9ce99c0423f0-json.log.1",
+          "records": 500000,
+          "bytes": 86949326,
+          "sha256": "62ec133fc22ec891c002c4f22ac2a3a7ab4d92093236a0d2e4acee33b2afade0"
+        },
+        {
+          "path": "containers/a14c48686266e7b612a4283f7cced2c8e1d516fab426c346d80f9ce99c0423f0/a14c48686266e7b612a4283f7cced2c8e1d516fab426c346d80f9ce99c0423f0-json.log",
+          "records": 500000,
+          "bytes": 86949369,
+          "sha256": "1169aff8182cb9e0d5561b40fb0a8f981154585a5d268b613538918871f64d9a"
+        }
+      ],
+      "oracles": {
+        "100": {
+          "wire_bytes": 10440,
+          "records": 100,
+          "payload_bytes": 9640,
+          "newlines": 100,
+          "stdout_records": 80,
+          "stderr_records": 20,
+          "wire_sha256": "86cb16418bc8a6812cc51ab4d4b09fe9095141729767e27a0f7e1cca63497b84"
+        },
+        "all": {
+          "wire_bytes": 208800000,
+          "records": 2000000,
+          "payload_bytes": 192800000,
+          "newlines": 2000000,
+          "stdout_records": 1600000,
+          "stderr_records": 400000,
+          "wire_sha256": "ca42204c9438f3ad24caade9f9edecbcc865fa886ece382dd0ef93a53b030136"
+        }
+      },
+      "config_sha256": "99940903fc39cb2c66e2743d4781831b27c13e5d194c7790072e5d4a64864ab0",
+      "state_sha256": "396f2ffa5d2836a529f113d655e953df3b6b5681674b90bac4e714f7336cba41"
+    }
+  ],
+  "results": [
+    {
+      "variant": "baseline",
+      "rows": 10000,
+      "tail": 100,
+      "concurrency": 1,
+      "order_index": 0,
+      "cache": "warm",
+      "success": true,
+      "startup_ms": 1.990132,
+      "server_before": {
+        "cpu_seconds": 0.0,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 4984832,
+        "VmRSS_bytes": 4984832,
+        "Threads": 4,
+        "rchar": 8030,
+        "wchar": 66,
+        "syscr": 13,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_after": {
+        "cpu_seconds": 0.0,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 9228288,
+        "VmRSS_bytes": 6225920,
+        "Threads": 3,
+        "rchar": 1747279,
+        "wchar": 66,
+        "syscr": 79,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_cpu_ms": 0.0,
+      "server_peak_rss_bytes": 9228288,
+      "server_rchar_delta": 1739249,
+      "server_read_bytes_delta": 0,
+      "server_write_bytes_delta": 0,
+      "responses": [
+        {
+          "success": true,
+          "start_monotonic_ns": 1355141289095,
+          "finish_monotonic_ns": 1355145686239,
+          "headers_ms": 0.270329,
+          "first_log_payload_ms": 3.739199,
+          "last_payload_ms": 3.933473,
+          "complete_ms": 4.397144,
+          "client_cpu_ms": 0.301758,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "835b946a8c6fe5c6c89f980d28d0a851803a772687de4a9d96cfa8b84c2a9d2c",
+          "receive_calls": 26,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        }
+      ],
+      "wave_ms": 4.397144,
+      "correct_requests_per_second": 227.42034375039796,
+      "correct_log_records_per_second": 22742.034375039795
+    },
+    {
+      "variant": "baseline",
+      "rows": 10000,
+      "tail": 100,
+      "concurrency": 1,
+      "order_index": 1,
+      "cache": "warm",
+      "success": true,
+      "startup_ms": 3.599478,
+      "server_before": {
+        "cpu_seconds": 0.0,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 4870144,
+        "VmRSS_bytes": 4870144,
+        "Threads": 4,
+        "rchar": 8030,
+        "wchar": 66,
+        "syscr": 13,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_after": {
+        "cpu_seconds": 0.01,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 9097216,
+        "VmRSS_bytes": 6111232,
+        "Threads": 3,
+        "rchar": 1747279,
+        "wchar": 66,
+        "syscr": 79,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_cpu_ms": 10.0,
+      "server_peak_rss_bytes": 9097216,
+      "server_rchar_delta": 1739249,
+      "server_read_bytes_delta": 0,
+      "server_write_bytes_delta": 0,
+      "responses": [
+        {
+          "success": true,
+          "start_monotonic_ns": 1355155627611,
+          "finish_monotonic_ns": 1355170435003,
+          "headers_ms": 0.142456,
+          "first_log_payload_ms": 14.770236,
+          "last_payload_ms": 14.770236,
+          "complete_ms": 14.807392,
+          "client_cpu_ms": 0.260728,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "835b946a8c6fe5c6c89f980d28d0a851803a772687de4a9d96cfa8b84c2a9d2c",
+          "receive_calls": 3,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        }
+      ],
+      "wave_ms": 14.807392,
+      "correct_requests_per_second": 67.53383715376752,
+      "correct_log_records_per_second": 6753.383715376752
+    },
+    {
+      "variant": "baseline",
+      "rows": 10000,
+      "tail": 100,
+      "concurrency": 1,
+      "order_index": 2,
+      "cache": "warm",
+      "success": true,
+      "startup_ms": 1.849089,
+      "server_before": {
+        "cpu_seconds": 0.0,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 4825088,
+        "VmRSS_bytes": 4825088,
+        "Threads": 4,
+        "rchar": 8030,
+        "wchar": 66,
+        "syscr": 13,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_after": {
+        "cpu_seconds": 0.01,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 8986624,
+        "VmRSS_bytes": 6029312,
+        "Threads": 3,
+        "rchar": 1747279,
+        "wchar": 66,
+        "syscr": 79,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_cpu_ms": 10.0,
+      "server_peak_rss_bytes": 8986624,
+      "server_rchar_delta": 1739249,
+      "server_read_bytes_delta": 0,
+      "server_write_bytes_delta": 0,
+      "responses": [
+        {
+          "success": true,
+          "start_monotonic_ns": 1355179571717,
+          "finish_monotonic_ns": 1355191679102,
+          "headers_ms": 0.163668,
+          "first_log_payload_ms": 11.488529,
+          "last_payload_ms": 11.549271,
+          "complete_ms": 12.107385,
+          "client_cpu_ms": 0.331252,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "835b946a8c6fe5c6c89f980d28d0a851803a772687de4a9d96cfa8b84c2a9d2c",
+          "receive_calls": 4,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        }
+      ],
+      "wave_ms": 12.107385,
+      "correct_requests_per_second": 82.59421832212324,
+      "correct_log_records_per_second": 8259.421832212323
+    },
+    {
+      "variant": "baseline",
+      "rows": 10000,
+      "tail": 100,
+      "concurrency": 4,
+      "order_index": 0,
+      "cache": "warm",
+      "success": true,
+      "startup_ms": 1.765913,
+      "server_before": {
+        "cpu_seconds": 0.0,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 4358144,
+        "VmRSS_bytes": 4358144,
+        "Threads": 7,
+        "rchar": 8030,
+        "wchar": 66,
+        "syscr": 13,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_after": {
+        "cpu_seconds": 0.02,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 15908864,
+        "VmRSS_bytes": 6074368,
+        "Threads": 3,
+        "rchar": 6965023,
+        "wchar": 66,
+        "syscr": 274,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_cpu_ms": 20.0,
+      "server_peak_rss_bytes": 15908864,
+      "server_rchar_delta": 6956993,
+      "server_read_bytes_delta": 0,
+      "server_write_bytes_delta": 0,
+      "responses": [
+        {
+          "success": true,
+          "start_monotonic_ns": 1355205964565,
+          "finish_monotonic_ns": 1355212529391,
+          "headers_ms": 0.271821,
+          "first_log_payload_ms": 6.526037,
+          "last_payload_ms": 6.526037,
+          "complete_ms": 6.564826,
+          "client_cpu_ms": 0.548056,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "835b946a8c6fe5c6c89f980d28d0a851803a772687de4a9d96cfa8b84c2a9d2c",
+          "receive_calls": 3,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1355205985436,
+          "finish_monotonic_ns": 1355218469627,
+          "headers_ms": 0.223498,
+          "first_log_payload_ms": 11.68765,
+          "last_payload_ms": 11.856105,
+          "complete_ms": 12.484191,
+          "client_cpu_ms": 0.642755,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "835b946a8c6fe5c6c89f980d28d0a851803a772687de4a9d96cfa8b84c2a9d2c",
+          "receive_calls": 18,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1355206103154,
+          "finish_monotonic_ns": 1355217832117,
+          "headers_ms": 0.175967,
+          "first_log_payload_ms": 11.095544,
+          "last_payload_ms": 11.174684,
+          "complete_ms": 11.728963,
+          "client_cpu_ms": 0.228961,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "835b946a8c6fe5c6c89f980d28d0a851803a772687de4a9d96cfa8b84c2a9d2c",
+          "receive_calls": 36,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1355206026018,
+          "finish_monotonic_ns": 1355213134006,
+          "headers_ms": 0.186242,
+          "first_log_payload_ms": 6.204411,
+          "last_payload_ms": 7.086085,
+          "complete_ms": 7.107988,
+          "client_cpu_ms": 0.387927,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "835b946a8c6fe5c6c89f980d28d0a851803a772687de4a9d96cfa8b84c2a9d2c",
+          "receive_calls": 24,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        }
+      ],
+      "wave_ms": 12.505062,
+      "correct_requests_per_second": 319.87046525638976,
+      "correct_log_records_per_second": 31987.046525638976
+    },
+    {
+      "variant": "baseline",
+      "rows": 10000,
+      "tail": 100,
+      "concurrency": 4,
+      "order_index": 1,
+      "cache": "warm",
+      "success": true,
+      "startup_ms": 1.92295,
+      "server_before": {
+        "cpu_seconds": 0.0,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 4902912,
+        "VmRSS_bytes": 4902912,
+        "Threads": 7,
+        "rchar": 8030,
+        "wchar": 66,
+        "syscr": 13,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_after": {
+        "cpu_seconds": 0.02,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 17760256,
+        "VmRSS_bytes": 6860800,
+        "Threads": 3,
+        "rchar": 6965023,
+        "wchar": 66,
+        "syscr": 274,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_cpu_ms": 20.0,
+      "server_peak_rss_bytes": 17760256,
+      "server_rchar_delta": 6956993,
+      "server_read_bytes_delta": 0,
+      "server_write_bytes_delta": 0,
+      "responses": [
+        {
+          "success": true,
+          "start_monotonic_ns": 1355229728607,
+          "finish_monotonic_ns": 1355238174751,
+          "headers_ms": 0.170088,
+          "first_log_payload_ms": 8.335797,
+          "last_payload_ms": 8.335797,
+          "complete_ms": 8.446144,
+          "client_cpu_ms": 0.37002,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "835b946a8c6fe5c6c89f980d28d0a851803a772687de4a9d96cfa8b84c2a9d2c",
+          "receive_calls": 3,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1355229751267,
+          "finish_monotonic_ns": 1355236888800,
+          "headers_ms": 0.184819,
+          "first_log_payload_ms": 6.482281,
+          "last_payload_ms": 6.588332,
+          "complete_ms": 7.137533,
+          "client_cpu_ms": 0.482898,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "835b946a8c6fe5c6c89f980d28d0a851803a772687de4a9d96cfa8b84c2a9d2c",
+          "receive_calls": 15,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1355229778552,
+          "finish_monotonic_ns": 1355240590427,
+          "headers_ms": 0.13835,
+          "first_log_payload_ms": 9.921037,
+          "last_payload_ms": 10.012675,
+          "complete_ms": 10.811875,
+          "client_cpu_ms": 0.311172,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "835b946a8c6fe5c6c89f980d28d0a851803a772687de4a9d96cfa8b84c2a9d2c",
+          "receive_calls": 15,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1355229949056,
+          "finish_monotonic_ns": 1355240366219,
+          "headers_ms": 0.220023,
+          "first_log_payload_ms": 9.489689,
+          "last_payload_ms": 9.669551,
+          "complete_ms": 10.417163,
+          "client_cpu_ms": 0.332498,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "835b946a8c6fe5c6c89f980d28d0a851803a772687de4a9d96cfa8b84c2a9d2c",
+          "receive_calls": 39,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        }
+      ],
+      "wave_ms": 10.86182,
+      "correct_requests_per_second": 368.26240906220136,
+      "correct_log_records_per_second": 36826.24090622014
+    },
+    {
+      "variant": "baseline",
+      "rows": 10000,
+      "tail": 100,
+      "concurrency": 4,
+      "order_index": 2,
+      "cache": "warm",
+      "success": true,
+      "startup_ms": 2.056954,
+      "server_before": {
+        "cpu_seconds": 0.0,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 4960256,
+        "VmRSS_bytes": 4960256,
+        "Threads": 7,
+        "rchar": 8030,
+        "wchar": 66,
+        "syscr": 13,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_after": {
+        "cpu_seconds": 0.03,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 15429632,
+        "VmRSS_bytes": 6946816,
+        "Threads": 3,
+        "rchar": 6965023,
+        "wchar": 66,
+        "syscr": 274,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_cpu_ms": 30.0,
+      "server_peak_rss_bytes": 15429632,
+      "server_rchar_delta": 6956993,
+      "server_read_bytes_delta": 0,
+      "server_write_bytes_delta": 0,
+      "responses": [
+        {
+          "success": true,
+          "start_monotonic_ns": 1355253585136,
+          "finish_monotonic_ns": 1355265404140,
+          "headers_ms": 0.298131,
+          "first_log_payload_ms": 11.782208,
+          "last_payload_ms": 11.782208,
+          "complete_ms": 11.819004,
+          "client_cpu_ms": 0.287918,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "835b946a8c6fe5c6c89f980d28d0a851803a772687de4a9d96cfa8b84c2a9d2c",
+          "receive_calls": 3,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1355253521405,
+          "finish_monotonic_ns": 1355260743506,
+          "headers_ms": 0.795293,
+          "first_log_payload_ms": 6.234266,
+          "last_payload_ms": 6.370983,
+          "complete_ms": 7.222101,
+          "client_cpu_ms": 0.277373,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "835b946a8c6fe5c6c89f980d28d0a851803a772687de4a9d96cfa8b84c2a9d2c",
+          "receive_calls": 17,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1355253466051,
+          "finish_monotonic_ns": 1355267416656,
+          "headers_ms": 0.342078,
+          "first_log_payload_ms": 13.374553,
+          "last_payload_ms": 13.450378,
+          "complete_ms": 13.950605,
+          "client_cpu_ms": 0.264193,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "835b946a8c6fe5c6c89f980d28d0a851803a772687de4a9d96cfa8b84c2a9d2c",
+          "receive_calls": 21,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1355253506457,
+          "finish_monotonic_ns": 1355262828942,
+          "headers_ms": 0.250159,
+          "first_log_payload_ms": 9.23281,
+          "last_payload_ms": 9.23281,
+          "complete_ms": 9.322485,
+          "client_cpu_ms": 0.356249,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "835b946a8c6fe5c6c89f980d28d0a851803a772687de4a9d96cfa8b84c2a9d2c",
+          "receive_calls": 3,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        }
+      ],
+      "wave_ms": 13.950605,
+      "correct_requests_per_second": 286.72591618786424,
+      "correct_log_records_per_second": 28672.591618786428
+    },
+    {
+      "variant": "baseline",
+      "rows": 10000,
+      "tail": "all",
+      "concurrency": 1,
+      "order_index": 0,
+      "cache": "warm",
+      "success": true,
+      "startup_ms": 1.616206,
+      "server_before": {
+        "cpu_seconds": 0.0,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 4329472,
+        "VmRSS_bytes": 4329472,
+        "Threads": 4,
+        "rchar": 8030,
+        "wchar": 66,
+        "syscr": 13,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_after": {
+        "cpu_seconds": 0.01,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 8167424,
+        "VmRSS_bytes": 5308416,
+        "Threads": 3,
+        "rchar": 1747279,
+        "wchar": 66,
+        "syscr": 79,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_cpu_ms": 10.0,
+      "server_peak_rss_bytes": 8167424,
+      "server_rchar_delta": 1739249,
+      "server_read_bytes_delta": 0,
+      "server_write_bytes_delta": 0,
+      "responses": [
+        {
+          "success": true,
+          "start_monotonic_ns": 1355274834628,
+          "finish_monotonic_ns": 1355294172427,
+          "headers_ms": 0.176217,
+          "first_log_payload_ms": 3.007913,
+          "last_payload_ms": 18.196742,
+          "complete_ms": 19.337799,
+          "client_cpu_ms": 11.121313,
+          "received_wire_bytes": 1044000,
+          "received_wire_sha256": "8cbc9b76841e49c11c1f2ba70d5ea489e010a302e1e815effe0e9874716f8750",
+          "receive_calls": 3945,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 10000,
+            "payload_bytes": 964000,
+            "newlines": 10000,
+            "stdout_records": 8000,
+            "stderr_records": 2000
+          }
+        }
+      ],
+      "wave_ms": 19.337799,
+      "correct_requests_per_second": 51.712193305970345,
+      "correct_log_records_per_second": 517121.93305970344
+    },
+    {
+      "variant": "baseline",
+      "rows": 10000,
+      "tail": "all",
+      "concurrency": 1,
+      "order_index": 1,
+      "cache": "warm",
+      "success": true,
+      "startup_ms": 1.648896,
+      "server_before": {
+        "cpu_seconds": 0.0,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 4919296,
+        "VmRSS_bytes": 4919296,
+        "Threads": 4,
+        "rchar": 8030,
+        "wchar": 66,
+        "syscr": 13,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_after": {
+        "cpu_seconds": 0.0,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 9097216,
+        "VmRSS_bytes": 6160384,
+        "Threads": 3,
+        "rchar": 1747279,
+        "wchar": 66,
+        "syscr": 79,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_cpu_ms": 0.0,
+      "server_peak_rss_bytes": 9097216,
+      "server_rchar_delta": 1739249,
+      "server_read_bytes_delta": 0,
+      "server_write_bytes_delta": 0,
+      "responses": [
+        {
+          "success": true,
+          "start_monotonic_ns": 1355301794784,
+          "finish_monotonic_ns": 1355315209428,
+          "headers_ms": 0.167523,
+          "first_log_payload_ms": 2.70251,
+          "last_payload_ms": 13.012886,
+          "complete_ms": 13.414644,
+          "client_cpu_ms": 8.839832,
+          "received_wire_bytes": 1044000,
+          "received_wire_sha256": "8cbc9b76841e49c11c1f2ba70d5ea489e010a302e1e815effe0e9874716f8750",
+          "receive_calls": 5024,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 10000,
+            "payload_bytes": 964000,
+            "newlines": 10000,
+            "stdout_records": 8000,
+            "stderr_records": 2000
+          }
+        }
+      ],
+      "wave_ms": 13.414644,
+      "correct_requests_per_second": 74.54539978846998,
+      "correct_log_records_per_second": 745453.9978846997
+    },
+    {
+      "variant": "baseline",
+      "rows": 10000,
+      "tail": "all",
+      "concurrency": 1,
+      "order_index": 2,
+      "cache": "warm",
+      "success": true,
+      "startup_ms": 1.959286,
+      "server_before": {
+        "cpu_seconds": 0.0,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 4898816,
+        "VmRSS_bytes": 4898816,
+        "Threads": 4,
+        "rchar": 8030,
+        "wchar": 66,
+        "syscr": 13,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_after": {
+        "cpu_seconds": 0.0,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 9080832,
+        "VmRSS_bytes": 6090752,
+        "Threads": 3,
+        "rchar": 1747279,
+        "wchar": 66,
+        "syscr": 79,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_cpu_ms": 0.0,
+      "server_peak_rss_bytes": 9080832,
+      "server_rchar_delta": 1739249,
+      "server_read_bytes_delta": 0,
+      "server_write_bytes_delta": 0,
+      "responses": [
+        {
+          "success": true,
+          "start_monotonic_ns": 1355323023400,
+          "finish_monotonic_ns": 1355336628402,
+          "headers_ms": 0.206753,
+          "first_log_payload_ms": 2.914882,
+          "last_payload_ms": 13.207611,
+          "complete_ms": 13.605002,
+          "client_cpu_ms": 8.889301,
+          "received_wire_bytes": 1044000,
+          "received_wire_sha256": "8cbc9b76841e49c11c1f2ba70d5ea489e010a302e1e815effe0e9874716f8750",
+          "receive_calls": 4851,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 10000,
+            "payload_bytes": 964000,
+            "newlines": 10000,
+            "stdout_records": 8000,
+            "stderr_records": 2000
+          }
+        }
+      ],
+      "wave_ms": 13.605002,
+      "correct_requests_per_second": 73.50237802243616,
+      "correct_log_records_per_second": 735023.7802243616
+    },
+    {
+      "variant": "baseline",
+      "rows": 10000,
+      "tail": "all",
+      "concurrency": 4,
+      "order_index": 0,
+      "cache": "warm",
+      "success": true,
+      "startup_ms": 1.591198,
+      "server_before": {
+        "cpu_seconds": 0.0,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 5025792,
+        "VmRSS_bytes": 5025792,
+        "Threads": 7,
+        "rchar": 8030,
+        "wchar": 66,
+        "syscr": 13,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_after": {
+        "cpu_seconds": 0.07,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 19673088,
+        "VmRSS_bytes": 6963200,
+        "Threads": 3,
+        "rchar": 6965023,
+        "wchar": 66,
+        "syscr": 274,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_cpu_ms": 70.0,
+      "server_peak_rss_bytes": 19673088,
+      "server_rchar_delta": 6956993,
+      "server_read_bytes_delta": 0,
+      "server_write_bytes_delta": 0,
+      "responses": [
+        {
+          "success": true,
+          "start_monotonic_ns": 1355345321224,
+          "finish_monotonic_ns": 1355373592039,
+          "headers_ms": 0.199993,
+          "first_log_payload_ms": 9.748515,
+          "last_payload_ms": 27.362634,
+          "complete_ms": 28.270815,
+          "client_cpu_ms": 8.197726,
+          "received_wire_bytes": 1044000,
+          "received_wire_sha256": "8cbc9b76841e49c11c1f2ba70d5ea489e010a302e1e815effe0e9874716f8750",
+          "receive_calls": 3417,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 10000,
+            "payload_bytes": 964000,
+            "newlines": 10000,
+            "stdout_records": 8000,
+            "stderr_records": 2000
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1355345344404,
+          "finish_monotonic_ns": 1355373568723,
+          "headers_ms": 0.150287,
+          "first_log_payload_ms": 5.277267,
+          "last_payload_ms": 28.193472,
+          "complete_ms": 28.224319,
+          "client_cpu_ms": 8.458674,
+          "received_wire_bytes": 1044000,
+          "received_wire_sha256": "8cbc9b76841e49c11c1f2ba70d5ea489e010a302e1e815effe0e9874716f8750",
+          "receive_calls": 2437,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 10000,
+            "payload_bytes": 964000,
+            "newlines": 10000,
+            "stdout_records": 8000,
+            "stderr_records": 2000
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1355345401916,
+          "finish_monotonic_ns": 1355375808928,
+          "headers_ms": 0.157178,
+          "first_log_payload_ms": 7.623108,
+          "last_payload_ms": 30.371909,
+          "complete_ms": 30.407012,
+          "client_cpu_ms": 8.465752,
+          "received_wire_bytes": 1044000,
+          "received_wire_sha256": "8cbc9b76841e49c11c1f2ba70d5ea489e010a302e1e815effe0e9874716f8750",
+          "receive_calls": 2490,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 10000,
+            "payload_bytes": 964000,
+            "newlines": 10000,
+            "stdout_records": 8000,
+            "stderr_records": 2000
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1355345366577,
+          "finish_monotonic_ns": 1355377311532,
+          "headers_ms": 0.131139,
+          "first_log_payload_ms": 5.070765,
+          "last_payload_ms": 30.823017,
+          "complete_ms": 31.944955,
+          "client_cpu_ms": 12.780342,
+          "received_wire_bytes": 1044000,
+          "received_wire_sha256": "8cbc9b76841e49c11c1f2ba70d5ea489e010a302e1e815effe0e9874716f8750",
+          "receive_calls": 5851,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 10000,
+            "payload_bytes": 964000,
+            "newlines": 10000,
+            "stdout_records": 8000,
+            "stderr_records": 2000
+          }
+        }
+      ],
+      "wave_ms": 31.990308,
+      "correct_requests_per_second": 125.03787084513222,
+      "correct_log_records_per_second": 1250378.708451322
+    },
+    {
+      "variant": "baseline",
+      "rows": 10000,
+      "tail": "all",
+      "concurrency": 4,
+      "order_index": 1,
+      "cache": "warm",
+      "success": true,
+      "startup_ms": 1.890421,
+      "server_before": {
+        "cpu_seconds": 0.0,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 4960256,
+        "VmRSS_bytes": 4960256,
+        "Threads": 7,
+        "rchar": 8030,
+        "wchar": 66,
+        "syscr": 13,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_after": {
+        "cpu_seconds": 0.07,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 19615744,
+        "VmRSS_bytes": 6946816,
+        "Threads": 3,
+        "rchar": 6965023,
+        "wchar": 66,
+        "syscr": 274,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_cpu_ms": 70.0,
+      "server_peak_rss_bytes": 19615744,
+      "server_rchar_delta": 6956993,
+      "server_read_bytes_delta": 0,
+      "server_write_bytes_delta": 0,
+      "responses": [
+        {
+          "success": true,
+          "start_monotonic_ns": 1355388319029,
+          "finish_monotonic_ns": 1355415885813,
+          "headers_ms": 0.263268,
+          "first_log_payload_ms": 7.857473,
+          "last_payload_ms": 26.626551,
+          "complete_ms": 27.566784,
+          "client_cpu_ms": 10.641263,
+          "received_wire_bytes": 1044000,
+          "received_wire_sha256": "8cbc9b76841e49c11c1f2ba70d5ea489e010a302e1e815effe0e9874716f8750",
+          "receive_calls": 2495,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 10000,
+            "payload_bytes": 964000,
+            "newlines": 10000,
+            "stdout_records": 8000,
+            "stderr_records": 2000
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1355388426221,
+          "finish_monotonic_ns": 1355406453767,
+          "headers_ms": 0.126351,
+          "first_log_payload_ms": 6.330141,
+          "last_payload_ms": 17.221656,
+          "complete_ms": 18.027546,
+          "client_cpu_ms": 9.023725,
+          "received_wire_bytes": 1044000,
+          "received_wire_sha256": "8cbc9b76841e49c11c1f2ba70d5ea489e010a302e1e815effe0e9874716f8750",
+          "receive_calls": 5224,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 10000,
+            "payload_bytes": 964000,
+            "newlines": 10000,
+            "stdout_records": 8000,
+            "stderr_records": 2000
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1355388336544,
+          "finish_monotonic_ns": 1355414630392,
+          "headers_ms": 0.210539,
+          "first_log_payload_ms": 5.717254,
+          "last_payload_ms": 25.584995,
+          "complete_ms": 26.293848,
+          "client_cpu_ms": 12.982478,
+          "received_wire_bytes": 1044000,
+          "received_wire_sha256": "8cbc9b76841e49c11c1f2ba70d5ea489e010a302e1e815effe0e9874716f8750",
+          "receive_calls": 1636,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 10000,
+            "payload_bytes": 964000,
+            "newlines": 10000,
+            "stdout_records": 8000,
+            "stderr_records": 2000
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1355388366260,
+          "finish_monotonic_ns": 1355419974251,
+          "headers_ms": 0.155886,
+          "first_log_payload_ms": 12.185233,
+          "last_payload_ms": 30.945678,
+          "complete_ms": 31.607991,
+          "client_cpu_ms": 8.115918,
+          "received_wire_bytes": 1044000,
+          "received_wire_sha256": "8cbc9b76841e49c11c1f2ba70d5ea489e010a302e1e815effe0e9874716f8750",
+          "receive_calls": 2520,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 10000,
+            "payload_bytes": 964000,
+            "newlines": 10000,
+            "stdout_records": 8000,
+            "stderr_records": 2000
+          }
+        }
+      ],
+      "wave_ms": 31.655222,
+      "correct_requests_per_second": 126.36145783466628,
+      "correct_log_records_per_second": 1263614.578346663
+    },
+    {
+      "variant": "baseline",
+      "rows": 10000,
+      "tail": "all",
+      "concurrency": 4,
+      "order_index": 2,
+      "cache": "warm",
+      "success": true,
+      "startup_ms": 1.808787,
+      "server_before": {
+        "cpu_seconds": 0.0,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 4960256,
+        "VmRSS_bytes": 4960256,
+        "Threads": 7,
+        "rchar": 8030,
+        "wchar": 66,
+        "syscr": 13,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_after": {
+        "cpu_seconds": 0.09,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 19636224,
+        "VmRSS_bytes": 6967296,
+        "Threads": 3,
+        "rchar": 6965023,
+        "wchar": 66,
+        "syscr": 274,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_cpu_ms": 90.0,
+      "server_peak_rss_bytes": 19636224,
+      "server_rchar_delta": 6956993,
+      "server_read_bytes_delta": 0,
+      "server_write_bytes_delta": 0,
+      "responses": [
+        {
+          "success": true,
+          "start_monotonic_ns": 1355433730792,
+          "finish_monotonic_ns": 1355451991691,
+          "headers_ms": 0.303519,
+          "first_log_payload_ms": 6.495932,
+          "last_payload_ms": 17.362429,
+          "complete_ms": 18.260899,
+          "client_cpu_ms": 6.223457,
+          "received_wire_bytes": 1044000,
+          "received_wire_sha256": "8cbc9b76841e49c11c1f2ba70d5ea489e010a302e1e815effe0e9874716f8750",
+          "receive_calls": 1987,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 10000,
+            "payload_bytes": 964000,
+            "newlines": 10000,
+            "stdout_records": 8000,
+            "stderr_records": 2000
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1355433807998,
+          "finish_monotonic_ns": 1355471147139,
+          "headers_ms": 0.124689,
+          "first_log_payload_ms": 9.306913,
+          "last_payload_ms": 37.308375,
+          "complete_ms": 37.339141,
+          "client_cpu_ms": 10.491546,
+          "received_wire_bytes": 1044000,
+          "received_wire_sha256": "8cbc9b76841e49c11c1f2ba70d5ea489e010a302e1e815effe0e9874716f8750",
+          "receive_calls": 2505,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 10000,
+            "payload_bytes": 964000,
+            "newlines": 10000,
+            "stdout_records": 8000,
+            "stderr_records": 2000
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1355433751958,
+          "finish_monotonic_ns": 1355464455626,
+          "headers_ms": 0.255407,
+          "first_log_payload_ms": 6.35581,
+          "last_payload_ms": 29.856887,
+          "complete_ms": 30.703668,
+          "client_cpu_ms": 13.524827,
+          "received_wire_bytes": 1044000,
+          "received_wire_sha256": "8cbc9b76841e49c11c1f2ba70d5ea489e010a302e1e815effe0e9874716f8750",
+          "receive_calls": 2143,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 10000,
+            "payload_bytes": 964000,
+            "newlines": 10000,
+            "stdout_records": 8000,
+            "stderr_records": 2000
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1355433779615,
+          "finish_monotonic_ns": 1355459788447,
+          "headers_ms": 0.215366,
+          "first_log_payload_ms": 7.33695,
+          "last_payload_ms": 24.936379,
+          "complete_ms": 26.008832,
+          "client_cpu_ms": 14.30877,
+          "received_wire_bytes": 1044000,
+          "received_wire_sha256": "8cbc9b76841e49c11c1f2ba70d5ea489e010a302e1e815effe0e9874716f8750",
+          "receive_calls": 5625,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 10000,
+            "payload_bytes": 964000,
+            "newlines": 10000,
+            "stdout_records": 8000,
+            "stderr_records": 2000
+          }
+        }
+      ],
+      "wave_ms": 37.416347,
+      "correct_requests_per_second": 106.90514496244114,
+      "correct_log_records_per_second": 1069051.4496244115
+    },
+    {
+      "variant": "baseline",
+      "rows": 500000,
+      "tail": 100,
+      "concurrency": 1,
+      "order_index": 0,
+      "cache": "warm",
+      "success": true,
+      "startup_ms": 4.636821,
+      "server_before": {
+        "cpu_seconds": 0.0,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 4812800,
+        "VmRSS_bytes": 4812800,
+        "Threads": 4,
+        "rchar": 8030,
+        "wchar": 66,
+        "syscr": 13,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_after": {
+        "cpu_seconds": 0.66,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 176046080,
+        "VmRSS_bytes": 83386368,
+        "Threads": 4,
+        "rchar": 86957643,
+        "wchar": 66,
+        "syscr": 2678,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_cpu_ms": 660.0,
+      "server_peak_rss_bytes": 176046080,
+      "server_rchar_delta": 86949613,
+      "server_read_bytes_delta": 0,
+      "server_write_bytes_delta": 0,
+      "responses": [
+        {
+          "success": true,
+          "start_monotonic_ns": 1358374170712,
+          "finish_monotonic_ns": 1359078322365,
+          "headers_ms": 0.273401,
+          "first_log_payload_ms": 654.728991,
+          "last_payload_ms": 654.728991,
+          "complete_ms": 704.151653,
+          "client_cpu_ms": 1.265882,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "f9571b741222241a3c937fee8ec33b9e3726599787078c88a49c530e257be508",
+          "receive_calls": 3,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        }
+      ],
+      "wave_ms": 704.151653,
+      "correct_requests_per_second": 1.4201486224445459,
+      "correct_log_records_per_second": 142.0148622444546
+    },
+    {
+      "variant": "baseline",
+      "rows": 500000,
+      "tail": 100,
+      "concurrency": 1,
+      "order_index": 1,
+      "cache": "warm",
+      "success": true,
+      "startup_ms": 4.773345,
+      "server_before": {
+        "cpu_seconds": 0.0,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 4874240,
+        "VmRSS_bytes": 4874240,
+        "Threads": 4,
+        "rchar": 8030,
+        "wchar": 66,
+        "syscr": 13,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_after": {
+        "cpu_seconds": 0.42,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 176345088,
+        "VmRSS_bytes": 147828736,
+        "Threads": 4,
+        "rchar": 86957643,
+        "wchar": 66,
+        "syscr": 2678,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_cpu_ms": 420.0,
+      "server_peak_rss_bytes": 176345088,
+      "server_rchar_delta": 86949613,
+      "server_read_bytes_delta": 0,
+      "server_write_bytes_delta": 0,
+      "responses": [
+        {
+          "success": true,
+          "start_monotonic_ns": 1359115499095,
+          "finish_monotonic_ns": 1359537192978,
+          "headers_ms": 0.431002,
+          "first_log_payload_ms": 373.840785,
+          "last_payload_ms": 373.902007,
+          "complete_ms": 421.693883,
+          "client_cpu_ms": 0.567051,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "f9571b741222241a3c937fee8ec33b9e3726599787078c88a49c530e257be508",
+          "receive_calls": 5,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        }
+      ],
+      "wave_ms": 421.693883,
+      "correct_requests_per_second": 2.3713884415060393,
+      "correct_log_records_per_second": 237.13884415060392
+    },
+    {
+      "variant": "baseline",
+      "rows": 500000,
+      "tail": 100,
+      "concurrency": 1,
+      "order_index": 2,
+      "cache": "warm",
+      "success": true,
+      "startup_ms": 3.198538,
+      "server_before": {
+        "cpu_seconds": 0.0,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 4853760,
+        "VmRSS_bytes": 4853760,
+        "Threads": 4,
+        "rchar": 8030,
+        "wchar": 66,
+        "syscr": 13,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_after": {
+        "cpu_seconds": 0.18,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 176394240,
+        "VmRSS_bytes": 147873792,
+        "Threads": 4,
+        "rchar": 86957643,
+        "wchar": 66,
+        "syscr": 2678,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_cpu_ms": 180.0,
+      "server_peak_rss_bytes": 176394240,
+      "server_rchar_delta": 86949613,
+      "server_read_bytes_delta": 0,
+      "server_write_bytes_delta": 0,
+      "responses": [
+        {
+          "success": true,
+          "start_monotonic_ns": 1359559591566,
+          "finish_monotonic_ns": 1359750110215,
+          "headers_ms": 0.663012,
+          "first_log_payload_ms": 140.197218,
+          "last_payload_ms": 140.29139,
+          "complete_ms": 190.518649,
+          "client_cpu_ms": 0.460845,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "f9571b741222241a3c937fee8ec33b9e3726599787078c88a49c530e257be508",
+          "receive_calls": 13,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        }
+      ],
+      "wave_ms": 190.518649,
+      "correct_requests_per_second": 5.248829997739486,
+      "correct_log_records_per_second": 524.8829997739487
+    },
+    {
+      "variant": "baseline",
+      "rows": 500000,
+      "tail": 100,
+      "concurrency": 4,
+      "order_index": 0,
+      "cache": "warm",
+      "success": true,
+      "startup_ms": 2.244545,
+      "server_before": {
+        "cpu_seconds": 0.0,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 4702208,
+        "VmRSS_bytes": 4702208,
+        "Threads": 7,
+        "rchar": 8030,
+        "wchar": 66,
+        "syscr": 13,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_after": {
+        "cpu_seconds": 1.94,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 613494784,
+        "VmRSS_bytes": 140619776,
+        "Threads": 4,
+        "rchar": 347806483,
+        "wchar": 66,
+        "syscr": 10674,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_cpu_ms": 1940.0,
+      "server_peak_rss_bytes": 613494784,
+      "server_rchar_delta": 347798453,
+      "server_read_bytes_delta": 0,
+      "server_write_bytes_delta": 0,
+      "responses": [
+        {
+          "success": true,
+          "start_monotonic_ns": 1359783782304,
+          "finish_monotonic_ns": 1360329881069,
+          "headers_ms": 0.149346,
+          "first_log_payload_ms": 496.304061,
+          "last_payload_ms": 496.304061,
+          "complete_ms": 546.098765,
+          "client_cpu_ms": 0.908899,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "f9571b741222241a3c937fee8ec33b9e3726599787078c88a49c530e257be508",
+          "receive_calls": 3,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1359783816506,
+          "finish_monotonic_ns": 1360337592308,
+          "headers_ms": 0.434297,
+          "first_log_payload_ms": 504.295954,
+          "last_payload_ms": 504.295954,
+          "complete_ms": 553.775802,
+          "client_cpu_ms": 0.531089,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "f9571b741222241a3c937fee8ec33b9e3726599787078c88a49c530e257be508",
+          "receive_calls": 3,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1359783910248,
+          "finish_monotonic_ns": 1360214220493,
+          "headers_ms": 0.315637,
+          "first_log_payload_ms": 383.493354,
+          "last_payload_ms": 383.560586,
+          "complete_ms": 430.310245,
+          "client_cpu_ms": 0.618264,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "f9571b741222241a3c937fee8ec33b9e3726599787078c88a49c530e257be508",
+          "receive_calls": 5,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1359783838124,
+          "finish_monotonic_ns": 1360310797165,
+          "headers_ms": 0.603543,
+          "first_log_payload_ms": 477.298289,
+          "last_payload_ms": 477.298289,
+          "complete_ms": 526.959041,
+          "client_cpu_ms": 0.533994,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "f9571b741222241a3c937fee8ec33b9e3726599787078c88a49c530e257be508",
+          "receive_calls": 3,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        }
+      ],
+      "wave_ms": 553.810004,
+      "correct_requests_per_second": 7.222693651449459,
+      "correct_log_records_per_second": 722.2693651449459
+    },
+    {
+      "variant": "baseline",
+      "rows": 500000,
+      "tail": 100,
+      "concurrency": 4,
+      "order_index": 1,
+      "cache": "warm",
+      "success": true,
+      "startup_ms": 2.163983,
+      "server_before": {
+        "cpu_seconds": 0.0,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 5021696,
+        "VmRSS_bytes": 5021696,
+        "Threads": 7,
+        "rchar": 8030,
+        "wchar": 66,
+        "syscr": 13,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_after": {
+        "cpu_seconds": 1.47,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 688467968,
+        "VmRSS_bytes": 140980224,
+        "Threads": 4,
+        "rchar": 347806483,
+        "wchar": 66,
+        "syscr": 10674,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_cpu_ms": 1470.0,
+      "server_peak_rss_bytes": 688467968,
+      "server_rchar_delta": 347798453,
+      "server_read_bytes_delta": 0,
+      "server_write_bytes_delta": 0,
+      "responses": [
+        {
+          "success": true,
+          "start_monotonic_ns": 1360362461467,
+          "finish_monotonic_ns": 1360748203698,
+          "headers_ms": 0.305312,
+          "first_log_payload_ms": 331.373533,
+          "last_payload_ms": 331.452312,
+          "complete_ms": 385.742231,
+          "client_cpu_ms": 0.577299,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "f9571b741222241a3c937fee8ec33b9e3726599787078c88a49c530e257be508",
+          "receive_calls": 4,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1360362504783,
+          "finish_monotonic_ns": 1360755723722,
+          "headers_ms": 0.21847,
+          "first_log_payload_ms": 340.690194,
+          "last_payload_ms": 340.874473,
+          "complete_ms": 393.218939,
+          "client_cpu_ms": 0.403449,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "f9571b741222241a3c937fee8ec33b9e3726599787078c88a49c530e257be508",
+          "receive_calls": 41,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1360362479345,
+          "finish_monotonic_ns": 1360764785193,
+          "headers_ms": 0.200253,
+          "first_log_payload_ms": 353.47407,
+          "last_payload_ms": 353.549183,
+          "complete_ms": 402.305848,
+          "client_cpu_ms": 0.385021,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "f9571b741222241a3c937fee8ec33b9e3726599787078c88a49c530e257be508",
+          "receive_calls": 5,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1360362535334,
+          "finish_monotonic_ns": 1360750215566,
+          "headers_ms": 0.129155,
+          "first_log_payload_ms": 333.56302,
+          "last_payload_ms": 333.56302,
+          "complete_ms": 387.680232,
+          "client_cpu_ms": 0.322971,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "f9571b741222241a3c937fee8ec33b9e3726599787078c88a49c530e257be508",
+          "receive_calls": 3,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        }
+      ],
+      "wave_ms": 402.323726,
+      "correct_requests_per_second": 9.942242382195476,
+      "correct_log_records_per_second": 994.2242382195476
+    },
+    {
+      "variant": "baseline",
+      "rows": 500000,
+      "tail": 100,
+      "concurrency": 4,
+      "order_index": 2,
+      "cache": "warm",
+      "success": true,
+      "startup_ms": 2.621415,
+      "server_before": {
+        "cpu_seconds": 0.0,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 4890624,
+        "VmRSS_bytes": 4890624,
+        "Threads": 7,
+        "rchar": 8030,
+        "wchar": 66,
+        "syscr": 13,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_after": {
+        "cpu_seconds": 1.56,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 681897984,
+        "VmRSS_bytes": 140869632,
+        "Threads": 4,
+        "rchar": 347806483,
+        "wchar": 66,
+        "syscr": 10674,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_cpu_ms": 1560.0,
+      "server_peak_rss_bytes": 681897984,
+      "server_rchar_delta": 347798453,
+      "server_read_bytes_delta": 0,
+      "server_write_bytes_delta": 0,
+      "responses": [
+        {
+          "success": true,
+          "start_monotonic_ns": 1360788569777,
+          "finish_monotonic_ns": 1361217919093,
+          "headers_ms": 1.214266,
+          "first_log_payload_ms": 382.388829,
+          "last_payload_ms": 382.649753,
+          "complete_ms": 429.349316,
+          "client_cpu_ms": 0.648642,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "f9571b741222241a3c937fee8ec33b9e3726599787078c88a49c530e257be508",
+          "receive_calls": 4,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1360788601575,
+          "finish_monotonic_ns": 1361162465775,
+          "headers_ms": 1.20326,
+          "first_log_payload_ms": 326.142581,
+          "last_payload_ms": 326.206007,
+          "complete_ms": 373.8642,
+          "client_cpu_ms": 0.377001,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "f9571b741222241a3c937fee8ec33b9e3726599787078c88a49c530e257be508",
+          "receive_calls": 5,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1360788673259,
+          "finish_monotonic_ns": 1361211957226,
+          "headers_ms": 1.154115,
+          "first_log_payload_ms": 371.663872,
+          "last_payload_ms": 371.757553,
+          "complete_ms": 423.283967,
+          "client_cpu_ms": 1.471338,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "f9571b741222241a3c937fee8ec33b9e3726599787078c88a49c530e257be508",
+          "receive_calls": 4,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1360788637289,
+          "finish_monotonic_ns": 1361231631088,
+          "headers_ms": 0.220994,
+          "first_log_payload_ms": 391.491481,
+          "last_payload_ms": 391.491481,
+          "complete_ms": 442.993799,
+          "client_cpu_ms": 0.423159,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "f9571b741222241a3c937fee8ec33b9e3726599787078c88a49c530e257be508",
+          "receive_calls": 3,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        }
+      ],
+      "wave_ms": 443.061311,
+      "correct_requests_per_second": 9.028095888065478,
+      "correct_log_records_per_second": 902.8095888065478
+    },
+    {
+      "variant": "baseline",
+      "rows": 500000,
+      "tail": "all",
+      "concurrency": 1,
+      "order_index": 0,
+      "cache": "warm",
+      "success": true,
+      "startup_ms": 1.816352,
+      "server_before": {
+        "cpu_seconds": 0.0,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 4919296,
+        "VmRSS_bytes": 4919296,
+        "Threads": 4,
+        "rchar": 8030,
+        "wchar": 66,
+        "syscr": 13,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_after": {
+        "cpu_seconds": 0.97,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 176177152,
+        "VmRSS_bytes": 140066816,
+        "Threads": 4,
+        "rchar": 86957643,
+        "wchar": 66,
+        "syscr": 2678,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_cpu_ms": 970.0,
+      "server_peak_rss_bytes": 176177152,
+      "server_rchar_delta": 86949613,
+      "server_read_bytes_delta": 0,
+      "server_write_bytes_delta": 0,
+      "responses": [
+        {
+          "success": true,
+          "start_monotonic_ns": 1361253505117,
+          "finish_monotonic_ns": 1362234987125,
+          "headers_ms": 0.321617,
+          "first_log_payload_ms": 138.29749,
+          "last_payload_ms": 930.24381,
+          "complete_ms": 981.482008,
+          "client_cpu_ms": 723.22422,
+          "received_wire_bytes": 52200000,
+          "received_wire_sha256": "576c40447a91fd8235cefde3e6ba100bb3d51c9462eed0436181bcd67d7523c8",
+          "receive_calls": 167884,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 500000,
+            "payload_bytes": 48200000,
+            "newlines": 500000,
+            "stdout_records": 400000,
+            "stderr_records": 100000
+          }
+        }
+      ],
+      "wave_ms": 981.482008,
+      "correct_requests_per_second": 1.0188673779540134,
+      "correct_log_records_per_second": 509433.6889770067
+    },
+    {
+      "variant": "baseline",
+      "rows": 500000,
+      "tail": "all",
+      "concurrency": 1,
+      "order_index": 1,
+      "cache": "warm",
+      "success": true,
+      "startup_ms": 2.504027,
+      "server_before": {
+        "cpu_seconds": 0.0,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 5050368,
+        "VmRSS_bytes": 5050368,
+        "Threads": 4,
+        "rchar": 8030,
+        "wchar": 66,
+        "syscr": 13,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_after": {
+        "cpu_seconds": 0.99,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 176357376,
+        "VmRSS_bytes": 100610048,
+        "Threads": 4,
+        "rchar": 86957643,
+        "wchar": 66,
+        "syscr": 2678,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_cpu_ms": 990.0,
+      "server_peak_rss_bytes": 176357376,
+      "server_rchar_delta": 86949613,
+      "server_read_bytes_delta": 0,
+      "server_write_bytes_delta": 0,
+      "responses": [
+        {
+          "success": true,
+          "start_monotonic_ns": 1362262427384,
+          "finish_monotonic_ns": 1363266389327,
+          "headers_ms": 0.189657,
+          "first_log_payload_ms": 157.676185,
+          "last_payload_ms": 952.790837,
+          "complete_ms": 1003.961943,
+          "client_cpu_ms": 580.177665,
+          "received_wire_bytes": 52200000,
+          "received_wire_sha256": "576c40447a91fd8235cefde3e6ba100bb3d51c9462eed0436181bcd67d7523c8",
+          "receive_calls": 275755,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 500000,
+            "payload_bytes": 48200000,
+            "newlines": 500000,
+            "stdout_records": 400000,
+            "stderr_records": 100000
+          }
+        }
+      ],
+      "wave_ms": 1003.961943,
+      "correct_requests_per_second": 0.9960536920471696,
+      "correct_log_records_per_second": 498026.8460235848
+    },
+    {
+      "variant": "baseline",
+      "rows": 500000,
+      "tail": "all",
+      "concurrency": 1,
+      "order_index": 2,
+      "cache": "warm",
+      "success": true,
+      "startup_ms": 2.637168,
+      "server_before": {
+        "cpu_seconds": 0.0,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 4980736,
+        "VmRSS_bytes": 4980736,
+        "Threads": 4,
+        "rchar": 8030,
+        "wchar": 66,
+        "syscr": 13,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_after": {
+        "cpu_seconds": 0.84,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 176193536,
+        "VmRSS_bytes": 140095488,
+        "Threads": 4,
+        "rchar": 86957643,
+        "wchar": 66,
+        "syscr": 2678,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_cpu_ms": 840.0,
+      "server_peak_rss_bytes": 176193536,
+      "server_rchar_delta": 86949613,
+      "server_read_bytes_delta": 0,
+      "server_write_bytes_delta": 0,
+      "responses": [
+        {
+          "success": true,
+          "start_monotonic_ns": 1363293636398,
+          "finish_monotonic_ns": 1364145295928,
+          "headers_ms": 0.27784,
+          "first_log_payload_ms": 160.297265,
+          "last_payload_ms": 803.636855,
+          "complete_ms": 851.65953,
+          "client_cpu_ms": 545.236589,
+          "received_wire_bytes": 52200000,
+          "received_wire_sha256": "576c40447a91fd8235cefde3e6ba100bb3d51c9462eed0436181bcd67d7523c8",
+          "receive_calls": 270609,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 500000,
+            "payload_bytes": 48200000,
+            "newlines": 500000,
+            "stdout_records": 400000,
+            "stderr_records": 100000
+          }
+        }
+      ],
+      "wave_ms": 851.65953,
+      "correct_requests_per_second": 1.174178136655149,
+      "correct_log_records_per_second": 587089.0683275745
+    },
+    {
+      "variant": "baseline",
+      "rows": 500000,
+      "tail": "all",
+      "concurrency": 4,
+      "order_index": 0,
+      "cache": "warm",
+      "success": true,
+      "startup_ms": 18.116763,
+      "server_before": {
+        "cpu_seconds": 0.01,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 4952064,
+        "VmRSS_bytes": 4952064,
+        "Threads": 7,
+        "rchar": 8030,
+        "wchar": 66,
+        "syscr": 13,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_after": {
+        "cpu_seconds": 5.17,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 688672768,
+        "VmRSS_bytes": 134750208,
+        "Threads": 4,
+        "rchar": 347806483,
+        "wchar": 66,
+        "syscr": 10674,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_cpu_ms": 5160.0,
+      "server_peak_rss_bytes": 688672768,
+      "server_rchar_delta": 347798453,
+      "server_read_bytes_delta": 0,
+      "server_write_bytes_delta": 0,
+      "responses": [
+        {
+          "success": true,
+          "start_monotonic_ns": 1364188158397,
+          "finish_monotonic_ns": 1365554021720,
+          "headers_ms": 0.210313,
+          "first_log_payload_ms": 347.748419,
+          "last_payload_ms": 1313.63219,
+          "complete_ms": 1365.863323,
+          "client_cpu_ms": 702.595046,
+          "received_wire_bytes": 52200000,
+          "received_wire_sha256": "576c40447a91fd8235cefde3e6ba100bb3d51c9462eed0436181bcd67d7523c8",
+          "receive_calls": 191658,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 500000,
+            "payload_bytes": 48200000,
+            "newlines": 500000,
+            "stdout_records": 400000,
+            "stderr_records": 100000
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1364188114616,
+          "finish_monotonic_ns": 1365576805774,
+          "headers_ms": 0.348662,
+          "first_log_payload_ms": 347.769661,
+          "last_payload_ms": 1337.424103,
+          "complete_ms": 1388.691158,
+          "client_cpu_ms": 691.713892,
+          "received_wire_bytes": 52200000,
+          "received_wire_sha256": "576c40447a91fd8235cefde3e6ba100bb3d51c9462eed0436181bcd67d7523c8",
+          "receive_calls": 205417,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 500000,
+            "payload_bytes": 48200000,
+            "newlines": 500000,
+            "stdout_records": 400000,
+            "stderr_records": 100000
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1364188230245,
+          "finish_monotonic_ns": 1365456587570,
+          "headers_ms": 0.248051,
+          "first_log_payload_ms": 370.80054,
+          "last_payload_ms": 1214.835039,
+          "complete_ms": 1268.357325,
+          "client_cpu_ms": 759.517597,
+          "received_wire_bytes": 52200000,
+          "received_wire_sha256": "576c40447a91fd8235cefde3e6ba100bb3d51c9462eed0436181bcd67d7523c8",
+          "receive_calls": 94196,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 500000,
+            "payload_bytes": 48200000,
+            "newlines": 500000,
+            "stdout_records": 400000,
+            "stderr_records": 100000
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1364188260366,
+          "finish_monotonic_ns": 1365588542025,
+          "headers_ms": 0.261075,
+          "first_log_payload_ms": 379.006712,
+          "last_payload_ms": 1349.991351,
+          "complete_ms": 1400.281659,
+          "client_cpu_ms": 726.590532,
+          "received_wire_bytes": 52200000,
+          "received_wire_sha256": "576c40447a91fd8235cefde3e6ba100bb3d51c9462eed0436181bcd67d7523c8",
+          "receive_calls": 276566,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 500000,
+            "payload_bytes": 48200000,
+            "newlines": 500000,
+            "stdout_records": 400000,
+            "stderr_records": 100000
+          }
+        }
+      ],
+      "wave_ms": 1400.427409,
+      "correct_requests_per_second": 2.8562708600913993,
+      "correct_log_records_per_second": 1428135.4300456997
+    },
+    {
+      "variant": "baseline",
+      "rows": 500000,
+      "tail": "all",
+      "concurrency": 4,
+      "order_index": 1,
+      "cache": "warm",
+      "success": true,
+      "startup_ms": 2.175559,
+      "server_before": {
+        "cpu_seconds": 0.0,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 4825088,
+        "VmRSS_bytes": 4825088,
+        "Threads": 7,
+        "rchar": 8030,
+        "wchar": 66,
+        "syscr": 13,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_after": {
+        "cpu_seconds": 4.41,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 688140288,
+        "VmRSS_bytes": 140795904,
+        "Threads": 4,
+        "rchar": 347806483,
+        "wchar": 66,
+        "syscr": 10674,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_cpu_ms": 4410.0,
+      "server_peak_rss_bytes": 688140288,
+      "server_rchar_delta": 347798453,
+      "server_read_bytes_delta": 0,
+      "server_write_bytes_delta": 0,
+      "responses": [
+        {
+          "success": true,
+          "start_monotonic_ns": 1365615661049,
+          "finish_monotonic_ns": 1366713609735,
+          "headers_ms": 0.265291,
+          "first_log_payload_ms": 240.527817,
+          "last_payload_ms": 1048.273017,
+          "complete_ms": 1097.948686,
+          "client_cpu_ms": 720.954649,
+          "received_wire_bytes": 52200000,
+          "received_wire_sha256": "576c40447a91fd8235cefde3e6ba100bb3d51c9462eed0436181bcd67d7523c8",
+          "receive_calls": 73719,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 500000,
+            "payload_bytes": 48200000,
+            "newlines": 500000,
+            "stdout_records": 400000,
+            "stderr_records": 100000
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1365615739567,
+          "finish_monotonic_ns": 1366736128209,
+          "headers_ms": 0.185611,
+          "first_log_payload_ms": 220.378813,
+          "last_payload_ms": 1043.126792,
+          "complete_ms": 1120.388642,
+          "client_cpu_ms": 614.820671,
+          "received_wire_bytes": 52200000,
+          "received_wire_sha256": "576c40447a91fd8235cefde3e6ba100bb3d51c9462eed0436181bcd67d7523c8",
+          "receive_calls": 249752,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 500000,
+            "payload_bytes": 48200000,
+            "newlines": 500000,
+            "stdout_records": 400000,
+            "stderr_records": 100000
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1365615681014,
+          "finish_monotonic_ns": 1366740818295,
+          "headers_ms": 0.198911,
+          "first_log_payload_ms": 221.135166,
+          "last_payload_ms": 1075.197893,
+          "complete_ms": 1125.137281,
+          "client_cpu_ms": 685.905094,
+          "received_wire_bytes": 52200000,
+          "received_wire_sha256": "576c40447a91fd8235cefde3e6ba100bb3d51c9462eed0436181bcd67d7523c8",
+          "receive_calls": 187713,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 500000,
+            "payload_bytes": 48200000,
+            "newlines": 500000,
+            "stdout_records": 400000,
+            "stderr_records": 100000
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1365615727379,
+          "finish_monotonic_ns": 1366803632290,
+          "headers_ms": 0.197849,
+          "first_log_payload_ms": 242.092693,
+          "last_payload_ms": 1138.018132,
+          "complete_ms": 1187.904911,
+          "client_cpu_ms": 723.26515,
+          "received_wire_bytes": 52200000,
+          "received_wire_sha256": "576c40447a91fd8235cefde3e6ba100bb3d51c9462eed0436181bcd67d7523c8",
+          "receive_calls": 325814,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 500000,
+            "payload_bytes": 48200000,
+            "newlines": 500000,
+            "stdout_records": 400000,
+            "stderr_records": 100000
+          }
+        }
+      ],
+      "wave_ms": 1187.971241,
+      "correct_requests_per_second": 3.36708487709931,
+      "correct_log_records_per_second": 1683542.438549655
+    },
+    {
+      "variant": "baseline",
+      "rows": 500000,
+      "tail": "all",
+      "concurrency": 4,
+      "order_index": 2,
+      "cache": "warm",
+      "success": true,
+      "startup_ms": 2.235721,
+      "server_before": {
+        "cpu_seconds": 0.0,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 5083136,
+        "VmRSS_bytes": 5083136,
+        "Threads": 7,
+        "rchar": 8030,
+        "wchar": 66,
+        "syscr": 13,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_after": {
+        "cpu_seconds": 4.48,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 688537600,
+        "VmRSS_bytes": 141017088,
+        "Threads": 4,
+        "rchar": 347806483,
+        "wchar": 66,
+        "syscr": 10674,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_cpu_ms": 4480.0,
+      "server_peak_rss_bytes": 688537600,
+      "server_rchar_delta": 347798453,
+      "server_read_bytes_delta": 0,
+      "server_write_bytes_delta": 0,
+      "responses": [
+        {
+          "success": true,
+          "start_monotonic_ns": 1366836207167,
+          "finish_monotonic_ns": 1367939508433,
+          "headers_ms": 5.42577,
+          "first_log_payload_ms": 379.005336,
+          "last_payload_ms": 1056.909301,
+          "complete_ms": 1103.301266,
+          "client_cpu_ms": 546.736713,
+          "received_wire_bytes": 52200000,
+          "received_wire_sha256": "576c40447a91fd8235cefde3e6ba100bb3d51c9462eed0436181bcd67d7523c8",
+          "receive_calls": 189337,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 500000,
+            "payload_bytes": 48200000,
+            "newlines": 500000,
+            "stdout_records": 400000,
+            "stderr_records": 100000
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1366836273242,
+          "finish_monotonic_ns": 1368092599867,
+          "headers_ms": 0.17871,
+          "first_log_payload_ms": 433.79301,
+          "last_payload_ms": 1209.152157,
+          "complete_ms": 1256.326625,
+          "client_cpu_ms": 727.571358,
+          "received_wire_bytes": 52200000,
+          "received_wire_sha256": "576c40447a91fd8235cefde3e6ba100bb3d51c9462eed0436181bcd67d7523c8",
+          "receive_calls": 140665,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 500000,
+            "payload_bytes": 48200000,
+            "newlines": 500000,
+            "stdout_records": 400000,
+            "stderr_records": 100000
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1366839041809,
+          "finish_monotonic_ns": 1368044558558,
+          "headers_ms": 0.281886,
+          "first_log_payload_ms": 426.132843,
+          "last_payload_ms": 1160.440134,
+          "complete_ms": 1205.516749,
+          "client_cpu_ms": 578.126388,
+          "received_wire_bytes": 52200000,
+          "received_wire_sha256": "576c40447a91fd8235cefde3e6ba100bb3d51c9462eed0436181bcd67d7523c8",
+          "receive_calls": 214548,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 500000,
+            "payload_bytes": 48200000,
+            "newlines": 500000,
+            "stdout_records": 400000,
+            "stderr_records": 100000
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1366836236081,
+          "finish_monotonic_ns": 1368252721841,
+          "headers_ms": 2.99586,
+          "first_log_payload_ms": 453.073682,
+          "last_payload_ms": 1366.520612,
+          "complete_ms": 1416.48576,
+          "client_cpu_ms": 711.479133,
+          "received_wire_bytes": 52200000,
+          "received_wire_sha256": "576c40447a91fd8235cefde3e6ba100bb3d51c9462eed0436181bcd67d7523c8",
+          "receive_calls": 220429,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 500000,
+            "payload_bytes": 48200000,
+            "newlines": 500000,
+            "stdout_records": 400000,
+            "stderr_records": 100000
+          }
+        }
+      ],
+      "wave_ms": 1416.514674,
+      "correct_requests_per_second": 2.8238323777505743,
+      "correct_log_records_per_second": 1411916.1888752873
+    },
+    {
+      "variant": "baseline",
+      "rows": 2000000,
+      "tail": 100,
+      "concurrency": 1,
+      "order_index": 0,
+      "cache": "warm",
+      "success": true,
+      "startup_ms": 3.373909,
+      "server_before": {
+        "cpu_seconds": 0.0,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 4915200,
+        "VmRSS_bytes": 4915200,
+        "Threads": 4,
+        "rchar": 8030,
+        "wchar": 66,
+        "syscr": 13,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_after": {
+        "cpu_seconds": 1.75,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 688340992,
+        "VmRSS_bytes": 640692224,
+        "Threads": 4,
+        "rchar": 347805708,
+        "wchar": 66,
+        "syscr": 10638,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_cpu_ms": 1750.0,
+      "server_peak_rss_bytes": 688340992,
+      "server_rchar_delta": 347797678,
+      "server_read_bytes_delta": 0,
+      "server_write_bytes_delta": 0,
+      "responses": [
+        {
+          "success": true,
+          "start_monotonic_ns": 1379580897680,
+          "finish_monotonic_ns": 1381358344831,
+          "headers_ms": 0.39724,
+          "first_log_payload_ms": 1573.660884,
+          "last_payload_ms": 1573.660884,
+          "complete_ms": 1777.447151,
+          "client_cpu_ms": 0.946237,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "86cb16418bc8a6812cc51ab4d4b09fe9095141729767e27a0f7e1cca63497b84",
+          "receive_calls": 3,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        }
+      ],
+      "wave_ms": 1777.447151,
+      "correct_requests_per_second": 0.5626046318380804,
+      "correct_log_records_per_second": 56.26046318380804
+    },
+    {
+      "variant": "baseline",
+      "rows": 2000000,
+      "tail": 100,
+      "concurrency": 1,
+      "order_index": 1,
+      "cache": "warm",
+      "success": true,
+      "startup_ms": 2.455477,
+      "server_before": {
+        "cpu_seconds": 0.0,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 4907008,
+        "VmRSS_bytes": 4907008,
+        "Threads": 4,
+        "rchar": 8030,
+        "wchar": 66,
+        "syscr": 13,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_after": {
+        "cpu_seconds": 0.96,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 688381952,
+        "VmRSS_bytes": 640671744,
+        "Threads": 4,
+        "rchar": 347805708,
+        "wchar": 66,
+        "syscr": 10638,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_cpu_ms": 960.0,
+      "server_peak_rss_bytes": 688381952,
+      "server_rchar_delta": 347797678,
+      "server_read_bytes_delta": 0,
+      "server_write_bytes_delta": 0,
+      "responses": [
+        {
+          "success": true,
+          "start_monotonic_ns": 1381424701733,
+          "finish_monotonic_ns": 1382401578441,
+          "headers_ms": 0.31875,
+          "first_log_payload_ms": 683.413473,
+          "last_payload_ms": 683.513884,
+          "complete_ms": 976.876708,
+          "client_cpu_ms": 0.895733,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "86cb16418bc8a6812cc51ab4d4b09fe9095141729767e27a0f7e1cca63497b84",
+          "receive_calls": 17,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        }
+      ],
+      "wave_ms": 976.876708,
+      "correct_requests_per_second": 1.023670635005047,
+      "correct_log_records_per_second": 102.36706350050471
+    },
+    {
+      "variant": "baseline",
+      "rows": 2000000,
+      "tail": 100,
+      "concurrency": 1,
+      "order_index": 2,
+      "cache": "warm",
+      "success": true,
+      "startup_ms": 3.057705,
+      "server_before": {
+        "cpu_seconds": 0.0,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 4919296,
+        "VmRSS_bytes": 4919296,
+        "Threads": 4,
+        "rchar": 8030,
+        "wchar": 66,
+        "syscr": 13,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_after": {
+        "cpu_seconds": 0.8,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 688332800,
+        "VmRSS_bytes": 640618496,
+        "Threads": 4,
+        "rchar": 347805708,
+        "wchar": 66,
+        "syscr": 10638,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_cpu_ms": 800.0,
+      "server_peak_rss_bytes": 688332800,
+      "server_rchar_delta": 347797678,
+      "server_read_bytes_delta": 0,
+      "server_write_bytes_delta": 0,
+      "responses": [
+        {
+          "success": true,
+          "start_monotonic_ns": 1382510245835,
+          "finish_monotonic_ns": 1383316525635,
+          "headers_ms": 0.330358,
+          "first_log_payload_ms": 621.495564,
+          "last_payload_ms": 621.495564,
+          "complete_ms": 806.2798,
+          "client_cpu_ms": 0.581153,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "86cb16418bc8a6812cc51ab4d4b09fe9095141729767e27a0f7e1cca63497b84",
+          "receive_calls": 3,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        }
+      ],
+      "wave_ms": 806.2798,
+      "correct_requests_per_second": 1.2402642358149119,
+      "correct_log_records_per_second": 124.02642358149119
+    },
+    {
+      "variant": "baseline",
+      "rows": 2000000,
+      "tail": 100,
+      "concurrency": 4,
+      "order_index": 0,
+      "cache": "warm",
+      "success": true,
+      "startup_ms": 3.440827,
+      "server_before": {
+        "cpu_seconds": 0.0,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 4870144,
+        "VmRSS_bytes": 4870144,
+        "Threads": 7,
+        "rchar": 8030,
+        "wchar": 66,
+        "syscr": 13,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_after": {
+        "cpu_seconds": 6.64,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 2736140288,
+        "VmRSS_bytes": 1197236224,
+        "Threads": 5,
+        "rchar": 1391198743,
+        "wchar": 66,
+        "syscr": 42514,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_cpu_ms": 6640.0,
+      "server_peak_rss_bytes": 2736140288,
+      "server_rchar_delta": 1391190713,
+      "server_read_bytes_delta": 0,
+      "server_write_bytes_delta": 0,
+      "responses": [
+        {
+          "success": true,
+          "start_monotonic_ns": 1383385770626,
+          "finish_monotonic_ns": 1385256558982,
+          "headers_ms": 0.180773,
+          "first_log_payload_ms": 1676.876924,
+          "last_payload_ms": 1676.876924,
+          "complete_ms": 1870.788356,
+          "client_cpu_ms": 0.583227,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "86cb16418bc8a6812cc51ab4d4b09fe9095141729767e27a0f7e1cca63497b84",
+          "receive_calls": 3,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1383385715932,
+          "finish_monotonic_ns": 1385296207794,
+          "headers_ms": 0.379113,
+          "first_log_payload_ms": 1718.669505,
+          "last_payload_ms": 1718.669505,
+          "complete_ms": 1910.491862,
+          "client_cpu_ms": 0.549849,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "86cb16418bc8a6812cc51ab4d4b09fe9095141729767e27a0f7e1cca63497b84",
+          "receive_calls": 3,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1383385802087,
+          "finish_monotonic_ns": 1385314981541,
+          "headers_ms": 0.25136,
+          "first_log_payload_ms": 1724.088265,
+          "last_payload_ms": 1724.088265,
+          "complete_ms": 1929.179454,
+          "client_cpu_ms": 0.564609,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "86cb16418bc8a6812cc51ab4d4b09fe9095141729767e27a0f7e1cca63497b84",
+          "receive_calls": 3,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1383385743274,
+          "finish_monotonic_ns": 1385284649706,
+          "headers_ms": 0.24472,
+          "first_log_payload_ms": 1698.415932,
+          "last_payload_ms": 1698.415932,
+          "complete_ms": 1898.906432,
+          "client_cpu_ms": 0.488927,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "86cb16418bc8a6812cc51ab4d4b09fe9095141729767e27a0f7e1cca63497b84",
+          "receive_calls": 3,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        }
+      ],
+      "wave_ms": 1929.265609,
+      "correct_requests_per_second": 2.0733277892582804,
+      "correct_log_records_per_second": 207.33277892582805
+    },
+    {
+      "variant": "baseline",
+      "rows": 2000000,
+      "tail": 100,
+      "concurrency": 4,
+      "order_index": 1,
+      "cache": "warm",
+      "success": true,
+      "startup_ms": 2.123017,
+      "server_before": {
+        "cpu_seconds": 0.0,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 5029888,
+        "VmRSS_bytes": 5029888,
+        "Threads": 7,
+        "rchar": 8030,
+        "wchar": 66,
+        "syscr": 13,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_after": {
+        "cpu_seconds": 5.95,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 2736308224,
+        "VmRSS_bytes": 641146880,
+        "Threads": 4,
+        "rchar": 1391198743,
+        "wchar": 66,
+        "syscr": 42514,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_cpu_ms": 5950.0,
+      "server_peak_rss_bytes": 2736308224,
+      "server_rchar_delta": 1391190713,
+      "server_read_bytes_delta": 0,
+      "server_write_bytes_delta": 0,
+      "responses": [
+        {
+          "success": true,
+          "start_monotonic_ns": 1385381398369,
+          "finish_monotonic_ns": 1387171612252,
+          "headers_ms": 0.336979,
+          "first_log_payload_ms": 1597.368391,
+          "last_payload_ms": 1597.454872,
+          "complete_ms": 1790.213883,
+          "client_cpu_ms": 0.575063,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "86cb16418bc8a6812cc51ab4d4b09fe9095141729767e27a0f7e1cca63497b84",
+          "receive_calls": 5,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1385381444789,
+          "finish_monotonic_ns": 1387126491354,
+          "headers_ms": 0.283308,
+          "first_log_payload_ms": 1547.219915,
+          "last_payload_ms": 1547.219915,
+          "complete_ms": 1745.046565,
+          "client_cpu_ms": 0.97599,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "86cb16418bc8a6812cc51ab4d4b09fe9095141729767e27a0f7e1cca63497b84",
+          "receive_calls": 3,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1385381497294,
+          "finish_monotonic_ns": 1387238828338,
+          "headers_ms": 0.261565,
+          "first_log_payload_ms": 1663.113485,
+          "last_payload_ms": 1663.179484,
+          "complete_ms": 1857.331044,
+          "client_cpu_ms": 0.377421,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "86cb16418bc8a6812cc51ab4d4b09fe9095141729767e27a0f7e1cca63497b84",
+          "receive_calls": 4,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1385381477218,
+          "finish_monotonic_ns": 1387160179809,
+          "headers_ms": 0.420115,
+          "first_log_payload_ms": 1582.675158,
+          "last_payload_ms": 1582.675158,
+          "complete_ms": 1778.702591,
+          "client_cpu_ms": 0.451601,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "86cb16418bc8a6812cc51ab4d4b09fe9095141729767e27a0f7e1cca63497b84",
+          "receive_calls": 3,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        }
+      ],
+      "wave_ms": 1857.429969,
+      "correct_requests_per_second": 2.1535132235179306,
+      "correct_log_records_per_second": 215.35132235179307
+    },
+    {
+      "variant": "baseline",
+      "rows": 2000000,
+      "tail": 100,
+      "concurrency": 4,
+      "order_index": 2,
+      "cache": "warm",
+      "success": true,
+      "startup_ms": 2.332403,
+      "server_before": {
+        "cpu_seconds": 0.0,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 4947968,
+        "VmRSS_bytes": 4947968,
+        "Threads": 7,
+        "rchar": 8030,
+        "wchar": 66,
+        "syscr": 13,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_after": {
+        "cpu_seconds": 4.67,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 2736205824,
+        "VmRSS_bytes": 641200128,
+        "Threads": 4,
+        "rchar": 1391198743,
+        "wchar": 66,
+        "syscr": 42514,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_cpu_ms": 4670.0,
+      "server_peak_rss_bytes": 2736205824,
+      "server_rchar_delta": 1391190713,
+      "server_read_bytes_delta": 0,
+      "server_write_bytes_delta": 0,
+      "responses": [
+        {
+          "success": true,
+          "start_monotonic_ns": 1387304990798,
+          "finish_monotonic_ns": 1388672709258,
+          "headers_ms": 0.206863,
+          "first_log_payload_ms": 1173.200376,
+          "last_payload_ms": 1173.200376,
+          "complete_ms": 1367.71846,
+          "client_cpu_ms": 0.525842,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "86cb16418bc8a6812cc51ab4d4b09fe9095141729767e27a0f7e1cca63497b84",
+          "receive_calls": 3,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1387305021374,
+          "finish_monotonic_ns": 1388718409361,
+          "headers_ms": 0.540667,
+          "first_log_payload_ms": 1225.251763,
+          "last_payload_ms": 1225.251763,
+          "complete_ms": 1413.387987,
+          "client_cpu_ms": 0.546161,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "86cb16418bc8a6812cc51ab4d4b09fe9095141729767e27a0f7e1cca63497b84",
+          "receive_calls": 3,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1387305150674,
+          "finish_monotonic_ns": 1388678234948,
+          "headers_ms": 0.170598,
+          "first_log_payload_ms": 1180.989662,
+          "last_payload_ms": 1181.052416,
+          "complete_ms": 1373.084274,
+          "client_cpu_ms": 0.390992,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "86cb16418bc8a6812cc51ab4d4b09fe9095141729767e27a0f7e1cca63497b84",
+          "receive_calls": 4,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1387305336305,
+          "finish_monotonic_ns": 1388752498939,
+          "headers_ms": 0.172981,
+          "first_log_payload_ms": 1186.806251,
+          "last_payload_ms": 1186.806251,
+          "complete_ms": 1447.162634,
+          "client_cpu_ms": 0.462717,
+          "received_wire_bytes": 10440,
+          "received_wire_sha256": "86cb16418bc8a6812cc51ab4d4b09fe9095141729767e27a0f7e1cca63497b84",
+          "receive_calls": 3,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 100,
+            "payload_bytes": 9640,
+            "newlines": 100,
+            "stdout_records": 80,
+            "stderr_records": 20
+          }
+        }
+      ],
+      "wave_ms": 1447.508141,
+      "correct_requests_per_second": 2.7633696051178203,
+      "correct_log_records_per_second": 276.336960511782
+    },
+    {
+      "variant": "baseline",
+      "rows": 2000000,
+      "tail": "all",
+      "concurrency": 1,
+      "order_index": 0,
+      "cache": "warm",
+      "success": true,
+      "startup_ms": 2.488674,
+      "server_before": {
+        "cpu_seconds": 0.0,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 4857856,
+        "VmRSS_bytes": 4857856,
+        "Threads": 4,
+        "rchar": 8030,
+        "wchar": 66,
+        "syscr": 13,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_after": {
+        "cpu_seconds": 3.5,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 688115712,
+        "VmRSS_bytes": 640749568,
+        "Threads": 4,
+        "rchar": 347805708,
+        "wchar": 66,
+        "syscr": 10638,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_cpu_ms": 3500.0,
+      "server_peak_rss_bytes": 688115712,
+      "server_rchar_delta": 347797678,
+      "server_read_bytes_delta": 0,
+      "server_write_bytes_delta": 0,
+      "responses": [
+        {
+          "success": true,
+          "start_monotonic_ns": 1388817828640,
+          "finish_monotonic_ns": 1392349480795,
+          "headers_ms": 0.420986,
+          "first_log_payload_ms": 591.35442,
+          "last_payload_ms": 3266.546389,
+          "complete_ms": 3531.652155,
+          "client_cpu_ms": 2134.516045,
+          "received_wire_bytes": 208800000,
+          "received_wire_sha256": "ca42204c9438f3ad24caade9f9edecbcc865fa886ece382dd0ef93a53b030136",
+          "receive_calls": 794509,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 2000000,
+            "payload_bytes": 192800000,
+            "newlines": 2000000,
+            "stdout_records": 1600000,
+            "stderr_records": 400000
+          }
+        }
+      ],
+      "wave_ms": 3531.652155,
+      "correct_requests_per_second": 0.28315359387368655,
+      "correct_log_records_per_second": 566307.1877473731
+    },
+    {
+      "variant": "baseline",
+      "rows": 2000000,
+      "tail": "all",
+      "concurrency": 1,
+      "order_index": 1,
+      "cache": "warm",
+      "success": true,
+      "startup_ms": 2.573006,
+      "server_before": {
+        "cpu_seconds": 0.0,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 4722688,
+        "VmRSS_bytes": 4722688,
+        "Threads": 4,
+        "rchar": 8030,
+        "wchar": 66,
+        "syscr": 13,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_after": {
+        "cpu_seconds": 4.05,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 688201728,
+        "VmRSS_bytes": 640598016,
+        "Threads": 4,
+        "rchar": 347805708,
+        "wchar": 66,
+        "syscr": 10638,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_cpu_ms": 4050.0,
+      "server_peak_rss_bytes": 688201728,
+      "server_rchar_delta": 347797678,
+      "server_read_bytes_delta": 0,
+      "server_write_bytes_delta": 0,
+      "responses": [
+        {
+          "success": true,
+          "start_monotonic_ns": 1392417871900,
+          "finish_monotonic_ns": 1396498875318,
+          "headers_ms": 0.203137,
+          "first_log_payload_ms": 1166.427029,
+          "last_payload_ms": 3861.426699,
+          "complete_ms": 4081.003418,
+          "client_cpu_ms": 2169.555182,
+          "received_wire_bytes": 208800000,
+          "received_wire_sha256": "ca42204c9438f3ad24caade9f9edecbcc865fa886ece382dd0ef93a53b030136",
+          "receive_calls": 923763,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 2000000,
+            "payload_bytes": 192800000,
+            "newlines": 2000000,
+            "stdout_records": 1600000,
+            "stderr_records": 400000
+          }
+        }
+      ],
+      "wave_ms": 4081.003418,
+      "correct_requests_per_second": 0.2450377756581433,
+      "correct_log_records_per_second": 490075.5513162866
+    },
+    {
+      "variant": "baseline",
+      "rows": 2000000,
+      "tail": "all",
+      "concurrency": 1,
+      "order_index": 2,
+      "cache": "warm",
+      "success": true,
+      "startup_ms": 3.500502,
+      "server_before": {
+        "cpu_seconds": 0.0,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 4780032,
+        "VmRSS_bytes": 4780032,
+        "Threads": 4,
+        "rchar": 8030,
+        "wchar": 66,
+        "syscr": 13,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_after": {
+        "cpu_seconds": 3.94,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 688046080,
+        "VmRSS_bytes": 640479232,
+        "Threads": 4,
+        "rchar": 347805708,
+        "wchar": 66,
+        "syscr": 10638,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_cpu_ms": 3940.0,
+      "server_peak_rss_bytes": 688046080,
+      "server_rchar_delta": 347797678,
+      "server_read_bytes_delta": 0,
+      "server_write_bytes_delta": 0,
+      "responses": [
+        {
+          "success": true,
+          "start_monotonic_ns": 1396601933454,
+          "finish_monotonic_ns": 1400692435028,
+          "headers_ms": 0.348034,
+          "first_log_payload_ms": 1061.786991,
+          "last_payload_ms": 3887.675555,
+          "complete_ms": 4090.501574,
+          "client_cpu_ms": 2225.02829,
+          "received_wire_bytes": 208800000,
+          "received_wire_sha256": "ca42204c9438f3ad24caade9f9edecbcc865fa886ece382dd0ef93a53b030136",
+          "receive_calls": 959783,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 2000000,
+            "payload_bytes": 192800000,
+            "newlines": 2000000,
+            "stdout_records": 1600000,
+            "stderr_records": 400000
+          }
+        }
+      ],
+      "wave_ms": 4090.501574,
+      "correct_requests_per_second": 0.24446879726344287,
+      "correct_log_records_per_second": 488937.5945268857
+    },
+    {
+      "variant": "baseline",
+      "rows": 2000000,
+      "tail": "all",
+      "concurrency": 4,
+      "order_index": 0,
+      "cache": "warm",
+      "success": true,
+      "startup_ms": 2.919329,
+      "server_before": {
+        "cpu_seconds": 0.0,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 5013504,
+        "VmRSS_bytes": 5013504,
+        "Threads": 7,
+        "rchar": 8030,
+        "wchar": 66,
+        "syscr": 13,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_after": {
+        "cpu_seconds": 20.78,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 2736259072,
+        "VmRSS_bytes": 641175552,
+        "Threads": 4,
+        "rchar": 1391198743,
+        "wchar": 66,
+        "syscr": 42514,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_cpu_ms": 20780.0,
+      "server_peak_rss_bytes": 2736259072,
+      "server_rchar_delta": 1391190713,
+      "server_read_bytes_delta": 0,
+      "server_write_bytes_delta": 0,
+      "responses": [
+        {
+          "success": true,
+          "start_monotonic_ns": 1400761613068,
+          "finish_monotonic_ns": 1405991599276,
+          "headers_ms": 0.226863,
+          "first_log_payload_ms": 2164.459131,
+          "last_payload_ms": 4942.239914,
+          "complete_ms": 5229.986208,
+          "client_cpu_ms": 2173.951914,
+          "received_wire_bytes": 208800000,
+          "received_wire_sha256": "ca42204c9438f3ad24caade9f9edecbcc865fa886ece382dd0ef93a53b030136",
+          "receive_calls": 926565,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 2000000,
+            "payload_bytes": 192800000,
+            "newlines": 2000000,
+            "stdout_records": 1600000,
+            "stderr_records": 400000
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1400761658412,
+          "finish_monotonic_ns": 1406463700235,
+          "headers_ms": 0.444771,
+          "first_log_payload_ms": 2179.208264,
+          "last_payload_ms": 5513.185477,
+          "complete_ms": 5702.041823,
+          "client_cpu_ms": 2948.241652,
+          "received_wire_bytes": 208800000,
+          "received_wire_sha256": "ca42204c9438f3ad24caade9f9edecbcc865fa886ece382dd0ef93a53b030136",
+          "receive_calls": 903865,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 2000000,
+            "payload_bytes": 192800000,
+            "newlines": 2000000,
+            "stdout_records": 1600000,
+            "stderr_records": 400000
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1400761640098,
+          "finish_monotonic_ns": 1406497799855,
+          "headers_ms": 0.282888,
+          "first_log_payload_ms": 2142.028619,
+          "last_payload_ms": 5524.505279,
+          "complete_ms": 5736.159757,
+          "client_cpu_ms": 2713.316679,
+          "received_wire_bytes": 208800000,
+          "received_wire_sha256": "ca42204c9438f3ad24caade9f9edecbcc865fa886ece382dd0ef93a53b030136",
+          "receive_calls": 1178080,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 2000000,
+            "payload_bytes": 192800000,
+            "newlines": 2000000,
+            "stdout_records": 1600000,
+            "stderr_records": 400000
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1400761773531,
+          "finish_monotonic_ns": 1406049992338,
+          "headers_ms": 0.133682,
+          "first_log_payload_ms": 2141.902452,
+          "last_payload_ms": 4971.354359,
+          "complete_ms": 5288.218807,
+          "client_cpu_ms": 2309.222799,
+          "received_wire_bytes": 208800000,
+          "received_wire_sha256": "ca42204c9438f3ad24caade9f9edecbcc865fa886ece382dd0ef93a53b030136",
+          "receive_calls": 777284,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 2000000,
+            "payload_bytes": 192800000,
+            "newlines": 2000000,
+            "stdout_records": 1600000,
+            "stderr_records": 400000
+          }
+        }
+      ],
+      "wave_ms": 5736.186787,
+      "correct_requests_per_second": 0.6973273619794348,
+      "correct_log_records_per_second": 1394654.7239588695
+    },
+    {
+      "variant": "baseline",
+      "rows": 2000000,
+      "tail": "all",
+      "concurrency": 4,
+      "order_index": 1,
+      "cache": "warm",
+      "success": true,
+      "startup_ms": 2.243697,
+      "server_before": {
+        "cpu_seconds": 0.0,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 4894720,
+        "VmRSS_bytes": 4894720,
+        "Threads": 7,
+        "rchar": 8030,
+        "wchar": 66,
+        "syscr": 13,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_after": {
+        "cpu_seconds": 17.65,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 2736214016,
+        "VmRSS_bytes": 1275715584,
+        "Threads": 5,
+        "rchar": 1391198743,
+        "wchar": 66,
+        "syscr": 42514,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_cpu_ms": 17650.0,
+      "server_peak_rss_bytes": 2736214016,
+      "server_rchar_delta": 1391190713,
+      "server_read_bytes_delta": 0,
+      "server_write_bytes_delta": 0,
+      "responses": [
+        {
+          "success": true,
+          "start_monotonic_ns": 1406566534962,
+          "finish_monotonic_ns": 1411482380027,
+          "headers_ms": 0.180322,
+          "first_log_payload_ms": 1844.374256,
+          "last_payload_ms": 4729.789751,
+          "complete_ms": 4915.845065,
+          "client_cpu_ms": 2515.274,
+          "received_wire_bytes": 208800000,
+          "received_wire_sha256": "ca42204c9438f3ad24caade9f9edecbcc865fa886ece382dd0ef93a53b030136",
+          "receive_calls": 733659,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 2000000,
+            "payload_bytes": 192800000,
+            "newlines": 2000000,
+            "stdout_records": 1600000,
+            "stderr_records": 400000
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1406566377529,
+          "finish_monotonic_ns": 1411519670623,
+          "headers_ms": 0.351461,
+          "first_log_payload_ms": 1952.754363,
+          "last_payload_ms": 4757.510523,
+          "complete_ms": 4953.293094,
+          "client_cpu_ms": 2468.59678,
+          "received_wire_bytes": 208800000,
+          "received_wire_sha256": "ca42204c9438f3ad24caade9f9edecbcc865fa886ece382dd0ef93a53b030136",
+          "receive_calls": 723430,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 2000000,
+            "payload_bytes": 192800000,
+            "newlines": 2000000,
+            "stdout_records": 1600000,
+            "stderr_records": 400000
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1406566495588,
+          "finish_monotonic_ns": 1411586351710,
+          "headers_ms": 1.542508,
+          "first_log_payload_ms": 1867.335613,
+          "last_payload_ms": 4825.340583,
+          "complete_ms": 5019.856122,
+          "client_cpu_ms": 2491.789691,
+          "received_wire_bytes": 208800000,
+          "received_wire_sha256": "ca42204c9438f3ad24caade9f9edecbcc865fa886ece382dd0ef93a53b030136",
+          "receive_calls": 776432,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 2000000,
+            "payload_bytes": 192800000,
+            "newlines": 2000000,
+            "stdout_records": 1600000,
+            "stderr_records": 400000
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1406566452132,
+          "finish_monotonic_ns": 1411590507864,
+          "headers_ms": 0.197578,
+          "first_log_payload_ms": 1929.816911,
+          "last_payload_ms": 4798.602476,
+          "complete_ms": 5024.055732,
+          "client_cpu_ms": 2498.561294,
+          "received_wire_bytes": 208800000,
+          "received_wire_sha256": "ca42204c9438f3ad24caade9f9edecbcc865fa886ece382dd0ef93a53b030136",
+          "receive_calls": 728762,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 2000000,
+            "payload_bytes": 192800000,
+            "newlines": 2000000,
+            "stdout_records": 1600000,
+            "stderr_records": 400000
+          }
+        }
+      ],
+      "wave_ms": 5024.130335,
+      "correct_requests_per_second": 0.7961576896471975,
+      "correct_log_records_per_second": 1592315.379294395
+    },
+    {
+      "variant": "baseline",
+      "rows": 2000000,
+      "tail": "all",
+      "concurrency": 4,
+      "order_index": 2,
+      "cache": "warm",
+      "success": true,
+      "startup_ms": 3.347062,
+      "server_before": {
+        "cpu_seconds": 0.0,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 5021696,
+        "VmRSS_bytes": 5021696,
+        "Threads": 7,
+        "rchar": 8030,
+        "wchar": 66,
+        "syscr": 13,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_after": {
+        "cpu_seconds": 19.47,
+        "cpu_tick_seconds": 0.01,
+        "VmHWM_bytes": 2736427008,
+        "VmRSS_bytes": 641208320,
+        "Threads": 4,
+        "rchar": 1391198743,
+        "wchar": 66,
+        "syscr": 42514,
+        "syscw": 2,
+        "read_bytes": 0,
+        "write_bytes": 4096
+      },
+      "server_cpu_ms": 19470.0,
+      "server_peak_rss_bytes": 2736427008,
+      "server_rchar_delta": 1391190713,
+      "server_read_bytes_delta": 0,
+      "server_write_bytes_delta": 0,
+      "responses": [
+        {
+          "success": true,
+          "start_monotonic_ns": 1411703334362,
+          "finish_monotonic_ns": 1417183377578,
+          "headers_ms": 0.199751,
+          "first_log_payload_ms": 1956.391507,
+          "last_payload_ms": 5129.225629,
+          "complete_ms": 5480.043216,
+          "client_cpu_ms": 2414.648235,
+          "received_wire_bytes": 208800000,
+          "received_wire_sha256": "ca42204c9438f3ad24caade9f9edecbcc865fa886ece382dd0ef93a53b030136",
+          "receive_calls": 946451,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 2000000,
+            "payload_bytes": 192800000,
+            "newlines": 2000000,
+            "stdout_records": 1600000,
+            "stderr_records": 400000
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1411703238126,
+          "finish_monotonic_ns": 1417293591186,
+          "headers_ms": 0.369308,
+          "first_log_payload_ms": 1945.008265,
+          "last_payload_ms": 5401.834034,
+          "complete_ms": 5590.35306,
+          "client_cpu_ms": 2606.431301,
+          "received_wire_bytes": 208800000,
+          "received_wire_sha256": "ca42204c9438f3ad24caade9f9edecbcc865fa886ece382dd0ef93a53b030136",
+          "receive_calls": 786163,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 2000000,
+            "payload_bytes": 192800000,
+            "newlines": 2000000,
+            "stdout_records": 1600000,
+            "stderr_records": 400000
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1411703274662,
+          "finish_monotonic_ns": 1416742323610,
+          "headers_ms": 0.330949,
+          "first_log_payload_ms": 1869.733814,
+          "last_payload_ms": 4833.540529,
+          "complete_ms": 5039.048948,
+          "client_cpu_ms": 2330.882647,
+          "received_wire_bytes": 208800000,
+          "received_wire_sha256": "ca42204c9438f3ad24caade9f9edecbcc865fa886ece382dd0ef93a53b030136",
+          "receive_calls": 862390,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 2000000,
+            "payload_bytes": 192800000,
+            "newlines": 2000000,
+            "stdout_records": 1600000,
+            "stderr_records": 400000
+          }
+        },
+        {
+          "success": true,
+          "start_monotonic_ns": 1411703301523,
+          "finish_monotonic_ns": 1417022913031,
+          "headers_ms": 0.235355,
+          "first_log_payload_ms": 1908.906525,
+          "last_payload_ms": 5092.556374,
+          "complete_ms": 5319.611508,
+          "client_cpu_ms": 2412.742355,
+          "received_wire_bytes": 208800000,
+          "received_wire_sha256": "ca42204c9438f3ad24caade9f9edecbcc865fa886ece382dd0ef93a53b030136",
+          "receive_calls": 726112,
+          "verification": "exact complete multiplex stream SHA-256 and byte count against independent oracle",
+          "verified": {
+            "records": 2000000,
+            "payload_bytes": 192800000,
+            "newlines": 2000000,
+            "stdout_records": 1600000,
+            "stderr_records": 400000
+          }
+        }
+      ],
+      "wave_ms": 5590.35306,
+      "correct_requests_per_second": 0.7155183146876237,
+      "correct_log_records_per_second": 1431036.6293752473
+    }
+  ],
+  "errors": [],
+  "completed": true,
+  "summary": [
+    {
+      "variant": "baseline",
+      "rows": 10000,
+      "tail": 100,
+      "concurrency": 1,
+      "trials": 3,
+      "failed_trials": 0,
+      "startup_ms": {
+        "median": 1.990132,
+        "min": 1.849089,
+        "max": 3.599478,
+        "n": 3
+      },
+      "server_cpu_ms": {
+        "median": 10.0,
+        "min": 0.0,
+        "max": 10.0,
+        "n": 3
+      },
+      "server_peak_rss_bytes": {
+        "median": 9097216,
+        "min": 8986624,
+        "max": 9228288,
+        "n": 3
+      },
+      "server_rchar_delta": {
+        "median": 1739249,
+        "min": 1739249,
+        "max": 1739249,
+        "n": 3
+      },
+      "wave_ms": {
+        "median": 12.107385,
+        "min": 4.397144,
+        "max": 14.807392,
+        "n": 3
+      },
+      "first_log_payload_ms": {
+        "median": 11.488529,
+        "min": 3.739199,
+        "max": 14.770236,
+        "n": 3
+      },
+      "complete_ms": {
+        "median": 12.107385,
+        "min": 4.397144,
+        "max": 14.807392,
+        "n": 3
+      },
+      "client_cpu_ms": {
+        "median": 0.301758,
+        "min": 0.260728,
+        "max": 0.331252,
+        "n": 3
+      }
+    },
+    {
+      "variant": "baseline",
+      "rows": 10000,
+      "tail": 100,
+      "concurrency": 4,
+      "trials": 3,
+      "failed_trials": 0,
+      "startup_ms": {
+        "median": 1.92295,
+        "min": 1.765913,
+        "max": 2.056954,
+        "n": 3
+      },
+      "server_cpu_ms": {
+        "median": 20.0,
+        "min": 20.0,
+        "max": 30.0,
+        "n": 3
+      },
+      "server_peak_rss_bytes": {
+        "median": 15908864,
+        "min": 15429632,
+        "max": 17760256,
+        "n": 3
+      },
+      "server_rchar_delta": {
+        "median": 6956993,
+        "min": 6956993,
+        "max": 6956993,
+        "n": 3
+      },
+      "wave_ms": {
+        "median": 12.505062,
+        "min": 10.86182,
+        "max": 13.950605,
+        "n": 3
+      },
+      "first_log_payload_ms": {
+        "median": 9.3612495,
+        "min": 6.204411,
+        "max": 13.374553,
+        "n": 12
+      },
+      "complete_ms": {
+        "median": 9.869824000000001,
+        "min": 6.564826,
+        "max": 13.950605,
+        "n": 12
+      },
+      "client_cpu_ms": {
+        "median": 0.3443735,
+        "min": 0.228961,
+        "max": 0.642755,
+        "n": 12
+      }
+    },
+    {
+      "variant": "baseline",
+      "rows": 10000,
+      "tail": "all",
+      "concurrency": 1,
+      "trials": 3,
+      "failed_trials": 0,
+      "startup_ms": {
+        "median": 1.648896,
+        "min": 1.616206,
+        "max": 1.959286,
+        "n": 3
+      },
+      "server_cpu_ms": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 10.0,
+        "n": 3
+      },
+      "server_peak_rss_bytes": {
+        "median": 9080832,
+        "min": 8167424,
+        "max": 9097216,
+        "n": 3
+      },
+      "server_rchar_delta": {
+        "median": 1739249,
+        "min": 1739249,
+        "max": 1739249,
+        "n": 3
+      },
+      "wave_ms": {
+        "median": 13.605002,
+        "min": 13.414644,
+        "max": 19.337799,
+        "n": 3
+      },
+      "first_log_payload_ms": {
+        "median": 2.914882,
+        "min": 2.70251,
+        "max": 3.007913,
+        "n": 3
+      },
+      "complete_ms": {
+        "median": 13.605002,
+        "min": 13.414644,
+        "max": 19.337799,
+        "n": 3
+      },
+      "client_cpu_ms": {
+        "median": 8.889301,
+        "min": 8.839832,
+        "max": 11.121313,
+        "n": 3
+      }
+    },
+    {
+      "variant": "baseline",
+      "rows": 10000,
+      "tail": "all",
+      "concurrency": 4,
+      "trials": 3,
+      "failed_trials": 0,
+      "startup_ms": {
+        "median": 1.808787,
+        "min": 1.591198,
+        "max": 1.890421,
+        "n": 3
+      },
+      "server_cpu_ms": {
+        "median": 70.0,
+        "min": 70.0,
+        "max": 90.0,
+        "n": 3
+      },
+      "server_peak_rss_bytes": {
+        "median": 19636224,
+        "min": 19615744,
+        "max": 19673088,
+        "n": 3
+      },
+      "server_rchar_delta": {
+        "median": 6956993,
+        "min": 6956993,
+        "max": 6956993,
+        "n": 3
+      },
+      "wave_ms": {
+        "median": 31.990308,
+        "min": 31.655222,
+        "max": 37.416347,
+        "n": 3
+      },
+      "first_log_payload_ms": {
+        "median": 6.916441,
+        "min": 5.070765,
+        "max": 12.185233,
+        "n": 12
+      },
+      "complete_ms": {
+        "median": 28.247567,
+        "min": 18.027546,
+        "max": 37.339141,
+        "n": 12
+      },
+      "client_cpu_ms": {
+        "median": 9.7576355,
+        "min": 6.223457,
+        "max": 14.30877,
+        "n": 12
+      }
+    },
+    {
+      "variant": "baseline",
+      "rows": 500000,
+      "tail": 100,
+      "concurrency": 1,
+      "trials": 3,
+      "failed_trials": 0,
+      "startup_ms": {
+        "median": 4.636821,
+        "min": 3.198538,
+        "max": 4.773345,
+        "n": 3
+      },
+      "server_cpu_ms": {
+        "median": 420.0,
+        "min": 180.0,
+        "max": 660.0,
+        "n": 3
+      },
+      "server_peak_rss_bytes": {
+        "median": 176345088,
+        "min": 176046080,
+        "max": 176394240,
+        "n": 3
+      },
+      "server_rchar_delta": {
+        "median": 86949613,
+        "min": 86949613,
+        "max": 86949613,
+        "n": 3
+      },
+      "wave_ms": {
+        "median": 421.693883,
+        "min": 190.518649,
+        "max": 704.151653,
+        "n": 3
+      },
+      "first_log_payload_ms": {
+        "median": 373.840785,
+        "min": 140.197218,
+        "max": 654.728991,
+        "n": 3
+      },
+      "complete_ms": {
+        "median": 421.693883,
+        "min": 190.518649,
+        "max": 704.151653,
+        "n": 3
+      },
+      "client_cpu_ms": {
+        "median": 0.567051,
+        "min": 0.460845,
+        "max": 1.265882,
+        "n": 3
+      }
+    },
+    {
+      "variant": "baseline",
+      "rows": 500000,
+      "tail": 100,
+      "concurrency": 4,
+      "trials": 3,
+      "failed_trials": 0,
+      "startup_ms": {
+        "median": 2.244545,
+        "min": 2.163983,
+        "max": 2.621415,
+        "n": 3
+      },
+      "server_cpu_ms": {
+        "median": 1560.0,
+        "min": 1470.0,
+        "max": 1940.0,
+        "n": 3
+      },
+      "server_peak_rss_bytes": {
+        "median": 681897984,
+        "min": 613494784,
+        "max": 688467968,
+        "n": 3
+      },
+      "server_rchar_delta": {
+        "median": 347798453,
+        "min": 347798453,
+        "max": 347798453,
+        "n": 3
+      },
+      "wave_ms": {
+        "median": 443.061311,
+        "min": 402.323726,
+        "max": 553.810004,
+        "n": 3
+      },
+      "first_log_payload_ms": {
+        "median": 377.02635050000004,
+        "min": 326.142581,
+        "max": 504.295954,
+        "n": 12
+      },
+      "complete_ms": {
+        "median": 426.3166415,
+        "min": 373.8642,
+        "max": 553.775802,
+        "n": 12
+      },
+      "client_cpu_ms": {
+        "median": 0.5325415,
+        "min": 0.322971,
+        "max": 1.471338,
+        "n": 12
+      }
+    },
+    {
+      "variant": "baseline",
+      "rows": 500000,
+      "tail": "all",
+      "concurrency": 1,
+      "trials": 3,
+      "failed_trials": 0,
+      "startup_ms": {
+        "median": 2.504027,
+        "min": 1.816352,
+        "max": 2.637168,
+        "n": 3
+      },
+      "server_cpu_ms": {
+        "median": 970.0,
+        "min": 840.0,
+        "max": 990.0,
+        "n": 3
+      },
+      "server_peak_rss_bytes": {
+        "median": 176193536,
+        "min": 176177152,
+        "max": 176357376,
+        "n": 3
+      },
+      "server_rchar_delta": {
+        "median": 86949613,
+        "min": 86949613,
+        "max": 86949613,
+        "n": 3
+      },
+      "wave_ms": {
+        "median": 981.482008,
+        "min": 851.65953,
+        "max": 1003.961943,
+        "n": 3
+      },
+      "first_log_payload_ms": {
+        "median": 157.676185,
+        "min": 138.29749,
+        "max": 160.297265,
+        "n": 3
+      },
+      "complete_ms": {
+        "median": 981.482008,
+        "min": 851.65953,
+        "max": 1003.961943,
+        "n": 3
+      },
+      "client_cpu_ms": {
+        "median": 580.177665,
+        "min": 545.236589,
+        "max": 723.22422,
+        "n": 3
+      }
+    },
+    {
+      "variant": "baseline",
+      "rows": 500000,
+      "tail": "all",
+      "concurrency": 4,
+      "trials": 3,
+      "failed_trials": 0,
+      "startup_ms": {
+        "median": 2.235721,
+        "min": 2.175559,
+        "max": 18.116763,
+        "n": 3
+      },
+      "server_cpu_ms": {
+        "median": 4480.0,
+        "min": 4410.0,
+        "max": 5160.0,
+        "n": 3
+      },
+      "server_peak_rss_bytes": {
+        "median": 688537600,
+        "min": 688140288,
+        "max": 688672768,
+        "n": 3
+      },
+      "server_rchar_delta": {
+        "median": 347798453,
+        "min": 347798453,
+        "max": 347798453,
+        "n": 3
+      },
+      "wave_ms": {
+        "median": 1400.427409,
+        "min": 1187.971241,
+        "max": 1416.514674,
+        "n": 3
+      },
+      "first_log_payload_ms": {
+        "median": 359.2851005,
+        "min": 220.378813,
+        "max": 453.073682,
+        "n": 12
+      },
+      "complete_ms": {
+        "median": 1230.921687,
+        "min": 1097.948686,
+        "max": 1416.48576,
+        "n": 12
+      },
+      "client_cpu_ms": {
+        "median": 707.0370895000001,
+        "min": 546.736713,
+        "max": 759.517597,
+        "n": 12
+      }
+    },
+    {
+      "variant": "baseline",
+      "rows": 2000000,
+      "tail": 100,
+      "concurrency": 1,
+      "trials": 3,
+      "failed_trials": 0,
+      "startup_ms": {
+        "median": 3.057705,
+        "min": 2.455477,
+        "max": 3.373909,
+        "n": 3
+      },
+      "server_cpu_ms": {
+        "median": 960.0,
+        "min": 800.0,
+        "max": 1750.0,
+        "n": 3
+      },
+      "server_peak_rss_bytes": {
+        "median": 688340992,
+        "min": 688332800,
+        "max": 688381952,
+        "n": 3
+      },
+      "server_rchar_delta": {
+        "median": 347797678,
+        "min": 347797678,
+        "max": 347797678,
+        "n": 3
+      },
+      "wave_ms": {
+        "median": 976.876708,
+        "min": 806.2798,
+        "max": 1777.447151,
+        "n": 3
+      },
+      "first_log_payload_ms": {
+        "median": 683.413473,
+        "min": 621.495564,
+        "max": 1573.660884,
+        "n": 3
+      },
+      "complete_ms": {
+        "median": 976.876708,
+        "min": 806.2798,
+        "max": 1777.447151,
+        "n": 3
+      },
+      "client_cpu_ms": {
+        "median": 0.895733,
+        "min": 0.581153,
+        "max": 0.946237,
+        "n": 3
+      }
+    },
+    {
+      "variant": "baseline",
+      "rows": 2000000,
+      "tail": 100,
+      "concurrency": 4,
+      "trials": 3,
+      "failed_trials": 0,
+      "startup_ms": {
+        "median": 2.332403,
+        "min": 2.123017,
+        "max": 3.440827,
+        "n": 3
+      },
+      "server_cpu_ms": {
+        "median": 5950.0,
+        "min": 4670.0,
+        "max": 6640.0,
+        "n": 3
+      },
+      "server_peak_rss_bytes": {
+        "median": 2736205824,
+        "min": 2736140288,
+        "max": 2736308224,
+        "n": 3
+      },
+      "server_rchar_delta": {
+        "median": 1391190713,
+        "min": 1391190713,
+        "max": 1391190713,
+        "n": 3
+      },
+      "wave_ms": {
+        "median": 1857.429969,
+        "min": 1447.508141,
+        "max": 1929.265609,
+        "n": 3
+      },
+      "first_log_payload_ms": {
+        "median": 1590.0217745,
+        "min": 1173.200376,
+        "max": 1724.088265,
+        "n": 12
+      },
+      "complete_ms": {
+        "median": 1784.4582369999998,
+        "min": 1367.71846,
+        "max": 1929.179454,
+        "n": 12
+      },
+      "client_cpu_ms": {
+        "median": 0.5360015,
+        "min": 0.377421,
+        "max": 0.97599,
+        "n": 12
+      }
+    },
+    {
+      "variant": "baseline",
+      "rows": 2000000,
+      "tail": "all",
+      "concurrency": 1,
+      "trials": 3,
+      "failed_trials": 0,
+      "startup_ms": {
+        "median": 2.573006,
+        "min": 2.488674,
+        "max": 3.500502,
+        "n": 3
+      },
+      "server_cpu_ms": {
+        "median": 3940.0,
+        "min": 3500.0,
+        "max": 4050.0,
+        "n": 3
+      },
+      "server_peak_rss_bytes": {
+        "median": 688115712,
+        "min": 688046080,
+        "max": 688201728,
+        "n": 3
+      },
+      "server_rchar_delta": {
+        "median": 347797678,
+        "min": 347797678,
+        "max": 347797678,
+        "n": 3
+      },
+      "wave_ms": {
+        "median": 4081.003418,
+        "min": 3531.652155,
+        "max": 4090.501574,
+        "n": 3
+      },
+      "first_log_payload_ms": {
+        "median": 1061.786991,
+        "min": 591.35442,
+        "max": 1166.427029,
+        "n": 3
+      },
+      "complete_ms": {
+        "median": 4081.003418,
+        "min": 3531.652155,
+        "max": 4090.501574,
+        "n": 3
+      },
+      "client_cpu_ms": {
+        "median": 2169.555182,
+        "min": 2134.516045,
+        "max": 2225.02829,
+        "n": 3
+      }
+    },
+    {
+      "variant": "baseline",
+      "rows": 2000000,
+      "tail": "all",
+      "concurrency": 4,
+      "trials": 3,
+      "failed_trials": 0,
+      "startup_ms": {
+        "median": 2.919329,
+        "min": 2.243697,
+        "max": 3.347062,
+        "n": 3
+      },
+      "server_cpu_ms": {
+        "median": 19470.0,
+        "min": 17650.0,
+        "max": 20780.0,
+        "n": 3
+      },
+      "server_peak_rss_bytes": {
+        "median": 2736259072,
+        "min": 2736214016,
+        "max": 2736427008,
+        "n": 3
+      },
+      "server_rchar_delta": {
+        "median": 1391190713,
+        "min": 1391190713,
+        "max": 1391190713,
+        "n": 3
+      },
+      "wave_ms": {
+        "median": 5590.35306,
+        "min": 5024.130335,
+        "max": 5736.186787,
+        "n": 3
+      },
+      "first_log_payload_ms": {
+        "median": 1948.881314,
+        "min": 1844.374256,
+        "max": 2179.208264,
+        "n": 12
+      },
+      "complete_ms": {
+        "median": 5259.1025075,
+        "min": 4915.845065,
+        "max": 5736.159757,
+        "n": 12
+      },
+      "client_cpu_ms": {
+        "median": 2480.1932355,
+        "min": 2173.951914,
+        "max": 2948.241652,
+        "n": 12
+      }
+    }
+  ],
+  "finished_utc": "2026-12-09T00:33:46.391771+00:00",
+  "fixtures_retained": true
+}
