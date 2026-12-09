@@ -1,0 +1,30 @@
+{
+ "id": "D-15",
+ "commits": [
+  "4eee383"
+ ],
+ "source": "docs/bug-pbt/inventory/D.md; commit message 4eee383",
+ "title": "API /images/json ignored until",
+ "contract": "until on image lists selects images created strictly before it",
+ "status": "pbt",
+ "tests": [
+  "filters::bug_pbt::d15_prop_image_until_bounds_created"
+ ],
+ "examples": [
+  "filters::bug_pbt::d15_example_until_one_hour"
+ ],
+ "mutants": [
+  {
+   "name": "d15_until_ignored",
+   "kind": "revert",
+   "test": "filters::bug_pbt::d15_prop_image_until_bounds_created",
+   "edits": [
+    {
+     "file": "src/filters.rs",
+     "old": "            && self.until.is_none_or(|t| created < t)\n",
+     "new": ""
+    }
+   ]
+  }
+ ]
+}

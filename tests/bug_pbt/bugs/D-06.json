@@ -1,0 +1,31 @@
+{
+ "id": "D-06",
+ "commits": [
+  "4eee383"
+ ],
+ "source": "docs/bug-pbt/inventory/D.md; commit message 4eee383",
+ "title": "Unknown filter keys were silently ignored on every list command and endpoint",
+ "contract": "A key a resource does not support fails with `invalid filter '<key>'` (InvalidParameter, 400); documented keys are accepted",
+ "status": "pbt",
+ "tests": [
+  "filters::bug_pbt::d06_prop_unknown_keys_are_rejected_by_every_resource"
+ ],
+ "examples": [
+  "filters::bug_pbt::d06_example_misspelled_key_is_rejected"
+ ],
+ "mutants": [
+  {
+   "name": "d06_no_key_validation",
+   "kind": "revert",
+   "test": "filters::bug_pbt::d06_prop_unknown_keys_are_rejected_by_every_resource",
+   "edits": [
+    {
+     "file": "src/filters.rs",
+     "old": "        match self.map.keys().find(|k| !accepted.contains(&k.as_str())) {",
+     "new": "        match self.map.keys().find(|_| accepted.is_empty()) {"
+    }
+   ],
+   "note": "pre-fix matchers had no key validation (`_ => true`); Filters::validate is the shared check, made to accept everything"
+  }
+ ]
+}

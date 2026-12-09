@@ -4,6 +4,7 @@
 //! Each submodule covers the bugs named in its doc comment; see tests/bug_pbt/bugs.
 
 mod common;
+mod volumes_g1;
 
 #[test]
 #[ignore = "system: needs root and cgroup2 (scripts/bug_pbt_system.sh)"]

@@ -1,0 +1,42 @@
+{
+ "id": "D-18",
+ "commits": [
+  "4eee383"
+ ],
+ "source": "docs/bug-pbt/inventory/D.md; commit message 4eee383",
+ "title": "API /volumes treated several label filters as alternatives; an empty value list excluded everything",
+ "contract": "GET /volumes needs every label value; a key with an empty value list adds no constraint",
+ "status": "pbt",
+ "tests": [
+  "filters::bug_pbt::d18_prop_volume_labels_all_and_empty_lists"
+ ],
+ "examples": [
+  "filters::bug_pbt::d18_example_volume_labels_and_empty_list"
+ ],
+ "mutants": [
+  {
+   "name": "d18_volume_labels_any",
+   "kind": "revert",
+   "test": "filters::bug_pbt::d18_prop_volume_labels_all_and_empty_lists",
+   "edits": [
+    {
+     "file": "src/filters.rs",
+     "old": "f.labels_match(&v.labels)",
+     "new": "f.any(\"label\", |l| label_present(&v.labels, l))"
+    }
+   ]
+  },
+  {
+   "name": "d18_empty_list_excludes",
+   "kind": "revert",
+   "test": "filters::bug_pbt::d18_prop_volume_labels_all_and_empty_lists",
+   "edits": [
+    {
+     "file": "src/filters.rs",
+     "old": "            Some(vs) => vs.is_empty() || vs.iter().any(|v| pred(v)),",
+     "new": "            Some(vs) => vs.iter().any(|v| pred(v)),"
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,31 @@
+{
+ "id": "D-13",
+ "commits": [
+  "4eee383"
+ ],
+ "source": "docs/bug-pbt/inventory/D.md; commit message 4eee383",
+ "title": "A before/since reference that cannot be resolved returned an empty list instead of an error",
+ "contract": "If any before/since reference does not resolve, the container/image filter fails with the lookup error; otherwise every reference applies",
+ "status": "pbt",
+ "tests": [
+  "filters::bug_pbt::d13_prop_unresolvable_time_reference_fails"
+ ],
+ "examples": [
+  "filters::bug_pbt::d13_example_missing_reference"
+ ],
+ "mutants": [
+  {
+   "name": "d13_missing_reference_excludes_all",
+   "kind": "analog",
+   "test": "filters::bug_pbt::d13_prop_unresolvable_time_reference_fails",
+   "edits": [
+    {
+     "file": "src/filters.rs",
+     "old": "    let times = |key: &str| f.values(key).iter().map(|v| created_of(v)).collect::<Result<Vec<i128>>>();",
+     "new": "    let times = |key: &str| Ok::<Vec<i128>, anyhow::Error>(f.values(key).iter().map(|v| created_of(v).unwrap_or(if key == \"before\" { i128::MIN } else { i128::MAX })).collect());"
+    }
+   ],
+   "note": "old code: container::find(v).is_ok_and(..) per container (false for everything); the lookup now happens once at compile, so the analog maps a failed lookup to a bound nothing satisfies"
+  }
+ ]
+}

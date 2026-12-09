@@ -1,0 +1,36 @@
+{
+ "id": "D-14",
+ "commits": [
+  "4eee383"
+ ],
+ "source": "docs/bug-pbt/inventory/D.md; commit message 4eee383",
+ "title": "CLI images ignored every filter except dangling=true",
+ "contract": "fdock images applies label/before/since/until/dangling/reference like the API, and reference hides non-matching tag rows",
+ "status": "pbt",
+ "tests": [
+  "filters::bug_pbt::store::d14_prop_cli_image_rows_follow_filters"
+ ],
+ "examples": [
+  "filters::bug_pbt::store::d14_example_images_reference"
+ ],
+ "mutants": [
+  {
+   "name": "d14_images_only_dangling",
+   "kind": "revert",
+   "test": "filters::bug_pbt::store::d14_prop_cli_image_rows_follow_filters",
+   "edits": [
+    {
+     "file": "src/cli.rs",
+     "old": "    for img in image::list()?.into_iter().filter(|i| i.listed() && filter.matches(i)) {",
+     "new": "    for img in image::list()?.into_iter().filter(|i| i.listed()) {"
+    },
+    {
+     "file": "src/cli.rs",
+     "old": "            if filter.has_reference() && !filter.reference_match(&format!(\"{}:{}\", r, t)) {",
+     "new": "            if filters.iter().any(|f| f == \"dangling=true\") && r != \"<none>\" {"
+    }
+   ]
+  }
+ ],
+ "note": "Runs cli::image_rows on a real image store (child process with its own FDOCK_ROOT); src/bug_pbt/cli_g1.rs only forwards to the private function"
+}

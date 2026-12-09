@@ -1,0 +1,31 @@
+{
+ "id": "D-21",
+ "commits": [
+  "4eee383"
+ ],
+ "source": "docs/bug-pbt/inventory/D.md; commit message 4eee383",
+ "title": "Name filter had no exact-match fallback",
+ "contract": "A name filter always matches the identical name (moby Args.Match tries ExactMatch first), also when the name is not a regexp of itself",
+ "status": "pbt",
+ "tests": [
+  "filters::bug_pbt::d21_prop_name_filter_matches_identical_name"
+ ],
+ "examples": [
+  "filters::bug_pbt::d21_example_self_matching_name"
+ ],
+ "mutants": [
+  {
+   "name": "d21_regex_only",
+   "kind": "revert",
+   "test": "filters::bug_pbt::d21_prop_name_filter_matches_identical_name",
+   "edits": [
+    {
+     "file": "src/filters.rs",
+     "old": "    pattern == name || crate::util::filter_regex_match(pattern, name)",
+     "new": "    crate::util::filter_regex_match(pattern, name)"
+    }
+   ]
+  }
+ ],
+ "note": "Reachable (the inventory was unsure): container names are validated, but network and volume names are not, and e.g. `a+b` is not a regexp that matches itself"
+}

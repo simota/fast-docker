@@ -1,0 +1,33 @@
+{
+ "id": "A-61",
+ "commits": [
+  "08a175a"
+ ],
+ "source": "docs/bug-pbt/inventory/A.md; commit message 08a175a (differential testing against dockerd 29)",
+ "title": "Local-driver volume options type/device/o were stored but ignored",
+ "contract": "A local volume created with type/device/o mounts the device: the container sees and writes the device's files (ro refuses writes) and volume rm keeps them",
+ "status": "pbt",
+ "tests": [
+  "volumes_g1::a61_prop_local_bind_volume_mounts_the_device"
+ ],
+ "examples": [
+  "volumes_g1::a61_example_bind_volume_shows_host_dir"
+ ],
+ "mutants": [
+  {
+   "name": "a61_opts_ignored",
+   "kind": "revert",
+   "test": "volumes_g1::a61_prop_local_bind_volume_mounts_the_device",
+   "edits": [
+    {
+     "file": "src/ops.rs",
+     "old": "    let Ok(meta) = util::read_json::<VolumeMeta>(&volumes_root().join(name).join(\"meta.json\")) else { return Ok(()) };",
+     "new": "    if !name.is_empty() {\n        return Ok(());\n    }\n    let Ok(meta) = util::read_json::<VolumeMeta>(&volumes_root().join(name).join(\"meta.json\")) else { return Ok(()) };"
+    }
+   ],
+   "system": true,
+   "note": "before 08a175a nothing mounted local volume options; the mutant makes mount_local_volume a no-op"
+  }
+ ],
+ "note": "The inventory marks this uncertain (the commit message calls the options features). Kept as a bug under the inventory's rule: `volume create -o` already accepted and stored the options, which were then silently ignored"
+}
