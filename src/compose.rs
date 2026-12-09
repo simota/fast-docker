@@ -96,6 +96,9 @@ enum ComposeCmd {
         no_color: bool,
         #[arg(long = "always-recreate-deps")]
         always_recreate_deps: bool,
+        /// Watch files and refresh containers on change
+        #[arg(short = 'w', long)]
+        watch: bool,
         services: Vec<String>,
     },
     Create {
@@ -424,6 +427,19 @@ enum ComposeCmd {
         #[arg(short = 'o', long)]
         output: Option<String>,
         service: String,
+    },
+    /// Watch build context for service and rebuild/refresh containers when files are updated
+    Watch {
+        /// Do not build & start services before watching
+        #[arg(long = "no-up")]
+        no_up: bool,
+        /// Prune dangling images on rebuild
+        #[arg(long, default_value_t = true, action = clap::ArgAction::Set, num_args = 0..=1, default_missing_value = "true")]
+        prune: bool,
+        /// hide build output
+        #[arg(long)]
+        quiet: bool,
+        services: Vec<String>,
     },
     /// Attach local standard input, output, and error streams to a service's running container
     Attach {
@@ -2410,6 +2426,347 @@ impl Compose {
     }
 }
 
+/// How often failed syncs are retried, and how many times, before the
+/// change is dropped (saving the file again retries it).
+const WATCH_RETRY_AFTER: Duration = Duration::from_secs(2);
+const WATCH_RETRIES: u32 = 3;
+
+impl Compose {
+    /// The `develop.watch` rules of the requested services (all active
+    /// services when none are named), checked up front.
+    fn watch_triggers(&self, services: &[String]) -> Result<Vec<crate::watch::Trigger>> {
+        let names = self.p.select(services, false)?;
+        let mut out = Vec::new();
+        for n in &names {
+            out.extend(crate::watch::parse_triggers(n, &self.p.services()[n], &|path| PathBuf::from(self.p.resolve_path(path)))?);
+        }
+        if out.is_empty() {
+            bail!("none of the selected services is configured for watch, consider setting a 'develop' section");
+        }
+        Ok(out)
+    }
+
+    /// `up --watch`: the logs of the services' containers, as `up` shows
+    /// them, while a watch session runs; containers a rebuild recreates are
+    /// attached as they appear. Runs until the watch session fails.
+    fn attach_and_watch(&self, services: &[String], no_prefix: bool, triggers: Vec<crate::watch::Trigger>, quiet: bool, prune: bool) -> Result<i32> {
+        let ctrs = self.selected_containers(services, true)?;
+        let names: Vec<String> = ctrs.iter().map(|c| short_name(&self.p.name, &c.name)).collect();
+        println!("Attaching to {}", names.join(", "));
+        let width = names.iter().map(|n| n.len()).max().unwrap_or(0);
+        let lock = Arc::new(Mutex::new(()));
+        let attach = |c: &Ctr| -> Result<()> {
+            let ct = Container::load(&c.id)?;
+            let short = short_name(&self.p.name, &c.name);
+            let prefix = if no_prefix { String::new() } else { format!("{:<w$} | ", short, w = width.max(short.len()) + 1) };
+            let lock = lock.clone();
+            std::thread::spawn(move || {
+                let opts = logs_opts(true, None, false, None, None);
+                let _ = stream_logs(&ct, prefix, &opts, lock.clone());
+                if let Ok(code) = ops_wait(&ct) {
+                    let _g = lock.lock().unwrap();
+                    println!("{} exited with code {}", short, code);
+                }
+            });
+            Ok(())
+        };
+        for c in &ctrs {
+            attach(c)?;
+        }
+        let (tx, rx) = std::sync::mpsc::channel::<Ctr>();
+        let watched: Vec<String> = services.to_vec();
+        std::thread::scope(|sc| {
+            let session = WatchSession { c: self, triggers, quiet, prune, out: lock.clone(), attach: Some(tx) };
+            let h = sc.spawn(move || session.run());
+            for c in rx {
+                if watched.is_empty() || watched.contains(&c.service) {
+                    if let Err(e) = attach(&c) {
+                        eprintln!("cannot attach to {}: {:#}", c.name, e);
+                    }
+                }
+            }
+            h.join().map_err(|_| anyhow!("watch session panicked"))?
+        })?;
+        Ok(0)
+    }
+}
+
+/// A running `compose watch`: applies each batch of file changes to the
+/// services whose `develop.watch` rules they fall under.
+struct WatchSession<'a> {
+    c: &'a Compose,
+    triggers: Vec<crate::watch::Trigger>,
+    quiet: bool,
+    prune: bool,
+    out: Arc<Mutex<()>>,
+    /// `up --watch`: where containers recreated by a rebuild are announced,
+    /// so their logs are followed too.
+    attach: Option<std::sync::mpsc::Sender<Ctr>>,
+}
+
+impl WatchSession<'_> {
+    fn say(&self, msg: &str) {
+        let _g = self.out.lock().unwrap();
+        println!("{}", msg);
+        let _ = std::io::stdout().flush();
+    }
+
+    fn run(&self) -> Result<()> {
+        let mut w = crate::watch::Watcher::new(&self.triggers)?;
+        self.initial_sync();
+        self.say(&format!("Watch enabled{}", if w.mode == "poll" { " (polling for changes)" } else { "" }));
+        let mut retry: BTreeMap<(usize, PathBuf), u32> = BTreeMap::new();
+        loop {
+            let changed = w.next_batch(&self.triggers, if retry.is_empty() { None } else { Some(WATCH_RETRY_AFTER) })?;
+            let mut routed = crate::watch::route(&self.triggers, &changed);
+            for (i, p) in retry.keys() {
+                routed.entry(*i).or_default().insert(p.clone());
+            }
+            if routed.is_empty() {
+                continue;
+            }
+            let failed = self.apply(&routed);
+            let mut next = BTreeMap::new();
+            for key in failed {
+                let n = retry.get(&key).copied().unwrap_or(0) + 1;
+                if n >= WATCH_RETRIES {
+                    self.say(&format!("WARN giving up syncing {} after {} attempts; save it again to retry", key.1.display(), n));
+                } else {
+                    next.insert(key, n);
+                }
+            }
+            retry = next;
+        }
+    }
+
+    /// `initial_sync: true` rules: brings running containers up to date with
+    /// the host before watching (only files that differ are written).
+    fn initial_sync(&self) {
+        for (i, t) in self.triggers.iter().enumerate() {
+            if !t.initial_sync || !t.action.syncs() {
+                continue;
+            }
+            let ctrs = match self.c.service_containers(&t.service, false) {
+                Ok(c) => c,
+                Err(e) => {
+                    self.say(&format!("WARN initial sync of service {:?}: {:#}", t.service, e));
+                    continue;
+                }
+            };
+            for ct in ctrs {
+                let res = self.with_root(&ct, |root| {
+                    let diffs = t.initial_differences(root)?;
+                    let mut n = 0;
+                    for p in &diffs {
+                        n += t.sync_into(root, p)?;
+                    }
+                    Ok(n)
+                });
+                match res {
+                    Ok(0) => {}
+                    Ok(n) => self.say(&format!("Initial sync: {} file(s) of {} to service {:?} ({})", n, self.triggers[i].path.display(), t.service, ct.name)),
+                    Err(e) => self.say(&format!("WARN initial sync of {} to {} failed: {:#}", t.path.display(), ct.name, e)),
+                }
+            }
+        }
+    }
+
+    fn with_root<T>(&self, ct: &Ctr, f: impl FnOnce(&Path) -> Result<T>) -> Result<T> {
+        let c = container::find(&ct.id)?;
+        if !c.running() {
+            bail!("container {} is not running", ct.name);
+        }
+        f(Path::new(&format!("/proc/{}/root", c.state.pid)))
+    }
+
+    /// Applies one batch (rule index → changed host paths). Returns the
+    /// sync items that failed, to be retried.
+    fn apply(&self, routed: &BTreeMap<usize, BTreeSet<PathBuf>>) -> BTreeSet<(usize, PathBuf)> {
+        let mut by_service: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+        for i in routed.keys() {
+            by_service.entry(self.triggers[*i].service.as_str()).or_default().push(*i);
+        }
+        let mut failed = BTreeSet::new();
+        let rebuild: Vec<String> = by_service.iter().filter(|(_, idx)| idx.iter().any(|i| self.triggers[*i].action == crate::watch::Action::Rebuild)).map(|(s, _)| s.to_string()).collect();
+        for (svc, idx) in &by_service {
+            if rebuild.iter().any(|r| r == svc) {
+                // The rebuilt image carries every change; nothing to sync.
+                continue;
+            }
+            failed.extend(self.refresh(svc, idx, routed));
+        }
+        if !rebuild.is_empty() {
+            self.rebuild(&rebuild);
+        }
+        failed
+    }
+
+    /// Sync, restart and exec actions for one service.
+    fn refresh(&self, svc: &str, idx: &[usize], routed: &BTreeMap<usize, BTreeSet<PathBuf>>) -> BTreeSet<(usize, PathBuf)> {
+        use crate::watch::Action;
+        let mut failed = BTreeSet::new();
+        let ctrs = match self.c.service_containers(svc, false) {
+            Ok(c) => c,
+            Err(e) => {
+                self.say(&format!("WARN cannot list containers of service {:?}: {:#}", svc, e));
+                return idx.iter().filter(|i| self.triggers[**i].action.syncs()).flat_map(|i| routed[i].iter().map(move |p| (*i, p.clone()))).collect();
+            }
+        };
+        let sync_idx: Vec<usize> = idx.iter().copied().filter(|i| self.triggers[*i].action.syncs()).collect();
+        let count: usize = sync_idx.iter().map(|i| routed[i].len()).sum();
+        if ctrs.is_empty() {
+            self.say(&format!("WARN service {:?} has no running container: {} change(s) not applied", svc, routed.iter().filter(|(i, _)| idx.contains(i)).map(|(_, p)| p.len()).sum::<usize>()));
+            return failed;
+        }
+        if count > 0 {
+            self.say(&format!("Syncing service {:?} after {} changes were detected", svc, count));
+            for ct in &ctrs {
+                let res = self.with_root(ct, |root| {
+                    let mut errs = Vec::new();
+                    for i in &sync_idx {
+                        for p in &routed[i] {
+                            if let Err(e) = self.triggers[*i].sync_into(root, p) {
+                                errs.push((*i, p.clone(), e));
+                            }
+                        }
+                    }
+                    Ok(errs)
+                });
+                match res {
+                    Ok(errs) => {
+                        for (i, p, e) in errs {
+                            self.say(&format!("WARN failed to sync {} to {}: {:#}", p.display(), ct.name, e));
+                            failed.insert((i, p));
+                        }
+                    }
+                    Err(e) => {
+                        self.say(&format!("WARN failed to sync service {:?} to {}: {:#}", svc, ct.name, e));
+                        for i in &sync_idx {
+                            failed.extend(routed[i].iter().map(|p| (*i, p.clone())));
+                        }
+                    }
+                }
+            }
+        }
+        if idx.iter().any(|i| matches!(self.triggers[*i].action, Action::SyncRestart | Action::Restart)) {
+            self.say(&format!("Restarting service {:?} after changes were detected", svc));
+            for ct in &ctrs {
+                match self.c.api.post(&format!("/containers/{}/restart", ct.id), None) {
+                    Ok(_) => self.say(&format!("{} restarted", ct.name)),
+                    Err(e) => self.say(&format!("WARN failed to restart {}: {:#}", ct.name, e)),
+                }
+            }
+        }
+        for i in idx.iter().filter(|i| self.triggers[**i].action == Action::SyncExec) {
+            let spec = self.triggers[*i].exec.as_ref().expect("sync+exec rule without exec");
+            for ct in &ctrs {
+                match self.exec(ct, spec) {
+                    Ok(0) => {}
+                    Ok(code) => self.say(&format!("WARN exec {:?} in {} exited with code {}", spec.command.join(" "), ct.name, code)),
+                    Err(e) => self.say(&format!("WARN exec {:?} in {} failed: {:#}", spec.command.join(" "), ct.name, e)),
+                }
+            }
+        }
+        failed
+    }
+
+    /// Runs a `sync+exec` command in a container, its output prefixed with
+    /// the container name; returns the exit code.
+    fn exec(&self, ct: &Ctr, spec: &crate::watch::ExecSpec) -> Result<i32> {
+        use std::os::fd::FromRawFd;
+        let c = container::find(&ct.id)?;
+        let opts = exec::ExecOpts { cmd: spec.command.clone(), tty: false, interactive: false, detach: false, env: spec.env.clone(), user: spec.user.clone(), workdir: spec.workdir.clone(), privileged: spec.privileged };
+        let p = exec::spawn(&c, &opts, exec::ExecIo::Pipes)?;
+        if let Some(fd) = p.stdin_w {
+            util::close(fd);
+        }
+        let short = short_name(&self.c.p.name, &ct.name);
+        let mut readers = Vec::new();
+        for fd in [p.stdout_r, p.stderr_r].into_iter().flatten() {
+            let out = self.out.clone();
+            let prefix = format!("{} | ", short);
+            readers.push(std::thread::spawn(move || {
+                let f = unsafe { std::fs::File::from_raw_fd(fd) };
+                for line in BufReader::new(f).lines().map_while(|l| l.ok()) {
+                    let _g = out.lock().unwrap();
+                    println!("{}{}", prefix, line);
+                }
+            }));
+        }
+        let code = exec::reap(p.pid);
+        for r in readers {
+            let _ = r.join();
+        }
+        crate::events::container("exec_die", &c, &[("exitCode", &code.to_string())]);
+        Ok(code)
+    }
+
+    /// Rebuilds the services' images and recreates their containers from
+    /// them. A failed build leaves the running containers as they are.
+    fn rebuild(&self, services: &[String]) {
+        self.say(&format!("Rebuilding service(s) {:?} after changes were detected...", services));
+        let mut built = Vec::new();
+        for svc in services {
+            let image = self.c.p.image(svc);
+            let old = self.c.image_id(&image).ok().flatten();
+            match self.c.build(svc, false, false, self.quiet, &[]) {
+                Ok(()) => built.push((svc.clone(), old)),
+                Err(e) => self.say(&format!("WARN failed to rebuild service {:?}: {:#}; its containers keep running the previous image. Fix the error and save a file to retry.", svc, e)),
+            }
+        }
+        if built.is_empty() {
+            return;
+        }
+        let names: Vec<String> = built.iter().map(|b| b.0.clone()).collect();
+        // Keep the number of containers each service runs now (it may have
+        // been scaled since it was started).
+        let mut scale = HashMap::new();
+        for s in &names {
+            if let Ok(n) = self.c.service_containers(s, true).map(|v| v.len()) {
+                if n > 0 {
+                    scale.insert(s.clone(), n);
+                }
+            }
+        }
+        let res = (|| -> Result<()> {
+            let touched = self.c.converge(&names, &scale, false, true, false, false, false, None, true)?;
+            for s in &names {
+                self.c.start_service(s, Some(&touched))?;
+            }
+            if let Some(tx) = &self.attach {
+                for ct in self.c.selected_containers(&names, false)? {
+                    if touched.contains(&ct.id) {
+                        let _ = tx.send(ct);
+                    }
+                }
+            }
+            Ok(())
+        })();
+        match res {
+            Ok(()) => self.say(&format!("service(s) {:?} successfully built", names)),
+            Err(e) => {
+                self.say(&format!("WARN failed to recreate service(s) {:?}: {:#}", names, e));
+                return;
+            }
+        }
+        if self.prune {
+            for (svc, old) in &built {
+                let Some(old) = old else { continue };
+                if self.c.image_id(&self.c.p.image(svc)).ok().flatten().as_deref() == Some(old.as_str()) {
+                    continue;
+                }
+                // Only the image this rebuild replaced, and only while no
+                // container uses it and no tag names it (not forced).
+                if let Ok(v) = self.c.api.get(&format!("/images/{}/json", enc(old))) {
+                    if v["RepoTags"].as_array().map(|t| t.is_empty()).unwrap_or(true) {
+                        let _ = self.c.api.call("DELETE", &format!("/images/{}", enc(old)), None);
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn ops_wait(handle: &Container) -> Result<i64> {
     loop {
         match handle.current() {
@@ -2452,12 +2809,29 @@ fn run(a: ComposeArgs) -> Result<i32> {
     let p = Project::load(&a)?;
     let c = Compose { p, api: Api, out: Mutex::new(()) };
     match a.cmd {
-        ComposeCmd::Up { detach, build, no_build, force_recreate, no_recreate, no_deps, no_start, remove_orphans, scale, wait, wait_timeout, timeout, abort_on_container_exit, exit_code_from, pull, quiet_pull, no_log_prefix, no_color: _, always_recreate_deps: _, services } => {
+        ComposeCmd::Up { detach, build, no_build, force_recreate, no_recreate, no_deps, no_start, remove_orphans, scale, wait, wait_timeout, timeout, abort_on_container_exit, exit_code_from, pull, quiet_pull, no_log_prefix, no_color: _, always_recreate_deps: _, watch, services } => {
             let selected = c.p.select(&services, !no_deps)?;
             let scale = scale_map(&scale)?;
+            // Watch rules are checked before anything is created, so a
+            // misconfigured `develop` section fails without side effects.
+            let triggers = if watch {
+                if detach || wait || no_start {
+                    bail!("--watch cannot be combined with {}", if detach { "--detach" } else if wait { "--wait" } else { "--no-start" });
+                }
+                Some(c.watch_triggers(&services)?)
+            } else {
+                None
+            };
             let touched = c.converge(&selected, &scale, build, no_build, force_recreate, no_recreate, remove_orphans, pull.as_deref(), quiet_pull)?;
             if no_start {
                 return Ok(0);
+            }
+            if let Some(triggers) = triggers {
+                let attach: Vec<String> = if services.is_empty() { selected.clone() } else { services.clone() };
+                for s in &selected {
+                    c.start_service(s, Some(&touched))?;
+                }
+                return c.attach_and_watch(&attach, no_log_prefix, triggers, false, true);
             }
             if !detach && !wait {
                 let attach: Vec<String> = if services.is_empty() { selected.clone() } else { services.clone() };
@@ -2852,6 +3226,19 @@ fn run(a: ComposeArgs) -> Result<i32> {
                 c.progress("", &ct.name, "Exporting");
             }
             crate::transfer::export(&ct.id, output.as_deref())?;
+            Ok(0)
+        }
+        ComposeCmd::Watch { no_up, prune, quiet, services } => {
+            let triggers = c.watch_triggers(&services)?;
+            if !no_up {
+                let selected = c.p.select(&services, true)?;
+                let touched = c.converge(&selected, &HashMap::new(), false, false, false, false, false, None, quiet)?;
+                for s in &selected {
+                    c.start_service(s, Some(&touched))?;
+                }
+            }
+            let session = WatchSession { c: &c, triggers, quiet, prune, out: Arc::new(Mutex::new(())), attach: None };
+            session.run()?;
             Ok(0)
         }
         ComposeCmd::Attach { index, no_stdin, sig_proxy: _, detach_keys: _, service } => {
