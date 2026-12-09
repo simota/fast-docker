@@ -1,0 +1,2542 @@
+{
+  "schema_version": 1,
+  "date_local": "2026-12-09",
+  "timezone": "Asia/Tokyo",
+  "production_optimizations_adopted": 0,
+  "decision": "All production candidates were withheld because integrated non-regression was not established. Retained changes are tests, benchmark tools and documentation.",
+  "baseline_commit": "76686ed744370aff464341a3d2e2c95eb7fb4d59",
+  "code_commit": "f11f443fb2a41d88fefc762890259b30f4eb215e",
+  "archive": {
+    "file_name": "fast-docker-performance-evidence-2026-12-09.tar.gz",
+    "bytes": 32396120,
+    "sha256": "2845822e248bbae47f444f956d29d9f951d409716e74de5925a1c0ea1bcab841",
+    "entry_count": 257,
+    "source_file_count": 255,
+    "source_payload_bytes": 701120290,
+    "classification_counts": {
+      "diagnostic": 11,
+      "history": 145,
+      "latest": 21,
+      "reproduction": 78
+    }
+  },
+  "archive_verification": {
+    "schema_version": 1,
+    "verified": true,
+    "finished_utc": "2026-12-09T05:36:28.676240+00:00",
+    "archive": "fast-docker-performance-evidence-2026-12-09.tar.gz",
+    "archive_sha256": "2845822e248bbae47f444f956d29d9f951d409716e74de5925a1c0ea1bcab841",
+    "archive_bytes": 32396120,
+    "receipt": "fast-docker-performance-evidence-2026-12-09.tar.gz.receipt.json",
+    "receipt_sha256": "fef4210a7b2df934e716d76fe3a9321bcff4b9152d95247e5625652a10622971",
+    "repository_commit": "f11f443fb2a41d88fefc762890259b30f4eb215e",
+    "entry_count": 257,
+    "source_file_count": 255,
+    "source_payload_bytes": 701120290,
+    "manifest_sha256": "4af82087c09b2566b8fcd646215c4ea768e58443bb43456e8864ad86ea42c59e",
+    "classification_counts": {
+      "diagnostic": 11,
+      "history": 145,
+      "latest": 21,
+      "reproduction": 78
+    },
+    "all_entry_sha256_sizes_modes_verified": true,
+    "exact_selection_and_classification_verified": true,
+    "gzip_crc_and_full_compressed_sha_verified": true,
+    "tar_and_gzip_zero_mtime_verified": true,
+    "input_unchanged_during_verification": true,
+    "filesystem_extraction_performed": false,
+    "source_payload_jsons_parsed": false
+  },
+  "archive_manifest": {
+    "archive_entry_count": 257,
+    "baseline_commit": "76686ed744370aff464341a3d2e2c95eb7fb4d59",
+    "classification_is_not_a_verdict": true,
+    "entries": [
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "generated": true,
+        "mode": "0644",
+        "path": "README.md",
+        "sha256": "d55d8b7e1496767e7846b3c7a806ffe153dbe199c28afc7fd8239ffb130fd65f",
+        "size": 3117
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "benchmark-binaries/baseline-components-build.json",
+        "sha256": "f09b9b383fdbc88a0d27f8180473c90809261f70fd42d93c3b0f11d8efae604f",
+        "size": 32650
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "benchmark-binaries/candidate-components-build.json",
+        "sha256": "2107879cd605dc0ce9952cedf513a9bd00ccfbc561216664c20f285b49f53579",
+        "size": 32650
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "benchmark-binaries/final-components-build.json",
+        "sha256": "f098207dd62e48eb696b6c76e3a9c256fb96cb433479f0cda00c8c994b7a11b6",
+        "size": 32634
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "benchmark-binaries/format-components-build.json",
+        "sha256": "9d3c7cdf965ab09dfae665a3fe148bb59ef15c7cfce980898f9f29096bd94831",
+        "size": 32638
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "benchmark-binaries/latest-baseline-components-build.json",
+        "sha256": "7c8b5ce2c6665a4e032d82b3e9a738a48c53033c6cdf58363bd9cc5b38d03c37",
+        "size": 32678
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "benchmark-binaries/latest-candidate-components-build.json",
+        "sha256": "761badc0b044e863d352b9b061ff9a9141d33b540c7544631bc93e4e0a81e27d",
+        "size": 32678
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "benchmark-binaries/traversal-components-build.json",
+        "sha256": "654aec182e0d11594f30b71730fd91fe5557be775a80c350e114c8d00c7f348b",
+        "size": 32650
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "repository-source-manifest.json",
+        "sha256": "04fc48b51c4ad970ff7c3125baa083b36c53bbab41b640049fa28fa1aa8ffca2",
+        "size": 33661
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "run_command.py",
+        "sha256": "4b3b7ed053c089130ca3f8e1546e5e1c2dce7ce929f9d3701833c179a988692d",
+        "size": 1026
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "rust-env.sh",
+        "sha256": "3181a95d073b0a01ac695288cb8cc8f069217bb93de76d20700e68065937a238",
+        "size": 190
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/algorithms-audit-notes.md",
+        "sha256": "634f3ceaedfea2fdf511ca8dada22903eafa9bf59bf0f4053799db9b36661495",
+        "size": 4057
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/api-barrier.patch",
+        "sha256": "cf06fae165ac3076030379756e5b780edb5687d7e095c3b7195722ccf3dcea8b",
+        "size": 11643
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/api-measurement-flags.md",
+        "sha256": "22cf9fa4452ef7c4aae7eb41d1239154412558590f3e430e5a845d627b16640a",
+        "size": 16666
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/baseline-regression-tests.patch",
+        "sha256": "aeaa6373216e78386afe38b56ba2624b5119a9840c3908d02ee94e0105ae601b",
+        "size": 20290
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/baseline-tests-before-new-main.patch",
+        "sha256": "aeaa6373216e78386afe38b56ba2624b5119a9840c3908d02ee94e0105ae601b",
+        "size": 20290
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/bench-components-fresh-change.json",
+        "sha256": "dcf4c7ce8f4f6a324e45a420688c99f2fd0cbe8a0198a09e0d8e994fb79bdd5c",
+        "size": 1451
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/bench-components-fresh-validation.json",
+        "sha256": "41b4bef55854cdeaf942502a973b639c9a6a2d7a5ccdbe9e610cff206be1faf1",
+        "size": 1740
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/bench-components-fresh.patch",
+        "sha256": "4637e625b786772727a0d37f6de066eef5917059b0e9fffd643ca75b5af2f1f9",
+        "size": 10539
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/bench_components.py",
+        "sha256": "6d5e1a0af002e08ff3d97f01b899213417ad352005cfd0f1dd397000dd5d2399",
+        "size": 20927
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/bench_components.rs",
+        "sha256": "5941d6c413c852f2d66221f85b4ace77296fcce6e85cef87fd2e9c68323a76cb",
+        "size": 17197
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/bench_components_fixed_inode.py",
+        "sha256": "1a9eb843db041c46f47ac41c2fa28ddf114042db903cd286b191b03a45bf1a77",
+        "size": 21097
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/bench_image_filters.py",
+        "sha256": "71a20dd9d40ca49632a1b5341c68454892050b00448f8385ba891dd1eea0b80c",
+        "size": 23709
+      },
+      {
+        "archive_mode": "0755",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0755",
+        "path": "staging/bench_image_filters_barrier_fixed_inode.py",
+        "sha256": "88cc0f806dcc88408f6863ac8006f4350cee2938c8f1774f59f4550df05670ab",
+        "size": 25063
+      },
+      {
+        "archive_mode": "0755",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0755",
+        "path": "staging/bench_image_filters_fresh_per_trial.py",
+        "sha256": "cff8d7ed2fd92b1f91737a51a79cd6ece2e1e0ec3da0469e5d2dff5666e6d427",
+        "size": 26302
+      },
+      {
+        "archive_mode": "0755",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0755",
+        "path": "staging/bench_image_filters_response_boundary.py",
+        "sha256": "71a20dd9d40ca49632a1b5341c68454892050b00448f8385ba891dd1eea0b80c",
+        "size": 23709
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/bench_services.py",
+        "sha256": "16a1ae25e94c2dadc9aaff7bd42b161b6aa90083736bc8448ccbac606be26e38",
+        "size": 40757
+      },
+      {
+        "archive_mode": "0755",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0755",
+        "path": "staging/bench_services_barrier_fixed_inode.py",
+        "sha256": "aa40def3988023bb771900ffbbdf7846ca22b64514a715d6825dddc837cd252e",
+        "size": 45007
+      },
+      {
+        "archive_mode": "0755",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0755",
+        "path": "staging/bench_services_fresh_per_trial.py",
+        "sha256": "801f6ab385f3678b001c52c482b10d19189029857c645ff09666b30f527c8e06",
+        "size": 50903
+      },
+      {
+        "archive_mode": "0755",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0755",
+        "path": "staging/bench_services_response_boundary.py",
+        "sha256": "16a1ae25e94c2dadc9aaff7bd42b161b6aa90083736bc8448ccbac606be26e38",
+        "size": 40757
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/build_efficiency_summary.py",
+        "sha256": "64ed0d8b47c934b47cd4b1e46dfe3904a6036848bec614866f9f38d2bc68ab52",
+        "size": 11465
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/build_evidence_archive-review.json",
+        "sha256": "3522e3cb89c5d4b0300ccf3effe96e35a35d081492d57601ee35122020f1a635",
+        "size": 2068
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/build_evidence_archive.py",
+        "sha256": "9c81316e6019958f9d86e3c89afd0a1f2d1f10c1d741ac523ba06eb84e1c6c74",
+        "size": 23559
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/candidate-source-snapshot/filters.rs",
+        "sha256": "244b693568db785537356814044775c168dcaca757fd8836458db4bef6874740",
+        "size": 31047
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/candidate-source-snapshot/format.rs",
+        "sha256": "34c669e92e6115010f925230bf36f3624f9fd13a809d3d2b6d1e83d71b0d768e",
+        "size": 28681
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/candidate-source-snapshot/swarm.rs",
+        "sha256": "6a1f7f336cf0155527a990c0befc18b5c17393ce9912ac0ff4d353e16087b098",
+        "size": 174298
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/checkpoint-batching-transition.json",
+        "sha256": "bac9572ac929c5a0e40fbaf9e381cac9724f097c2523dc8cfe67b7fbe9343346",
+        "size": 1484
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/checkpoint-batching-validation.json",
+        "sha256": "3e24fcaf09da5896fa4f8ad2e3584494f368cb75f2557c55f70fc691f730bf43",
+        "size": 656
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/deferred_component_candidates.md",
+        "sha256": "8e8e33738002d39cd217e4b41761a80b35bdb184d2d3efd82805b24c008f76e1",
+        "size": 7458
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/efficiency-summary-phase3.json",
+        "sha256": "927844df6ef2ff05b55435cc1ba9e73eee3b11d519ad1e7136f341963f78ce4c",
+        "size": 518010
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/evidence-classifications.txt",
+        "sha256": "de28a48f8f153503e56322ae038c6d007ca8f407c3c9acd59b8141a4642d8405",
+        "size": 12455
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/evidence-files.txt",
+        "sha256": "a68a59359a5c67dfb7a0e2a1aa9bf7f017c9df70cd338e00b0869ce5f77b42e5",
+        "size": 10013
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/evidence-plan.json",
+        "sha256": "749e8489dab6aeefd05761f55005c19769e5da3a69c51eeac0bbe88c7f15af42",
+        "size": 49333
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/evidence-plan.md",
+        "sha256": "0782e1690638d6a5c2a53c27859a37d6449e32a2f9c9598f540f1c80b67e5b93",
+        "size": 41220
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/evidence-update-final-tests-only.json",
+        "sha256": "37940ed42db9f038a9454ef8fc215bf70503321cdf5f4f4fb1f60ce2cc4b2db0",
+        "size": 5900
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/evidence-update-traversal-labels.json",
+        "sha256": "d4aeb3d117602fce3fb1da4e60c217669b3946f63f2ce07055c7e5e816aa4e3b",
+        "size": 10488
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/filter-labels-tests.patch",
+        "sha256": "e2eada4c7b319bf76aed36dadbd42f3db9f1e9b72ff76f4384f71a19c843a04c",
+        "size": 5193
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/filter-labels.patch",
+        "sha256": "b8d8b5eeb7cef0772824a8c635a9632b704eeb5d0af50e39f9d94f9b86c85b94",
+        "size": 5760
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/filter_labels_regressions.rs",
+        "sha256": "e417a1d275e62a6e2c3f6656692bac8121fa3a483391261dd140495f44a51f1a",
+        "size": 4806
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "latest",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/final-adoption-decision.json",
+        "sha256": "a26e0618069e59c21f7fa0a239eebe792167381dc0ab4e6dc03e64ca3111bf44",
+        "size": 1679
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/format-production.patch",
+        "sha256": "4085e16eae5d0c93a4abecc5993d31823a409e465f86e3a0057bb077b660710f",
+        "size": 2119
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/format-tests.patch",
+        "sha256": "a7239e055f227fcc2173f3b1933584523dada5ea3e8642d3c3754d0d7a534bb1",
+        "size": 7409
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/format.patch",
+        "sha256": "dc63369a06c001b9eb6880a6ae4c806051532c4fcc861edbac02f6394ae1fcc0",
+        "size": 9488
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/format_candidate.rs",
+        "sha256": "34c669e92e6115010f925230bf36f3624f9fd13a809d3d2b6d1e83d71b0d768e",
+        "size": 28681
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/format_regressions.rs",
+        "sha256": "59453addaf4c0fa5e0b0f29f376fd9b479032e4a63544feea6847a6ccd075334",
+        "size": 5820
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/format_workloads.md",
+        "sha256": "48e76648ba5824ec23d90df10323fa9ebf112bd33b68c4ab8cc10e7a2d2a5707",
+        "size": 5459
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/fresh-executable-inputs.json",
+        "sha256": "a032c697c0c9a62723107fd81b2e944f8c82292dc60156b1a081aaa27c53b1b5",
+        "size": 643
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/fresh-executable-validation.json",
+        "sha256": "867e37aaf0b88e0d34547e53f57768782c6a438cfdb3590628a9d6204f59fb3f",
+        "size": 1772
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/fresh-executable.patch",
+        "sha256": "3a6054f62392fd9f59ac53c3bfe9e51af27f31497ac6fa8b223ef5cea4c0c165",
+        "size": 31623
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/held-traversal-and-labels-production.patch",
+        "sha256": "c136e8109564a3acb00268b97278669bcb37bd9be227bb8f31e809fdee780273",
+        "size": 2452
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/image_filter_fixture.md",
+        "sha256": "5e24ca8b7220cf73326036571e87951091e0444677322a4f071446fba13cecae",
+        "size": 6394
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/isolate-filters.patch",
+        "sha256": "d694543cb5a9a6f9b33f633b9260b44d8c344604709467adb63fe1400ba67b3b",
+        "size": 609
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/isolate-format-source-snapshot.json",
+        "sha256": "4a8e07e986fb21c0572731e3238f4d565cab1fe9087ffe313f4a68b900d6adea",
+        "size": 8032
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/isolate-format.patch",
+        "sha256": "4085e16eae5d0c93a4abecc5993d31823a409e465f86e3a0057bb077b660710f",
+        "size": 2119
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/isolate-swarm.patch",
+        "sha256": "4bf4cc9dd8e1d3d45cba93395930b0f3a7faa282aa8db8e94257779f6a05619f",
+        "size": 436
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/latest-measurement-plan.json",
+        "sha256": "a379610a1ae6687b7be11f7331719d7c973964b240e80fcaeb8d829afa8840ff",
+        "size": 1732
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/latest-service-confirmation-plan.json",
+        "sha256": "b9e51ce7ee61cdd26668253636ba102ead89a1177944a0514fedb17aaa310780",
+        "size": 545
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/logs-integration-independent-review.md",
+        "sha256": "ba805bd0db1058094ed52aa82b9c46d9c810c41aac72f5a7301cc9fca0b91894",
+        "size": 7567
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/new-main-git.json",
+        "sha256": "881a761dc241e5dca4faaf058d9b00b4f625701543e7841ac835905744d27a6b",
+        "size": 2888
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/new-main-import.json",
+        "sha256": "8019ce9fb3771f7f2f9ef70dfa9e31fd2673954670a1f2a91cd7cb065b837ae7",
+        "size": 3002
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/new-main-integration-review.md",
+        "sha256": "cd3f33fdf8227204687f1d7eb25357b0b78023a2633245301b6d834542cc0d35",
+        "size": 7625
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/new-main-tree.json",
+        "sha256": "391b5763c2147a1e8d5e4a3be4dbd6c3d1479051fe71d12ef1ad883272cd094d",
+        "size": 47340
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/ours-before-new-main.patch",
+        "sha256": "0112e95212d69f573a0769622c371813f9ae2cb7dbc8794ecc93dd0c71b2502b",
+        "size": 23762
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/prepare_filter_labels_patch.py",
+        "sha256": "f584981cd3917af66b76c6c2fbf26740830ff3c724dec301704f814d9a8c2fea",
+        "size": 985
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/prepare_format_patch.py",
+        "sha256": "c1cf1bac7768a267029d84c86bd68da2df8f67b38fbcbb76033660274d2e3eb8",
+        "size": 2981
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/prepare_vmproto_patch.py",
+        "sha256": "56ba4fc444c29d56e2711a045a16b33bc03cfb737492b93636e206af198e1322",
+        "size": 9335
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/probe_api_memory_fixed_inode-recovery.json",
+        "sha256": "09fb9a2b886e760887bca5407d9469a7b3209340148e4abd59643a56f7d54bdb",
+        "size": 1148
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/probe_api_memory_fixed_inode.py",
+        "sha256": "3b384c92d90d34469e876a45bd5a695811360360b242ed0bdf67b6e3d2fd2978",
+        "size": 6349
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/probe_component_memory.py",
+        "sha256": "0c91d43b3202270ec7f15871aaa1f4940f31ef59a6d62b0d7f593d847a09b377",
+        "size": 22779
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/publication-state.json",
+        "sha256": "4871415e8237ed92807cd5b5a865de7438caf41648f5bb0e9ac6ff4116bcf0fc",
+        "size": 2026
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/publish-code-plan.json",
+        "sha256": "50153a29c06409f9b9acbaae5f4d2302e37bcd52c7e1130d69d72d62b84d4929",
+        "size": 3397
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/published-code-git-97b21eb300ff3f20cc7683e57876e0705834ac2b.json",
+        "sha256": "b81f3a914eb1b8470813d97d4e538d49849b0ff577330207b5a66cc3b9c10919",
+        "size": 1320
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/published-code-git-f11f443fb2a41d88fefc762890259b30f4eb215e.json",
+        "sha256": "e7589483d11b4eaee5ba56ccc1baa20d42d5050cbf19115660876fee4e94a839",
+        "size": 1313
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/published-code-import.json",
+        "sha256": "c05d9b1c54d6786b8dfe00ae2a20003a05fa75be0b09d5e617534258a5237ae5",
+        "size": 674
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/quality-gates.md",
+        "sha256": "1eb0f4110856932efed4c396fcfd122ea2624169798935ed762fcde60e9c62ff",
+        "size": 9367
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/recheck_frame_memory.py",
+        "sha256": "3dfc05055eb1d39e1ed726a230c840cacb92d25abca619b1d683e9973859c789",
+        "size": 13607
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/recheck_logs_integration-review.json",
+        "sha256": "00a52e55ce3afd598f7d00edc271db6745fc26ff3b7ee71a2d973857a43f5bf3",
+        "size": 1642
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/recheck_logs_integration.py",
+        "sha256": "8177f8055e2a3553ed245b0dc06aa2baf447d1378631247b8900dbc12d0c7a79",
+        "size": 23225
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/regression-tests-76686ed.patch",
+        "sha256": "aeaa6373216e78386afe38b56ba2624b5119a9840c3908d02ee94e0105ae601b",
+        "size": 20290
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/repository-report-current-static.md",
+        "sha256": "5f78d43041637e0fc62d329a61219e94e4151381eea938040e755db3ae41ba48",
+        "size": 24283
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/repository-report-static.md",
+        "sha256": "4696c8ef0a7313199062f71f77a3a20360a87f0a6b3b2b00b95d6b043c63227e",
+        "size": 17103
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/swarm.patch",
+        "sha256": "7e366634b740a79d27de339e315659f24da1d1b0c4718acde7959270d7148ba7",
+        "size": 550
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/test_components_fresh_mock.py",
+        "sha256": "c50e4e4af42513c3fd9e25e717f9815bd21033e0c0610dca98b4abf0f9c3d390",
+        "size": 12411
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/traversal-and-labels-candidate.patch",
+        "sha256": "afdf22820ea98c785d1ce4e956fe03a224c7cf09ff18b90faf07c905bf61b8de",
+        "size": 22512
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/traversal-and-labels-test-binary.json",
+        "sha256": "40924bed9ca156eee70683b1fa12016f672c8b877f4e1dd5d6bd30b1bc4b4f56",
+        "size": 434
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/traversal-only-plan.json",
+        "sha256": "72e826d08d40cc32300b2b539405a57c2b6d757cb7a0cf235f407d94b17b4cd6",
+        "size": 721
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/verify_evidence_archive.py",
+        "sha256": "5dc08ce06735033f4f6b20ad591d01b2c9271e7c904c7c30ad0622cbe87ccdba",
+        "size": 9323
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/vmproto-production.patch",
+        "sha256": "47fd8aa90a2f463c78bd2392d5b608c22ec1f0b0cb114418975afc56c66eaec6",
+        "size": 1555
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/vmproto-tests.patch",
+        "sha256": "e2565221c051a1c7eedb14a3916fe5580ab69d0413790590dbf6af3e034afb7c",
+        "size": 7308
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/vmproto.patch",
+        "sha256": "18653004f7bedcf8689b6b0a4164cdea7608fad5431b5cf21429f10f23303ca9",
+        "size": 8821
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "staging/without-swarm-source-manifest.json",
+        "sha256": "f48cd4cb4d0b6520dcd9638d10e124e3e1ad78dfd7414a2b154f3d5021a5088d",
+        "size": 1057
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "diagnostic",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/api-memory-fresh-files-pilot.json",
+        "sha256": "d9d481307fec64cbd3775f8c4969a4d31ce2284fd5b251a05744b949b31eb457",
+        "size": 1611197
+      },
+      {
+        "archive_mode": "0600",
+        "classification": "diagnostic",
+        "classification_origin": "override",
+        "mode": "0600",
+        "path": "validation/api-memory-identical-build-control.json",
+        "sha256": "5f6a49ae5905693f6b2d71eec265bb448305a26904f878f97d3a0bae24c8552c",
+        "size": 4280748
+      },
+      {
+        "archive_mode": "0600",
+        "classification": "diagnostic",
+        "classification_origin": "override",
+        "mode": "0600",
+        "path": "validation/api-memory-isolation.json",
+        "sha256": "72b16fcd9f5f0eae4261eca74a8340c55d330d5c78bbfc2c76ec70af421c9638",
+        "size": 5317997
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "diagnostic",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/api-memory-probe.json",
+        "sha256": "0eb7497925928bdeba597df442f6255a531b8b5acceff41e80facd53dd789403",
+        "size": 288887
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "diagnostic",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/api-memory-round-copies-pilot.json",
+        "sha256": "a720eb4332adabe8c089b990c182a57607381cf06c27131242a900c9771dfe5f",
+        "size": 5412273
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/baseline-additional-release-tests.json",
+        "sha256": "e2d72d5f9003661a36c2f416be4c0f6c2fef26a8dabde417895dd20aa4aeae29",
+        "size": 376
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/baseline-additional-release-tests.log",
+        "sha256": "e128fdaf29e68a8fc627d2eafae7a28a3f19ad81cd124738908aad34db74f1b7",
+        "size": 6546
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/baseline-additional-tests.json",
+        "sha256": "a815fd47625a3092a982d98ffa1108696dc9b5c24aeb44ae0bf5f7d1b3020ce7",
+        "size": 348
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/baseline-additional-tests.log",
+        "sha256": "2bbd134229ce230aec22797450ace7f2e0cd035a3cb0d420a966d9c744d4113d",
+        "size": 6555
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/baseline-artifacts.jsonl",
+        "sha256": "a6af2a991bbb4a465faba178e54e146c73c63d8e30c8fd00d8fb025f9acab9ca",
+        "size": 123760
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/baseline-check.json",
+        "sha256": "2390139f866cc8216532ad5f505947458952bf1d049e9ea7c87d6d45a756e4db",
+        "size": 343
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/baseline-check.log",
+        "sha256": "d443f3dbbe0ab5c36c3a09bb9c76019d157c7c668ce0f560616de054de23a6ab",
+        "size": 2956
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/baseline-cli-help.err",
+        "sha256": "007affadf5d7002f8c0dee993ac07fac3b61096098d8374ef95372157489dff7",
+        "size": 94
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/baseline-cli-help.txt",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "size": 0
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/baseline-clippy.json",
+        "sha256": "610fbf6a0942c6e9914253673734b831563d5c1b148212c43756e9a039cc96e7",
+        "size": 400
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/baseline-clippy.log",
+        "sha256": "e4f67e56e227a1a006d8df0c970dd62e62562f920b5dd65a57cddbafd3df3faa",
+        "size": 145
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/baseline-component-build.log",
+        "sha256": "7986e5265025b29abc1993782d5322d28a90ef877016344e84faf271a4ab258a",
+        "size": 482
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/baseline-component-smoke.json",
+        "sha256": "31575e0baedd393efa944b0b4e65eaf02356623c89bf1302bfb7de6b75d007ad",
+        "size": 24469
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/baseline-final-release-tests.json",
+        "sha256": "b93b2917d5897c311754055a4a1a46ad4c2c426caf5d3b58155d67d4a24eeeb2",
+        "size": 366
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/baseline-final-release-tests.log",
+        "sha256": "82e017755b5a3fa442f2af4bf0431b5ae45029e659877b7c8357d40d3ae3395d",
+        "size": 6921
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/baseline-final-tests.json",
+        "sha256": "6490498dedbd02a8643a0d5e4fdf6b5f413c3f54cd6260aafea3a5bdc5bab8ba",
+        "size": 346
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/baseline-final-tests.log",
+        "sha256": "fa51eea1110a2cf6726930b03f3447f825bb2138b9ccb69d703cd1f24bddd9de",
+        "size": 6870
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/baseline-format.json",
+        "sha256": "577b67ae3c21b2cd76bb257f7d096bf13dca06551fcd87da124c800fc0f76648",
+        "size": 374
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/baseline-format.log",
+        "sha256": "40cdff511eed61d12f100f60beb09e589b66ed54589225476bbe47844dca4c50",
+        "size": 1459836
+      },
+      {
+        "archive_mode": "0600",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0600",
+        "path": "validation/baseline-image-correctness.json",
+        "sha256": "80c0e02070ba9bfa740335f8b3832fcdc24fab967b8d6dcb914f4613a1076732",
+        "size": 56020
+      },
+      {
+        "archive_mode": "0600",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0600",
+        "path": "validation/baseline-image-smoke.json",
+        "sha256": "e235c671369026f42e9e6999a81c7950f18a12410a3982e13237bdf6221e2445",
+        "size": 372578
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/baseline-matched-build-manifest.json",
+        "sha256": "0c20d8a6afc68dcb07fd335d84deb001651665b4ec055a62c498a124897899e5",
+        "size": 5221
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/baseline-matched-release-tests.json",
+        "sha256": "a9f59673c9eb44c7ed28831ecabb5f7a3f51e2918718fcde89f43e0403f33640",
+        "size": 356
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/baseline-matched-release-tests.log",
+        "sha256": "950fef593a96766f34f260339f4cf8ad6e5a4eec68b6df4f60d48764a7d5c784",
+        "size": 6702
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/baseline-release-build.json",
+        "sha256": "4b5b12210fe188f0c0a762cea349f04e1e445ca0ded59639831e8a704ea383c0",
+        "size": 363
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/baseline-release-build.log",
+        "sha256": "d5b87c4a41f6492a61a2079020b65ac1168dbad2ceb88fd49601c2e910e7506d",
+        "size": 3457
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/baseline-release-tests.json",
+        "sha256": "24143e79b658776ad7005f4d4e3d2ccbe8855a163e5a90d739e157787a2d459b",
+        "size": 363
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/baseline-release-tests.log",
+        "sha256": "d36ee1043725d018e719d471206c14ad1d7e7a0d1d41dc334520f2a5c734f42c",
+        "size": 8451
+      },
+      {
+        "archive_mode": "0600",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0600",
+        "path": "validation/baseline-services-correctness.json",
+        "sha256": "02ccf61f311868064d45317b54708352a9ebf761fcf0cf3774591583defd11bb",
+        "size": 90603
+      },
+      {
+        "archive_mode": "0600",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0600",
+        "path": "validation/baseline-services-smoke.json",
+        "sha256": "8cec2084c9475c455d071a992d108423fd1aaecb5eecb2abd595f03dfcd7d749",
+        "size": 188458
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/baseline-tests.json",
+        "sha256": "ab9682f16f8cf68c4efad84e382eef7d3922d625a2d04957625c97c8eebf2819",
+        "size": 343
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/baseline-tests.log",
+        "sha256": "425c30a4395e3bd09b7495ad60335f7066e0ef97edd39225af72337d38722aeb",
+        "size": 12489
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "diagnostic",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/baseline-vm-memory-probe.json",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "size": 0
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "diagnostic",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/baseline-vm-memory-syscalls.txt",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "size": 0
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/candidate-check.json",
+        "sha256": "2d83dec035f2762553a76306555e53698898e29d37635efb1e9caf79a73741d7",
+        "size": 364
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/candidate-check.log",
+        "sha256": "8862dbbaed59594cfdf99e9b7951a181002173b68232bfb403dfeb5e9b79991e",
+        "size": 300
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/candidate-clippy.json",
+        "sha256": "78bc2cbafc247d7423b9e52d47305714ea8a82d6516df7c64d6b08b04caec4ec",
+        "size": 396
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/candidate-clippy.log",
+        "sha256": "109b920ca239f38addccbeb9028616c7d0f8fb34c3d375a1484f04d766fe87d9",
+        "size": 144
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/candidate-component-build.log",
+        "sha256": "5600c35ee479745bbd69b8cddf6500fa745978717017251a5bde18ad5404684c",
+        "size": 480
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/candidate-release-build.json",
+        "sha256": "950b7bb3602c750437ee74e3771b2826246b99a5fd660e9d015c2f3bb49bf425",
+        "size": 362
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/candidate-release-build.log",
+        "sha256": "05ae7be2b773ebbaac51fe0f16a26c1f43ab454f1054ece84ef2abf7d7f5789f",
+        "size": 135
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/candidate-release-tests.json",
+        "sha256": "1f664744d70acd9f8acbbdd615f0e230ab67fb930fd57582630ed5dc639a4ab9",
+        "size": 362
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/candidate-release-tests.log",
+        "sha256": "2be0d347b1f3226e7687b6bd10d14e9d05b33e94e88292446acb029dab971fea",
+        "size": 6703
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/candidate-tests.json",
+        "sha256": "efd4964f43115584a30d9a23fd19d7245290997e8e341ed65af72ba36e6e76e3",
+        "size": 340
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/candidate-tests.log",
+        "sha256": "63d7f801f318de7c2682dabb2830652e51a089693e37505efeccecb05ec7253e",
+        "size": 6867
+      },
+      {
+        "archive_mode": "0600",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0600",
+        "path": "validation/components-fresh-confirmation.json",
+        "sha256": "b1c82d0f8197f70bd538b7f3c58a2bad4426dc69550f9b630e9b62bd38a4a5a0",
+        "size": 3652209
+      },
+      {
+        "archive_mode": "0600",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0600",
+        "path": "validation/components-recheck.json",
+        "sha256": "c176f8f40d4d71c6a40f4e8557b4e3c7dee3f9d09e0a2af363f5b37dff25c6a0",
+        "size": 1611319
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/components-tests.json",
+        "sha256": "d857d121f25965f906571e78e3d589357f1f48339eab42a04e180434c2472045",
+        "size": 354
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/components-tests.log",
+        "sha256": "e99feea4964c6949f8d665b992aa359bd42a4b8dbcfa1fc8fc9d702c0ae97faf",
+        "size": 6552
+      },
+      {
+        "archive_mode": "0600",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0600",
+        "path": "validation/components.json",
+        "sha256": "5a688d800694776fc1c11085f1fc7b5a64bf43bc97cb26b85bd4b5d8185f36c7",
+        "size": 3108779
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "reproduction",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/environment.json",
+        "sha256": "56f6a6d43f3d4d0446b64ca0a24f9a80a6ce848afd80e100deb9f55c1230c554",
+        "size": 790
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/final-component-build.log",
+        "sha256": "93c13f1eb1ac02227f30a1106497d11c275373ca61fb63db36fdb53191c7adf7",
+        "size": 472
+      },
+      {
+        "archive_mode": "0600",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0600",
+        "path": "validation/final-components.json",
+        "sha256": "9ec51097c09fdc5164715aba82a2042626b930aac016c867e481dd4826dc130f",
+        "size": 3105896
+      },
+      {
+        "archive_mode": "0600",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0600",
+        "path": "validation/final-services-barrier.json",
+        "sha256": "51e5d5a88fb0662d4c8174a7723e581f33ea204a5cfa8b0ed7d0e89df7625ca4",
+        "size": 10096957
+      },
+      {
+        "archive_mode": "0600",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0600",
+        "path": "validation/final-services-barrier.json.80v7h3lu.tmp",
+        "sha256": "98cdb745ea1f5663e7261ed757c21fc20e6a8abefcc6f6ee721b22e1dd5b0455",
+        "size": 2164338
+      },
+      {
+        "archive_mode": "0600",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0600",
+        "path": "validation/final-services.json",
+        "sha256": "65600468437c370431ed4f902d94110b017f36b2bff099fec876700723bd0075",
+        "size": 10338906
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "latest",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/final-tests-only-build-release.json",
+        "sha256": "884b5cb4bf348b69df75a31039a67e6e11d82d90e58b2890187a836c9804087f",
+        "size": 362
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "latest",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/final-tests-only-build-release.log",
+        "sha256": "abdaea795a2627028d1051421a494749158edafe6d6b1017ba6732ea1bbf9511",
+        "size": 135
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "latest",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/final-tests-only-check.json",
+        "sha256": "cdc133ab525ffb8c24c55ea74c7c79c9de40039eecf419cf2a933c1e15aa1d7b",
+        "size": 373
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "latest",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/final-tests-only-check.log",
+        "sha256": "14f371e7dffd87406e64981c7e03e65c704cf8d46022367d36c007a001e6d443",
+        "size": 144
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "latest",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/final-tests-only-cli-help.json",
+        "sha256": "0b887cf9752fe5ccd44112793f2e3e21f695403ef556cef4d3f9a78d614a05c0",
+        "size": 381
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "latest",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/final-tests-only-cli-help.log",
+        "sha256": "007affadf5d7002f8c0dee993ac07fac3b61096098d8374ef95372157489dff7",
+        "size": 94
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "latest",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/final-tests-only-clippy.json",
+        "sha256": "83784f633a00933dbd439b137e40182db03cce94ef1eff6da7bc4468d78d7f72",
+        "size": 399
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "latest",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/final-tests-only-clippy.log",
+        "sha256": "6dc22007577cb4c31abd6a9bf437efe36975008e8d981454122efa31cb69c8d4",
+        "size": 144
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "latest",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/final-tests-only-diff-check.json",
+        "sha256": "454809cc6702cfcff2999bdcca985a6837eba496254ad39913234fb16bdd3f95",
+        "size": 339
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "latest",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/final-tests-only-diff-check.log",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "size": 0
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "latest",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/final-tests-only-fmt.json",
+        "sha256": "02aee7bd96a11da09dc6069e75a29fac163b08add7cbdf5188885c1524c1a4eb",
+        "size": 360
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "latest",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/final-tests-only-fmt.log",
+        "sha256": "163723d5b5363309108dcfadde15a456fa4a49169b66f2bffb6e4146ed13bff8",
+        "size": 1486385
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "latest",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/final-tests-only-production-binary.json",
+        "sha256": "ed96644349fd8cce886b1ad28fa5e2dd46d00c275893662a2bcc6ac7bee4b9c2",
+        "size": 572
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "latest",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/final-tests-only-python-smoke.json",
+        "sha256": "a340c9844561b363dc461f0421a423dafe8af18e706052669e8fd6fc22a115ee",
+        "size": 833
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "latest",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/final-tests-only-qa-pipeline.json",
+        "sha256": "34aa39215fe2ef9deb7cab1bd62acfca9ff6bb0bdf71d92350748bb81cbac53e",
+        "size": 1678
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "latest",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/final-tests-only-test-binary.json",
+        "sha256": "8e383b95c7c10166622561f6afd14140b4c303660ae297fc83b947472bdd81c8",
+        "size": 626
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "latest",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/final-tests-only-test-debug.json",
+        "sha256": "2fdd0853e1bdfa2803620d248c0e03dbfb3265570f10491a114bdfaea780f20a",
+        "size": 343
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "latest",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/final-tests-only-test-debug.log",
+        "sha256": "78781c192ec78dfb31d0e771a70a3c2dad8b730d834f613d4c17e075e4dd1994",
+        "size": 6852
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "latest",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/final-tests-only-test-release.json",
+        "sha256": "4e01aed25772f9681eaf57cc966c26c4079b54c74412755087d576b2381acb6b",
+        "size": 361
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "latest",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/final-tests-only-test-release.log",
+        "sha256": "fe2dc507e9e5c3f4f0621c927ab8f8b6ce90eed1e4a28c9cf04828741c250c3d",
+        "size": 6843
+      },
+      {
+        "archive_mode": "0600",
+        "classification": "diagnostic",
+        "classification_origin": "override",
+        "mode": "0600",
+        "path": "validation/final-vm-control-recheck.json",
+        "sha256": "96958e98b20c20572b6662f6533baaaff1eeb04b05cb65667206609bf1c8eeaa",
+        "size": 621889
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/format-component-build.log",
+        "sha256": "d793f0eb88571fbfbd6b3578f6c991f610c28eb93587221a670b794ad43bb80d",
+        "size": 474
+      },
+      {
+        "archive_mode": "0600",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0600",
+        "path": "validation/format-components.json",
+        "sha256": "a1be3b199abb77345bf19f3c9f02e249f6b1c1c1279ba83a7b4a7d6de7148efc",
+        "size": 1542309
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/format-tests.json",
+        "sha256": "16655a733ff724a83d4c823ffd400f6c341bf56420ffe2d84f0fced3850e894f",
+        "size": 342
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/format-tests.log",
+        "sha256": "b3aa506cf66545202797a4149dbdd5c9f327e78b1319ddbb96d6bb8464f77018",
+        "size": 6027
+      },
+      {
+        "archive_mode": "0600",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0600",
+        "path": "validation/image-correctness.json",
+        "sha256": "e90e25c0d877224487555d7632b53d7d753f7e6ce0916115341dc81b4fa8b4a6",
+        "size": 56088
+      },
+      {
+        "archive_mode": "0600",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0600",
+        "path": "validation/images-final.json",
+        "sha256": "60f34c55b533995854f155a20fbed7d7ecf4f2f645084f23af2b0befb8c27108",
+        "size": 41491129
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/interrupted-services-cleanup.json",
+        "sha256": "b0dc3482164418e906338adc65112075210693f6cd3643c081891d731071d74f",
+        "size": 323
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/isolate-filters-build-manifest.json",
+        "sha256": "0fe2c9ee6833600a3d0f5ad570aa7c0b2cfdeef5976a64fc162605924ec65661",
+        "size": 10675
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/isolate-filters-release-tests.json",
+        "sha256": "22bdc50b1f3b8313e6f7b8b50bf07d68bad512a0b4abb4ba4868a3defb1888ac",
+        "size": 362
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/isolate-filters-release-tests.log",
+        "sha256": "9ace0c26cce875fc22209dee6aed37e98066afae1d36bf0b7890848b118a2c50",
+        "size": 6713
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/isolate-format-build-manifest.json",
+        "sha256": "018ed15ad14a5ceb04fe36cfd1b0f28a26b8e8f7392b40850b6689c4e2da77df",
+        "size": 15556
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/isolate-format-release-tests.json",
+        "sha256": "5831ea751991287a40a09eb28c8313f278f6e458b810fe575e47bdf72bc58242",
+        "size": 365
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/isolate-format-release-tests.log",
+        "sha256": "dd00649be1c4ce9fcb9aa567457aeb73ffb936cb730fda680913285f1435afa6",
+        "size": 6711
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/isolate-swarm-build-manifest.json",
+        "sha256": "ef663880b2226b9e7acf4d2c3f9bc767f7cbb11e6b0ebee166a7f7b7d2a868cf",
+        "size": 11636
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/isolate-swarm-release-clean.json",
+        "sha256": "ff128d6819a4c8a164289c0dd0f0db83a8d7935ec734fe9f5f7334cefa15553a",
+        "size": 372
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/isolate-swarm-release-clean.log",
+        "sha256": "39783a391f12ca2cbbad3d377d43edd9fa975d62ce8705190abee63c5b3fae03",
+        "size": 37
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/isolate-swarm-release-tests.json",
+        "sha256": "479dd22bf07da022be5b00a88ba475a5122bd7682e7778af7014dfde4eb4f54c",
+        "size": 359
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/isolate-swarm-release-tests.log",
+        "sha256": "3d103c078155395c9ba350032c78a1a0c9610a9f37e81ec51313b5fc095cd3b3",
+        "size": 6709
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/isolate-swarm-source-before.json",
+        "sha256": "3f8138240e2c9f456facfecb779a6f4482c74dccde2db1889dba59d3b7fe46e7",
+        "size": 8991
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/latest-baseline-build-release.json",
+        "sha256": "2bc245dbea6e95d812d34833ff92fd1204d5deb8c6d0cfeb632cf5d00c555116",
+        "size": 364
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/latest-baseline-build-release.log",
+        "sha256": "98908877994c5237fa78edfaeb80155ef15aebe615c8a366390e8a6b4f288df6",
+        "size": 139
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/latest-baseline-check.json",
+        "sha256": "c7d2147337abd727c85e5b5319959e593fd0371035155a0b6f43a25f77e435aa",
+        "size": 366
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/latest-baseline-check.log",
+        "sha256": "ef987a45272a91b75daa261b0840be852efafd28fa169494e83941e80f02a5f1",
+        "size": 866
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/latest-baseline-cli-help.json",
+        "sha256": "1153d0e40ed73d739973d1f01f5e9d2ae1eb64f71360f682db4c6ed3d2a2ffc8",
+        "size": 337
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/latest-baseline-cli-help.log",
+        "sha256": "007affadf5d7002f8c0dee993ac07fac3b61096098d8374ef95372157489dff7",
+        "size": 94
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/latest-baseline-clippy.json",
+        "sha256": "fcb8d8fc30778eaad674fd6827461e67b049726a447613dc529a9b04e83ba658",
+        "size": 405
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/latest-baseline-clippy.log",
+        "sha256": "08add1ec7d080c9771dccfae5c027a080b836dd6c38f056eabd9d1b148d212b2",
+        "size": 149
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/latest-baseline-fmt.json",
+        "sha256": "9780a01d38c2c9fb7160b4c0b5670fdc365cbd591b19b2f814bbdf26df0776e4",
+        "size": 363
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/latest-baseline-fmt.log",
+        "sha256": "3c119cfbda92a93fe5ff7364d17e58b6f11c4622b172ebedefbf24ee5bd1585a",
+        "size": 1494405
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/latest-baseline-test-debug.json",
+        "sha256": "347980abb21ddde4832871f9dbdefb1747fb54dbb284a9f839534159dec63095",
+        "size": 350
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/latest-baseline-test-debug.log",
+        "sha256": "dcbe01c57cc49e3478fbdc49bfd55a01f07bef0e088002b8d17e482efb812adc",
+        "size": 6749
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/latest-baseline-test-release.json",
+        "sha256": "a447bff7e1614d6551689dec569926c3768845fed1861c3b968a6e915a00b76b",
+        "size": 368
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/latest-baseline-test-release.log",
+        "sha256": "4a22604e44af9e295bac0fa6a2d62b2616150e7025aa1c131aa4bbfd4545a52b",
+        "size": 7591
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/latest-binary-manifest.json",
+        "sha256": "a1f93b5379152325f37a13f99ed9167fa758a12dc50e1e05697bb36a1360dd21",
+        "size": 936
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/latest-candidate-build-release.json",
+        "sha256": "6049e720b8281d44e2c44f3761669c2c3561b257828b3879e2ef95d921ab16d0",
+        "size": 360
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/latest-candidate-build-release.log",
+        "sha256": "8e4aeacde771074118be93a37b708223488bcf3e0bcba662fd3acf70fdc1eb22",
+        "size": 135
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/latest-candidate-check.json",
+        "sha256": "245af74c8835ca9b712612207c08f4ebdb14483c59ca26589b0cf9f1f5a71d11",
+        "size": 365
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/latest-candidate-check.log",
+        "sha256": "7714c920b6c193e903d1f33d8e6616ae12f17eda02afad0112d333c2397b8f29",
+        "size": 862
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/latest-candidate-cli-help.json",
+        "sha256": "80d1dbf6c817a8cb204a618b96fac2e440b827099456727c9661bdc337547d88",
+        "size": 344
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/latest-candidate-cli-help.log",
+        "sha256": "007affadf5d7002f8c0dee993ac07fac3b61096098d8374ef95372157489dff7",
+        "size": 94
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/latest-candidate-clippy.json",
+        "sha256": "9eabbc3a1db983f2a7f09a0f82cb1142534fcd91e3b4078bd5afbf70fb445359",
+        "size": 397
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/latest-candidate-clippy.log",
+        "sha256": "0e9b708304dc14c2aadae807bdc2310f87fde0c6d070471bb828612b9e5af1a6",
+        "size": 145
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/latest-candidate-fmt.json",
+        "sha256": "5358732b751eb2a16eeea49441cd92d21fd3dac2a04e252d082123f987a4a7d0",
+        "size": 360
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/latest-candidate-fmt.log",
+        "sha256": "8eb8f177e2b093e8c9d4aeb4961d742e550e57b32b524802d1ca32bd4fb394db",
+        "size": 1486444
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/latest-candidate-test-debug.json",
+        "sha256": "0c22ae7466748261f9783206ae0b7bfef86b72d9ce65650369aa990b3852fd91",
+        "size": 345
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/latest-candidate-test-debug.log",
+        "sha256": "6acdb9ce443e068b5809befecde6c3cf2f6a40784da6593921d9b1354e64825f",
+        "size": 8690
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/latest-candidate-test-release.json",
+        "sha256": "df412d1214dbb0559346890879a333c2769b8072bcdf49a18af383f96163e678",
+        "size": 365
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/latest-candidate-test-release.log",
+        "sha256": "3809a3c21af2650872be73f545a9df1a7c8b1628419c8367656cb933044a4dce",
+        "size": 7588
+      },
+      {
+        "archive_mode": "0600",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0600",
+        "path": "validation/latest-components.json",
+        "sha256": "0f4f33da8c5d39e647f26be3f976b9d373ff90586e02d5843960381aa622c3d1",
+        "size": 3117224
+      },
+      {
+        "archive_mode": "0600",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0600",
+        "path": "validation/latest-images-per-trial-interrupted-checkpoint-0.tmp",
+        "sha256": "9ea60e8544607ca5ec7480062e0aa5e4a24da89583a64b5129fb9311dad2bcb3",
+        "size": 79928295
+      },
+      {
+        "archive_mode": "0600",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0600",
+        "path": "validation/latest-images-per-trial-interrupted.json",
+        "sha256": "d8e0376310dce05c4b35c3cadac1787cc03e971f98ff8206d5c4c6edf304e8a9",
+        "size": 91702190
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/latest-main-ci.json",
+        "sha256": "d78cd19902efa701e942e798144d8d8cb729cf0176c9f96b54a20a5e0ade3c6c",
+        "size": 560
+      },
+      {
+        "archive_mode": "0600",
+        "classification": "diagnostic",
+        "classification_origin": "override",
+        "mode": "0600",
+        "path": "validation/latest-services-aa-per-trial.json",
+        "sha256": "3b706a7836a98c33c42588d9d3dfe1ac1e53f9147e60fce967af9c8f1a170424",
+        "size": 124731794
+      },
+      {
+        "archive_mode": "0600",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0600",
+        "path": "validation/latest-services-per-trial.json",
+        "sha256": "eeef380bc02f5e1eeb55e2342e003eb350fc8548e4685ba0b09d77ce10ffd744",
+        "size": 59658134
+      },
+      {
+        "archive_mode": "0600",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0600",
+        "path": "validation/latest-services-small-c4-confirmation.json",
+        "sha256": "b7e2b31102da7df37a182649d9e6f721d858a75d8e5eb7614cc73e7694a14b4a",
+        "size": 36627189
+      },
+      {
+        "archive_mode": "0600",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0600",
+        "path": "validation/services-correctness.json",
+        "sha256": "0a0eb55bc95195171b5c97e40934d2de0f42213bc02401f7cdf1997e789232c2",
+        "size": 90676
+      },
+      {
+        "archive_mode": "0600",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0600",
+        "path": "validation/services-final.json",
+        "sha256": "ea4943a65c9bcab2156aff5576c448e8ad4d2efe0575c7538be9d9babb3baabb",
+        "size": 13277498
+      },
+      {
+        "archive_mode": "0600",
+        "classification": "diagnostic",
+        "classification_origin": "override",
+        "mode": "0600",
+        "path": "validation/services-fresh-aa.json",
+        "sha256": "ab7311c3a188172d2fb2ead1540c2e157ca18dfb46d39580512107d61a93e402",
+        "size": 8007127
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/swarm-tests.json",
+        "sha256": "eeb6a02ca6608d9b8947b52c27fd58876182d4a6e18836e12d51e44196215282",
+        "size": 343
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/swarm-tests.log",
+        "sha256": "ae9fe436381d1c9b3a2e2abd9bf6eeaa2195ef202f8c5879803343d3a8345957",
+        "size": 6551
+      },
+      {
+        "archive_mode": "0600",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0600",
+        "path": "validation/traversal-and-labels-images.json",
+        "sha256": "1cfdc654136d310de5a1504b532214d43cc993de002aabb3597c6d1fcfc071d0",
+        "size": 94467387
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/traversal-and-labels-integration-pipeline.json",
+        "sha256": "8a5e9c08ffd93353a153d68d606c372ffa0cb31311d1cd5f806f2d5fbc865543",
+        "size": 3389
+      },
+      {
+        "archive_mode": "0600",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0600",
+        "path": "validation/traversal-and-labels-logs.json",
+        "sha256": "b09b6a9e5e31bcb469f3b2dc04bbb693fa9c2e5039ffddb33258d08f7cd058a2",
+        "size": 812680
+      },
+      {
+        "archive_mode": "0600",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0600",
+        "path": "validation/traversal-and-labels-services.json",
+        "sha256": "d034fd47e834594246f2af577be9eda4db4dc74e57624c27cadf26d66247a4ca",
+        "size": 35734960
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/traversal-and-labels-test-release.json",
+        "sha256": "27cb7af7f95720b276ed5b2aab3e2789eafb8b40132de3605410ff88e567e2ab",
+        "size": 362
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/traversal-and-labels-test-release.log",
+        "sha256": "57256582f42350caf82d6d18709f9609e06ffa6399fa0afb5d144693bf0c831b",
+        "size": 6843
+      },
+      {
+        "archive_mode": "0600",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0600",
+        "path": "validation/traversal-components-confirmation.json",
+        "sha256": "172956a9fe264e2ada37e571809e682ded068b1b4f5d7e81165caf17ce306830",
+        "size": 3648740
+      },
+      {
+        "archive_mode": "0600",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0600",
+        "path": "validation/traversal-components.json",
+        "sha256": "c139d70bfeb6bb85272ee5de2fb62913cbf8d7d50d4e2a192272b038934605d1",
+        "size": 8512507
+      },
+      {
+        "archive_mode": "0600",
+        "classification": "diagnostic",
+        "classification_origin": "override",
+        "mode": "0600",
+        "path": "validation/vm-frame-memory-recheck.json",
+        "sha256": "323503a80a55043f0569f0db5a9bfcde16e7962cc425c82b6c6b9266de012079",
+        "size": 329133
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/without-swarm-binary-manifest.json",
+        "sha256": "ed723fb95562d29948949b99fc7f7c4dc51a57168f51a29330e51014a4ea4799",
+        "size": 304
+      },
+      {
+        "archive_mode": "0600",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0600",
+        "path": "validation/without-swarm-services-small-c4.json",
+        "sha256": "e7cdf612bbcd90b7336a0a21346d56f4bbae1c83c64e9c752d1a625780b086bd",
+        "size": 36669048
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/without-swarm-test-release.json",
+        "sha256": "30f7a6f9a1af9a65844193bce7f34ec12ee86ac483d7fd9ac6759dcdebcbc3b0",
+        "size": 363
+      },
+      {
+        "archive_mode": "0644",
+        "classification": "history",
+        "classification_origin": "override",
+        "mode": "0644",
+        "path": "validation/without-swarm-test-release.log",
+        "sha256": "26226d28713eb764337d5e2c86f96cb576c592ac3eb0dad067592fb730231eab",
+        "size": 6843
+      }
+    ],
+    "final_repository_code_not_duplicated": true,
+    "gzip_mtime": 0,
+    "historical_base_commit": "b75d2aeabb9f7604af31f66ded30cbe4a525236a",
+    "repository": "https://github.com/simota/fast-docker",
+    "repository_commit": "f11f443fb2a41d88fefc762890259b30f4eb215e",
+    "schema_version": 1,
+    "selection": {
+      "additional_paths": [],
+      "file_list": "staging/evidence-files.txt",
+      "file_list_sha256": "a68a59359a5c67dfb7a0e2a1aa9bf7f017c9df70cd338e00b0869ce5f77b42e5"
+    },
+    "self_sha256_location": "external receipt JSON; no recursive self hash",
+    "source_file_count": 255,
+    "source_payload_bytes": 701120290,
+    "tar_mtime": 0
+  },
+  "patches": {
+    "traversal-and-labels-candidate.patch": {
+      "sha256": "afdf22820ea98c785d1ce4e956fe03a224c7cf09ff18b90faf07c905bf61b8de",
+      "bytes": 22512
+    },
+    "regression-tests-76686ed.patch": {
+      "sha256": "aeaa6373216e78386afe38b56ba2624b5119a9840c3908d02ee94e0105ae601b",
+      "bytes": 20290
+    },
+    "held-traversal-and-labels-production.patch": {
+      "sha256": "c136e8109564a3acb00268b97278669bcb37bd9be227bb8f31e809fdee780273",
+      "bytes": 2452
+    }
+  },
+  "final_production_binary": {
+    "sha256": "c2bfcccde9370256d3dc406075ce0f6bc9263722836ee0e73bf3874d31f1c481",
+    "bytes": 11773936,
+    "byte_identical_to_baseline": true
+  },
+  "final_test_binary": {
+    "sha256": "bc4d2a13ccb76e78547337ecf157c22e3a7a3a5ae19efc3ff36adfd29a54c727",
+    "bytes": 12813752,
+    "byte_identical_to_baseline_with_same_tests": true
+  },
+  "final_qa": {
+    "unit_tests": {
+      "debug": {
+        "passed": 98,
+        "failed": 0,
+        "ignored": 2
+      },
+      "release": {
+        "passed": 98,
+        "failed": 0,
+        "ignored": 2
+      }
+    },
+    "gates": [
+      {
+        "label": "final-tests-only-test-debug",
+        "command": [
+          "cargo",
+          "test",
+          "--locked"
+        ],
+        "exit_code": 0,
+        "expected_exit_code": 0
+      },
+      {
+        "label": "final-tests-only-test-release",
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "--release"
+        ],
+        "exit_code": 0,
+        "expected_exit_code": 0
+      },
+      {
+        "label": "final-tests-only-check",
+        "command": [
+          "cargo",
+          "check",
+          "--locked",
+          "--all-targets"
+        ],
+        "exit_code": 0,
+        "expected_exit_code": 0
+      },
+      {
+        "label": "final-tests-only-clippy",
+        "command": [
+          "cargo",
+          "clippy",
+          "--locked",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit_code": 0,
+        "expected_exit_code": 0
+      },
+      {
+        "label": "final-tests-only-build-release",
+        "command": [
+          "cargo",
+          "build",
+          "--locked",
+          "--release"
+        ],
+        "exit_code": 0,
+        "expected_exit_code": 0
+      },
+      {
+        "label": "final-tests-only-fmt",
+        "command": [
+          "cargo",
+          "fmt",
+          "--all",
+          "--",
+          "--check"
+        ],
+        "exit_code": 1,
+        "expected_exit_code": 1
+      },
+      {
+        "label": "final-tests-only-diff-check",
+        "command": [
+          "git",
+          "diff",
+          "--check"
+        ],
+        "exit_code": 0,
+        "expected_exit_code": 0
+      }
+    ],
+    "python_ast_and_help": {
+      "scripts": 5,
+      "passed": 5
+    },
+    "production_help": {
+      "exit_code": 1,
+      "reason": "newuidmap missing; rootless initialization fails as on baseline"
+    },
+    "api_reuse": "Same test executable as the measured baseline. Its services 49 and images 29 correctness checks are reused; final API performance and E2E were not rerun."
+  },
+  "candidate_report_identities": [
+    {
+      "path": "validation/traversal-components.json",
+      "sha256": "c139d70bfeb6bb85272ee5de2fb62913cbf8d7d50d4e2a192272b038934605d1",
+      "bytes": 8512507,
+      "complete": "completed",
+      "cases": 18
+    },
+    {
+      "path": "validation/traversal-components-confirmation.json",
+      "sha256": "172956a9fe264e2ada37e571809e682ded068b1b4f5d7e81165caf17ce306830",
+      "bytes": 3648740,
+      "complete": "completed",
+      "cases": 4
+    },
+    {
+      "path": "validation/traversal-and-labels-services.json",
+      "sha256": "d034fd47e834594246f2af577be9eda4db4dc74e57624c27cadf26d66247a4ca",
+      "bytes": 35734960,
+      "complete": true,
+      "cases": 12
+    },
+    {
+      "path": "validation/traversal-and-labels-images.json",
+      "sha256": "1cfdc654136d310de5a1504b532214d43cc993de002aabb3597c6d1fcfc071d0",
+      "bytes": 94467387,
+      "complete": true,
+      "cases": 24
+    },
+    {
+      "path": "validation/traversal-and-labels-logs.json",
+      "sha256": "b09b6a9e5e31bcb469f3b2dc04bbb693fa9c2e5039ffddb33258d08f7cd058a2",
+      "bytes": 812680,
+      "complete": true,
+      "cases": 10
+    }
+  ]
+}

@@ -14,6 +14,7 @@ Commands
 - Heavy-workload benchmark (pull, build, streaming, cp, save/load): `scripts/bench_heavy.sh fdock` / `scripts/bench_heavy.sh docker`
 - Validated log-history and rotation benchmarks: [measurement record and reproduction commands](docs/performance/log-history.md), `scripts/bench_logs.py --help`, `scripts/bench_log_writer.py --help`
 - Container lookup benchmark (N containers, CLI and API, vs a baseline binary): `scripts/bench_lookup.py --baseline OLD --candidate NEW --rootfs-tar ROOTFS.tar`; design, results and invariants in [docs/performance/container-lookup.md](docs/performance/container-lookup.md); lookup index checks: `cargo test container::lookup_tests`, `tests/mutants_lookup.sh`, `tests/compat/lookup_stress.py`, CLI help parity: `tests/compat/cli_help_diff.py OLD NEW`
+- Repository efficiency audit: [candidate measurements, adoption decisions and reproduction steps](docs/performance/repository-efficiency.md); `scripts/bench_components.py --help`, `scripts/bench_services.py --help`, `scripts/bench_image_filters.py --help`. Production optimization candidates were withheld after integration measurements; the regression tests and benchmark tools are retained.
 - Docker Engine API socket: `fdock system service --socket /var/run/fdock.sock`, then `DOCKER_HOST=unix:///var/run/fdock.sock docker ...`
 
 Source map
