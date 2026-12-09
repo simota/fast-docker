@@ -1,0 +1,60 @@
+{
+  "id": "A-24",
+  "commits": [
+    "08a175a"
+  ],
+  "source": "docs/bug-pbt/inventory (G6b)",
+  "title": "Pull errors: wrong HTTP status, every failure mislabelled as access-denied, progress printed before failure",
+  "contract": "A pull whose manifest request fails reports 'pull access denied' only for 401/403/404 (the API answers 404 for it and 500 for other failures, before streaming), passes other errors through, and prints nothing before the manifest is fetched",
+  "status": "pbt",
+  "tests": [
+    "image::bug_pbt_g6b::a24_prop_pull_errors_are_classified_and_print_nothing_first",
+    "api::bug_pbt_g6b::a24_prop_api_pull_failures_are_http_errors"
+  ],
+  "examples": [
+    "image::bug_pbt_g6b::a24_example_server_error_is_not_access_denied"
+  ],
+  "mutants": [
+    {
+      "name": "a24_every_error_is_access_denied",
+      "kind": "revert",
+      "test": "image::bug_pbt_g6b::a24_prop_pull_errors_are_classified_and_print_nothing_first",
+      "edits": [
+        {
+          "file": "src/image.rs",
+          "old": "    let (mut body, mut mt, digest) = reg.get_manifest(&r.manifest_ref()).map_err(|e| {\n        let text = e.to_string();\n        if [\"401\", \"403\", \"404\"].iter().any(|c| text.starts_with(c)) {\n            anyhow::Error::new(PullDenied(r.familiar_name()))\n        } else {\n            e\n        }\n    })?;",
+          "new": "    let (mut body, mut mt, digest) = reg.get_manifest(&r.manifest_ref()).map_err(|e| anyhow!(\"pull access denied for {}, repository does not exist or may require 'docker login': {}\", r.familiar_name(), e))?;"
+        }
+      ]
+    },
+    {
+      "name": "a24_pulling_line_before_manifest",
+      "kind": "revert",
+      "test": "image::bug_pbt_g6b::a24_prop_pull_errors_are_classified_and_print_nothing_first",
+      "edits": [
+        {
+          "file": "src/image.rs",
+          "old": "    out.line(&format!(\"{}: Pulling from {}\", tag_disp, r.repository));\n    let top_descriptor",
+          "new": "    let top_descriptor"
+        },
+        {
+          "file": "src/image.rs",
+          "old": "    let (mut body, mut mt, digest) = reg.get_manifest(&r.manifest_ref())",
+          "new": "    out.line(&format!(\"{}: Pulling from {}\", tag_disp, r.repository));\n    let (mut body, mut mt, digest) = reg.get_manifest(&r.manifest_ref())"
+        }
+      ]
+    },
+    {
+      "name": "a24_api_streams_pull_errors_as_200",
+      "kind": "revert",
+      "test": "api::bug_pbt_g6b::a24_prop_api_pull_failures_are_http_errors",
+      "edits": [
+        {
+          "file": "src/api.rs",
+          "old": "        Err(e) if !started => {",
+          "new": "        Err(e) if false => {"
+        }
+      ]
+    }
+  ]
+}

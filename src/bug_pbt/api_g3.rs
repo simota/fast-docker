@@ -164,11 +164,26 @@ fn put_container(i: usize, image: Option<(&str, &str)>, status: &str, f: impl Fn
 }
 
 /// Disk usage of a tree as coreutils `du -s -B1` counts it: allocated
-/// blocks, each inode once, the root directory included.
+/// blocks, each inode once, the root directory included. Computed in process:
+/// the in-process API server runs a `waitpid(-1)` reaper thread
+/// (`api::server_state`) that can reap a spawned `du` before
+/// `Command::output` waits for it (ECHILD).
 fn du(p: &Path) -> u64 {
-    let o = std::process::Command::new("du").args(["-s", "-B1"]).arg(p).output().unwrap();
-    assert!(o.status.success());
-    String::from_utf8_lossy(&o.stdout).split_whitespace().next().unwrap().parse().unwrap()
+    use std::os::unix::fs::MetadataExt;
+    fn walk(p: &Path, seen: &mut BTreeSet<(u64, u64)>, total: &mut u64) {
+        let m = std::fs::symlink_metadata(p).unwrap();
+        if seen.insert((m.dev(), m.ino())) {
+            *total += m.blocks() * 512;
+        }
+        if m.is_dir() {
+            for e in std::fs::read_dir(p).unwrap() {
+                walk(&e.unwrap().path(), seen, total);
+            }
+        }
+    }
+    let mut total = 0;
+    walk(p, &mut BTreeSet::new(), &mut total);
+    total
 }
 
 /// Expected SizeRw of a writable layer holding no init files yet: its `du`,

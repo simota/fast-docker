@@ -1,0 +1,30 @@
+{
+  "id": "F-54",
+  "commits": [
+    "e03cbcf"
+  ],
+  "source": "docs/bug-pbt/inventory (G6b)",
+  "title": "docker export -o relative resolved inside the rootfs",
+  "contract": "export -o REL of a stopped container writes the container's tar at cwd/REL",
+  "status": "pbt",
+  "tests": [
+    "transfer_g6b::f54_prop_export_output_relative_to_cwd"
+  ],
+  "examples": [],
+  "mutants": [
+    {
+      "name": "f54_relative_in_helper",
+      "kind": "revert",
+      "test": "transfer_g6b::f54_prop_export_output_relative_to_cwd",
+      "system": true,
+      "edits": [
+        {
+          "file": "src/transfer.rs",
+          "old": "let out = output.map(std::path::absolute).transpose()?;",
+          "new": "let out = output.map(PathBuf::from);"
+        }
+      ]
+    }
+  ],
+  "note": "no separate example: the original report (export -o out.tar of a stopped container) is one generated case of the property"
+}

@@ -2000,6 +2000,40 @@ fn names_tag_or_digest(name: &str) -> bool {
     name.contains('@') || name.rsplit('/').next().is_some_and(|last| last.contains(':'))
 }
 
+/// The references `POST /images/{name}/push` pushes: `name:tag` for an
+/// explicit tag; every local tag of the repository when the name has neither
+/// tag nor digest (the name itself when there is none); otherwise the name.
+fn push_targets(name: &str, explicit_tag: Option<&str>, local_tags: impl FnOnce() -> Result<Vec<String>>) -> Result<Vec<String>> {
+    let parsed = Reference::parse(name)?;
+    Ok(match explicit_tag {
+        Some(t) => vec![format!("{}:{}", name, t)],
+        None if !names_tag_or_digest(name) => {
+            let repo = parsed.full_name();
+            let mut tags: Vec<String> = local_tags()?
+                .into_iter()
+                .filter_map(|k| k.rsplit_once(':').filter(|(r, _)| *r == repo).map(|(_, t)| t.to_string()))
+                .collect();
+            tags.sort();
+            tags.dedup();
+            if tags.is_empty() {
+                vec![name.to_string()]
+            } else {
+                tags.into_iter().map(|t| format!("{}:{}", name, t)).collect()
+            }
+        }
+        None => vec![name.to_string()],
+    })
+}
+
+/// One line of `transfer::push` output as a push progress record: layer
+/// lines (`<12 hex>: Pushed` / `Layer already exists`) become id records.
+fn push_progress_record(l: &str) -> Value {
+    match l.split_once(": ").filter(|(id, st)| id.len() == 12 && id.chars().all(|c| c.is_ascii_hexdigit()) && matches!(*st, "Pushed" | "Layer already exists")) {
+        Some((id, st)) => json!({"status": st, "progressDetail": {}, "id": id}),
+        None => json!({"status": l}),
+    }
+}
+
 fn image_create(conn: &mut Conn, req: &Request) -> Result<()> {
     if let Some(src) = req.q("fromSrc") {
         let tmp = crate::transfer::tempfile_path::TempPath::new()?;
@@ -2150,26 +2184,7 @@ fn image_routes(conn: &mut Conn, req: &Request, m: &str, rest: &[&str]) -> Resul
         }
         ("POST", "push") => {
             let explicit_tag = req.q("tag").filter(|t| !t.is_empty());
-            let parsed = Reference::parse(&name)?;
-            let targets: Vec<String> = match explicit_tag {
-                Some(t) => vec![format!("{}:{}", name, t)],
-                None if !names_tag_or_digest(&name) => {
-                    let repo = parsed.full_name();
-                    let mut tags: Vec<String> = image::list()?
-                        .iter()
-                        .flat_map(|i| i.tags.clone())
-                        .filter_map(|k| k.rsplit_once(':').filter(|(r, _)| *r == repo).map(|(_, t)| t.to_string()))
-                        .collect();
-                    tags.sort();
-                    tags.dedup();
-                    if tags.is_empty() {
-                        vec![name.clone()]
-                    } else {
-                        tags.into_iter().map(|t| format!("{}:{}", name, t)).collect()
-                    }
-                }
-                None => vec![name.clone()],
-            };
+            let targets = push_targets(&name, explicit_tag, || Ok(image::list()?.iter().flat_map(|i| i.tags.clone()).collect()))?;
             let _ = conn.body(req);
             let fallbacks = targets.iter().map(|t| crate::transfer::push_index_fallback(t)).collect::<Result<Vec<_>>>()?;
             conn.start_stream("application/json")?;
@@ -2183,10 +2198,7 @@ fn image_routes(conn: &mut Conn, req: &Request, m: &str, rest: &[&str]) -> Resul
                                 }
                                 continue;
                             }
-                            let msg = match l.split_once(": ").filter(|(id, st)| id.len() == 12 && id.chars().all(|c| c.is_ascii_hexdigit()) && matches!(*st, "Pushed" | "Layer already exists")) {
-                                Some((id, st)) => json!({"status": st, "progressDetail": {}, "id": id}),
-                                None => json!({"status": l}),
-                            };
+                            let msg = push_progress_record(l);
                             let _ = conn.chunk(format!("{}\r\n", msg).as_bytes());
                             if let (0, 0, Some(aux)) = (n, i, &fallback) {
                                 let _ = conn.chunk(format!("{}\r\n", json!({"progressDetail": {}, "aux": aux})).as_bytes());
@@ -2534,3 +2546,7 @@ mod log_benchmark {
 #[cfg(test)]
 #[path = "bug_pbt/api_g3.rs"]
 mod bug_pbt_g3;
+
+#[cfg(test)]
+#[path = "bug_pbt/api_g6b.rs"]
+pub(crate) mod bug_pbt_g6b;

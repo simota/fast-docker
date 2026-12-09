@@ -1,0 +1,30 @@
+{
+  "id": "F-55",
+  "commits": [
+    "e03cbcf"
+  ],
+  "source": "docs/bug-pbt/inventory (G6b)",
+  "title": "Exporting a running container read through its mounts (/proc hang; volume and bind contents included)",
+  "contract": "export of a running container finishes, contains the image files, and each mount point (/proc, /sys, volumes, bind dirs and files) is present but empty",
+  "status": "pbt",
+  "tests": [
+    "transfer_g6b::f55_prop_export_of_running_container_leaves_mounts_empty"
+  ],
+  "examples": [],
+  "mutants": [
+    {
+      "name": "f55_reads_through_mounts",
+      "kind": "revert",
+      "test": "transfer_g6b::f55_prop_export_of_running_container_leaves_mounts_empty",
+      "system": true,
+      "edits": [
+        {
+          "file": "src/transfer.rs",
+          "old": "let mut w = write_tar(root, w, false, false, &EXPORT_INIT_FILES, true)?;",
+          "new": "let mut w = write_tar(root, w, false, false, &EXPORT_INIT_FILES, false)?;"
+        }
+      ]
+    }
+  ],
+  "note": "no separate example: a running container without extra mounts (the /proc hang report) is a generated case"
+}

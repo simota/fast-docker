@@ -1,0 +1,30 @@
+{
+  "id": "B-32",
+  "commits": [
+    "6288bf4"
+  ],
+  "source": "docs/bug-pbt/inventory (G6b)",
+  "title": "Image Descriptor carried synthesized annotations",
+  "contract": "An image's Descriptor has annotations only when the stored descriptor does: pulled images show exactly {mediaType, digest, size} in inspect and list; loaded names show exactly their index.json entry",
+  "status": "pbt",
+  "tests": [
+    "api::bug_pbt_g6b::b32_prop_descriptor_annotations_only_from_loaded_archives"
+  ],
+  "examples": [
+    "api::bug_pbt_g6b::b32_example_pulled_descriptor_has_no_annotations"
+  ],
+  "mutants": [
+    {
+      "name": "b32_synthesized_annotations",
+      "kind": "revert",
+      "test": "api::bug_pbt_g6b::b32_prop_descriptor_annotations_only_from_loaded_archives",
+      "edits": [
+        {
+          "file": "src/inspect.rs",
+          "old": "v[\"Descriptor\"] = img.descriptor();",
+          "new": "v[\"Descriptor\"] = { let mut d = img.descriptor(); if let Some(r) = img.tags.first().and_then(|t| crate::reference::Reference::parse(t).ok()) { d[\"annotations\"] = json!({\"io.containerd.image.name\": r.full_string(), \"org.opencontainers.image.ref.name\": r.tag.clone().unwrap_or_else(|| \"latest\".into())}); } d };"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "id": "A-52",
+  "commits": [
+    "08a175a"
+  ],
+  "source": "docs/bug-pbt/inventory (G6b)",
+  "title": "save of several tags of the same image wrote duplicate manifest entries",
+  "contract": "save writes one manifest.json entry per image, whose RepoTags are the union of the tags named for it (all of its tags when named by ID), in first-mention order",
+  "status": "pbt",
+  "tests": [
+    "transfer::bug_pbt_g6b::a52_prop_save_writes_one_entry_per_image_with_union_of_tags"
+  ],
+  "examples": [
+    "transfer::bug_pbt_g6b::a52_example_two_tags_of_one_image"
+  ],
+  "mutants": [
+    {
+      "name": "a52_entry_per_name",
+      "kind": "revert",
+      "test": "transfer::bug_pbt_g6b::a52_prop_save_writes_one_entry_per_image_with_union_of_tags",
+      "edits": [
+        {
+          "file": "src/transfer.rs",
+          "old": "for SaveItem { id, tags, variants } in &merged {",
+          "new": "for SaveItem { id, tags, variants } in items {"
+        }
+      ]
+    }
+  ]
+}

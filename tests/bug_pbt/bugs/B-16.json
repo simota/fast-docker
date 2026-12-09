@@ -1,0 +1,31 @@
+{
+  "id": "B-16",
+  "commits": [
+    "e725be6"
+  ],
+  "source": "docs/bug-pbt/inventory (G6b)",
+  "title": "docker export lacked the init-layer files",
+  "contract": "export contains each of .dockerenv, etc/hostname, etc/hosts, etc/resolv.conf exactly once: the rootfs entry unchanged when present, else an empty root-owned file (0755 .dockerenv, 0644 others); every other rootfs path once, as is",
+  "status": "pbt",
+  "tests": [
+    "transfer_g6b::b16_prop_export_has_each_init_file_once_and_keeps_existing_ones"
+  ],
+  "examples": [
+    "transfer_g6b::b16_example_export_of_minimal_rootfs"
+  ],
+  "mutants": [
+    {
+      "name": "b16_no_init_files",
+      "kind": "revert",
+      "test": "transfer_g6b::b16_prop_export_has_each_init_file_once_and_keeps_existing_ones",
+      "system": true,
+      "edits": [
+        {
+          "file": "src/transfer.rs",
+          "old": "let mut w = write_tar(root, w, false, false, &EXPORT_INIT_FILES, true)?;",
+          "new": "let mut w = write_tar(root, w, false, false, &[], true)?;"
+        }
+      ]
+    }
+  ]
+}

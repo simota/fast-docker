@@ -1,0 +1,31 @@
+{
+  "id": "C-22",
+  "commits": [
+    "65b7267"
+  ],
+  "source": "docs/bug-pbt/inventory (G6b)",
+  "title": "Multi-platform load keeps only the default platform's original manifest",
+  "contract": "After load of a multi-platform index, saving any present non-default platform writes its original manifest, config and layer blobs byte-for-byte",
+  "status": "pbt",
+  "tests": [
+    "transfer::bug_pbt_g6b::c22_prop_loaded_platforms_keep_original_manifests"
+  ],
+  "examples": [
+    "transfer::bug_pbt_g6b::c22_example_two_of_three_platforms"
+  ],
+  "mutants": [
+    {
+      "name": "c22_variants_not_recorded",
+      "kind": "revert",
+      "test": "transfer::bug_pbt_g6b::c22_prop_loaded_platforms_keep_original_manifests",
+      "edits": [
+        {
+          "file": "src/transfer.rs",
+          "old": "            image::store_blob(&fs::read(dir.join(\"blobs/sha256\").join(md.trim_start_matches(\"sha256:\")))?)?;\n            image::set_descriptors(&id, None, e.clone(), m.clone(), image::SameDigest::Replace)?;\n",
+          "new": ""
+        }
+      ]
+    }
+  ],
+  "note": "c22_prop_load_save_round_trip_keeps_digests (load(save(x)) keeps digests/IDs/tags) is ignored: fails at HEAD (load re-encodes the default platform's layers, so the top digest changes)"
+}

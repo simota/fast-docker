@@ -1402,3 +1402,7 @@ mod tests {
         assert!(select_platform(&idx, "s390x", None).is_err());
     }
 }
+
+#[cfg(test)]
+#[path = "bug_pbt/image_g6b.rs"]
+mod bug_pbt_g6b;

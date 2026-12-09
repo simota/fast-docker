@@ -1,0 +1,30 @@
+{
+  "id": "A-49",
+  "commits": [
+    "08a175a"
+  ],
+  "source": "docs/bug-pbt/inventory (G6b)",
+  "title": "Repeated layer diff_ids produced overlay lowerdir duplicates (ELOOP)",
+  "contract": "overlay_lowers lists each distinct layer once (prefix-insensitive), topmost first, in the order of each layer's topmost occurrence",
+  "status": "pbt",
+  "tests": [
+    "image::bug_pbt_g6b::a49_prop_overlay_lowers_list_each_layer_once_topmost_first"
+  ],
+  "examples": [
+    "image::bug_pbt_g6b::a49_example_repeated_empty_layers"
+  ],
+  "mutants": [
+    {
+      "name": "a49_no_dedup",
+      "kind": "revert",
+      "test": "image::bug_pbt_g6b::a49_prop_overlay_lowers_list_each_layer_once_topmost_first",
+      "edits": [
+        {
+          "file": "src/image.rs",
+          "old": "        let mut seen = std::collections::HashSet::new();\n        self.config.rootfs.diff_ids.iter().rev().map(|d| d.trim_start_matches(\"sha256:\").to_string()).filter(|d| seen.insert(d.clone())).collect()",
+          "new": "        self.config.rootfs.diff_ids.iter().rev().map(|d| d.trim_start_matches(\"sha256:\").to_string()).collect()"
+        }
+      ]
+    }
+  ]
+}

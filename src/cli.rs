@@ -3019,3 +3019,7 @@ pub(crate) mod bug_pbt_g1;
 #[cfg(test)]
 #[path = "bug_pbt/cli.rs"]
 mod bug_pbt;
+
+#[cfg(test)]
+#[path = "bug_pbt/cli_g6b.rs"]
+mod bug_pbt_g6b;

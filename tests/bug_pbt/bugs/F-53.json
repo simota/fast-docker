@@ -1,0 +1,44 @@
+{
+  "id": "F-53",
+  "commits": [
+    "e03cbcf"
+  ],
+  "source": "docs/bug-pbt/inventory (G6b)",
+  "title": "docker cp with a relative host path resolved inside the layer store for stopped containers",
+  "contract": "cp resolves a relative host path against the caller's cwd in both directions, for stopped containers",
+  "status": "pbt",
+  "tests": [
+    "transfer_g6b::f53_prop_cp_relative_host_paths_resolve_against_cwd"
+  ],
+  "examples": [
+    "transfer_g6b::f53_example_cp_out_to_dot_relative"
+  ],
+  "mutants": [
+    {
+      "name": "f53_out_relative_in_helper",
+      "kind": "revert",
+      "test": "transfer_g6b::f53_prop_cp_relative_host_paths_resolve_against_cwd",
+      "system": true,
+      "edits": [
+        {
+          "file": "src/transfer.rs",
+          "old": "let dst = if dst == \"-\" { PathBuf::from(\"-\") } else { std::path::absolute(dst)? };",
+          "new": "let dst = PathBuf::from(dst);"
+        }
+      ]
+    },
+    {
+      "name": "f53_in_relative_in_helper",
+      "kind": "revert",
+      "test": "transfer_g6b::f53_prop_cp_relative_host_paths_resolve_against_cwd",
+      "system": true,
+      "edits": [
+        {
+          "file": "src/transfer.rs",
+          "old": "let given = std::path::absolute(src)?;",
+          "new": "let given = PathBuf::from(src);"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "id": "C-02",
+  "commits": [
+    "c5f901c"
+  ],
+  "source": "docs/bug-pbt/inventory (G6b)",
+  "title": "Loading a nested-index archive does not store the nested index and selected manifest blobs",
+  "contract": "After load, every descriptor recorded for a loaded name (image meta and repositories.json descriptors/indexes) points at a blob present in the store",
+  "status": "pbt",
+  "tests": [
+    "transfer::bug_pbt_g6b::c02_prop_loaded_index_descriptors_point_at_present_blobs"
+  ],
+  "examples": [
+    "transfer::bug_pbt_g6b::c02_example_nested_index_blobs_stored"
+  ],
+  "mutants": [
+    {
+      "name": "c02_nested_blobs_not_stored",
+      "kind": "revert",
+      "test": "transfer::bug_pbt_g6b::c02_prop_loaded_index_descriptors_point_at_present_blobs",
+      "edits": [
+        {
+          "file": "src/transfer.rs",
+          "old": "            image::store_blob(&nested_bytes)?;\n",
+          "new": ""
+        },
+        {
+          "file": "src/transfer.rs",
+          "old": "                image::store_blob(&fs::read(blob(m[\"digest\"].as_str().unwrap_or_default()))?)?;\n",
+          "new": ""
+        }
+      ]
+    }
+  ],
+  "note": "c02_prop_loaded_descriptors_point_at_present_blobs_incl_flat_manifests is ignored: fails at HEAD (a flat manifest entry in index.json is recorded as a descriptor but its blob is not stored)"
+}

@@ -1,0 +1,30 @@
+{
+  "id": "B-02",
+  "commits": [
+    "927b644"
+  ],
+  "source": "docs/bug-pbt/inventory (G6b)",
+  "title": "docker save wrote uncompressed layer tars instead of the stored compressed blobs",
+  "contract": "Every layer blob in a saved archive is byte-identical to the compressed blob the store holds for it (the registry blob for pulled layers, the stored .blob for imported ones)",
+  "status": "pbt",
+  "tests": [
+    "transfer::bug_pbt_g6b::b02_prop_save_writes_stored_compressed_layer_blobs"
+  ],
+  "examples": [
+    "transfer::bug_pbt_g6b::b02_example_pulled_gzip_layer_saved_as_is"
+  ],
+  "mutants": [
+    {
+      "name": "b02_save_uncompressed",
+      "kind": "revert",
+      "test": "transfer::bug_pbt_g6b::b02_prop_save_writes_stored_compressed_layer_blobs",
+      "edits": [
+        {
+          "file": "src/transfer.rs",
+          "old": "&save_items(names)?, true)?.flush()?",
+          "new": "&save_items(names)?, false)?.flush()?"
+        }
+      ]
+    }
+  ]
+}
