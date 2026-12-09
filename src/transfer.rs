@@ -1552,3 +1552,7 @@ mod tests {
         assert!(!me.contains(Path::new("")));
     }
 }
+
+#[cfg(test)]
+#[path = "bug_pbt/transfer_g4b.rs"]
+mod bug_pbt_g4b;

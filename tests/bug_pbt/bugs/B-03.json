@@ -1,0 +1,31 @@
+{
+  "id": "B-03",
+  "commits": [
+    "f25878f"
+  ],
+  "source": "commit message (Docker 29.10.1 differential suite); src/api.rs attach",
+  "title": "No container \"attach\" event was emitted",
+  "contract": "Each successful POST /containers/{id}/attach emits one container attach event; attaches made before start are reported before start",
+  "status": "pbt",
+  "tests": [
+    "lifecycle::b03_prop_each_attach_request_emits_one_attach_event"
+  ],
+  "examples": [
+    "lifecycle::b03_example_attach_then_start"
+  ],
+  "mutants": [
+    {
+      "name": "b03_no_attach_event",
+      "kind": "revert",
+      "test": "lifecycle::b03_prop_each_attach_request_emits_one_attach_event",
+      "system": true,
+      "edits": [
+        {
+          "file": "src/api.rs",
+          "old": "    crate::events::container(\"attach\", c, &[]);\n",
+          "new": ""
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "id": "F-33",
+  "commits": [
+    "63dd5bc"
+  ],
+  "source": "commit 63dd5bc; src/ops.rs wait_exit",
+  "title": "docker wait (CLI) printed a stale exit code on read error",
+  "contract": "wait prints an exit code only for a readable exited record or a record that is gone (last code seen); an unreadable or replaced record is an error",
+  "status": "pbt",
+  "tests": [
+    "ops::bug_pbt_g4b::f33_prop_wait_exit_never_reports_a_code_for_an_unreadable_record"
+  ],
+  "examples": [
+    "ops::bug_pbt_g4b::f33_example_corrupt_state_is_an_error"
+  ],
+  "mutants": [
+    {
+      "name": "f33_read_error_prints_stale_code",
+      "kind": "revert",
+      "test": "ops::bug_pbt_g4b::f33_prop_wait_exit_never_reports_a_code_for_an_unreadable_record",
+      "edits": [
+        {
+          "file": "src/ops.rs",
+          "old": "            Err(e) if e.downcast_ref::<crate::errdefs::ContainerLookupError>().is_some() => return Ok(c.state.exit_code),\n            Err(e) => return Err(e),",
+          "new": "            Err(_) => return Ok(c.state.exit_code),"
+        }
+      ]
+    }
+  ],
+  "note": "uses the fault generator in src/bug_pbt/store_faults_g4b.rs: exited record, removed record, config.json missing, corrupt/odd state.json, state.json as a directory, corrupt config.json, config ID mismatch, replaced incarnation"
+}

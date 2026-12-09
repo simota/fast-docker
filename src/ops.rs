@@ -1286,3 +1286,7 @@ mod tests {
         assert!(validate_create(&o).is_ok());
     }
 }
+
+#[cfg(test)]
+#[path = "bug_pbt/ops_g4b.rs"]
+mod bug_pbt_g4b;

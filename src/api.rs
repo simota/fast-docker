@@ -2520,3 +2520,7 @@ mod log_benchmark {
         super::serve(&socket.expect("benchmark socket path")).expect("benchmark API server");
     }
 }
+
+#[cfg(test)]
+#[path = "bug_pbt/api_g4b.rs"]
+mod bug_pbt_g4b;

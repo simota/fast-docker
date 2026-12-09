@@ -1,0 +1,33 @@
+{
+  "id": "A-41",
+  "commits": [
+    "08a175a"
+  ],
+  "source": "commit message (differential case against dockerd 29.10.1); src/runtime.rs start_error",
+  "title": "Container start failures with exit 126/127 lacked Docker's OCI runtime message prefix",
+  "contract": "A start failure keeps its exit code (126 cannot execute, 127 not found, 125 otherwise); for 126/127 the message is \"failed to create task for container: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: error during container init: <text>\" (no double prefix); other failures keep their text",
+  "status": "pbt",
+  "tests": [
+    "runtime::bug_pbt_g4b::a41_prop_unexecutable_entrypoint_has_oci_prefix",
+    "lifecycle::b23_prop_detached_rm_container_never_left_behind"
+  ],
+  "examples": [
+    "runtime::bug_pbt_g4b::a41_example_missing_command",
+    "lifecycle::a41_example_missing_command_message"
+  ],
+  "mutants": [
+    {
+      "name": "a41_no_oci_prefix",
+      "kind": "revert",
+      "test": "runtime::bug_pbt_g4b::a41_prop_unexecutable_entrypoint_has_oci_prefix",
+      "edits": [
+        {
+          "file": "src/runtime.rs",
+          "old": "    if (code == 126 || code == 127) && !text.starts_with(\"failed to create task\") {\n        return anyhow!(\"failed to create task for container: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: error during container init: {}\", text).context(ExitCodeHint(code));\n    }\n",
+          "new": ""
+        }
+      ],
+      "note": "pre-fix launch built anyhow!(\"{}\", text).context(ExitCodeHint(code)) for every code"
+    }
+  ]
+}

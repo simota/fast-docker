@@ -1,0 +1,31 @@
+{
+  "id": "F-35",
+  "commits": [
+    "63dd5bc"
+  ],
+  "source": "commit 63dd5bc; src/compose.rs ops_wait and the attach loop",
+  "title": "compose up (attach mode) treated wait read errors as exit 0",
+  "contract": "ops_wait: an unreadable record is an error (not exit 0 for --exit-code-from/--abort-on-container-exit); a gone record counts as 0; a readable exited record its code",
+  "status": "pbt",
+  "tests": [
+    "compose::bug_pbt_g4b::f35_prop_compose_wait_reports_store_failures_as_errors"
+  ],
+  "examples": [
+    "compose::bug_pbt_g4b::f35_example_corrupt_state_is_not_exit_0"
+  ],
+  "mutants": [
+    {
+      "name": "f35_read_error_is_exit_0",
+      "kind": "revert",
+      "test": "compose::bug_pbt_g4b::f35_prop_compose_wait_reports_store_failures_as_errors",
+      "edits": [
+        {
+          "file": "src/compose.rs",
+          "old": "            Err(e) if e.downcast_ref::<crate::errdefs::ContainerLookupError>().is_some() => return Ok(0),\n            Err(e) => return Err(e),",
+          "new": "            Err(_) => return Ok(0),"
+        }
+      ]
+    }
+  ],
+  "note": "uses the fault generator in src/bug_pbt/store_faults_g4b.rs: exited record, removed record, config.json missing, corrupt/odd state.json, state.json as a directory, corrupt config.json, config ID mismatch, replaced incarnation. The second half of the fix (a disconnected worker channel treated as completion, `rx.recv()` in the attach loop) is not covered: it needs a compose project whose wait worker dies, which the system image cannot drive without a registry-free compose fixture; only ops_wait is covered."
+}

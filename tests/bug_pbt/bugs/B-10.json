@@ -1,0 +1,46 @@
+{
+  "id": "B-10",
+  "commits": [
+    "e725be6"
+  ],
+  "source": "commit message (\"stop emitted no kill events and let the shim report die before stop\"); src/ops.rs stop, src/shim.rs supervise",
+  "title": "stop emitted no kill events, and die was reported (by the shim, racing) before stop",
+  "contract": "docker stop reports kill(signal), kill(9) when it escalates, stop, then exactly one die(exitCode)",
+  "status": "pbt",
+  "tests": [
+    "lifecycle::b10_prop_lifecycle_event_order_and_wait_codes"
+  ],
+  "examples": [
+    "lifecycle::b10_example_stop_escalates_kill_kill_stop_die"
+  ],
+  "mutants": [
+    {
+      "name": "b10_no_kill_events_shim_die",
+      "kind": "revert",
+      "test": "lifecycle::b10_prop_lifecycle_event_order_and_wait_codes",
+      "system": true,
+      "edits": [
+        {
+          "file": "src/ops.rs",
+          "old": "    crate::events::container(\"kill\", c, &[(\"signal\", &sig.to_string())]);\n    let gone",
+          "new": "    let gone"
+        },
+        {
+          "file": "src/ops.rs",
+          "old": "        unsafe { libc::kill(c.state.pid, libc::SIGKILL) };\n        crate::events::container(\"kill\", c, &[(\"signal\", &libc::SIGKILL.to_string())]);\n    }\n    let stopped",
+          "new": "        unsafe { libc::kill(c.state.pid, libc::SIGKILL) };\n    }\n    let stopped"
+        },
+        {
+          "file": "src/ops.rs",
+          "old": "    crate::events::container(\"die\", c, &[(\"exitCode\", &stopped.state.exit_code.to_string())]);\n",
+          "new": "    let _ = stopped;\n"
+        },
+        {
+          "file": "src/shim.rs",
+          "old": "        if !cur.state.stop_requested {\n            crate::events::container(\"die\"",
+          "new": "        if true {\n            crate::events::container(\"die\""
+        }
+      ]
+    }
+  ]
+}

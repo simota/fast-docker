@@ -738,3 +738,7 @@ fn monitor(c: &Container, l: &Launched, log: &mut LogWriter, attach: Option<Atta
     }
     exit_code.unwrap_or(137)
 }
+
+#[cfg(test)]
+#[path = "bug_pbt/shim_g4b.rs"]
+mod bug_pbt_g4b;

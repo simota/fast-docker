@@ -1,0 +1,49 @@
+{
+  "id": "B-06",
+  "commits": [
+    "e725be6"
+  ],
+  "source": "commit message (\"--dns-option was dropped\"); src/cli.rs create_opts, src/network.rs host_resolv/embedded_resolv, src/inspect.rs",
+  "title": "--dns-option / HostConfig.DnsOptions was silently dropped",
+  "contract": "DNS options reach resolv.conf as one \"options a b\" line (embedded DNS default \"options ndots:0\"), and inspect reports HostConfig.DnsOptions",
+  "status": "pbt",
+  "tests": [
+    "network::bug_pbt_g4b::b06_prop_dns_options_reach_resolv_conf",
+    "container_files::b05_prop_generated_etc_files_match_docker"
+  ],
+  "examples": [
+    "network::bug_pbt_g4b::b06_example_ndots"
+  ],
+  "mutants": [
+    {
+      "name": "b06_resolv_ignores_options",
+      "kind": "revert",
+      "test": "network::bug_pbt_g4b::b06_prop_dns_options_reach_resolv_conf",
+      "edits": [
+        {
+          "file": "src/network.rs",
+          "old": "    if options.is_empty() {\n        out.push_str(\"options ndots:0\\n\");\n    } else {\n        out.push_str(&format!(\"options {}\\n\", options.join(\" \")));\n    }\n",
+          "new": "    out.push_str(\"options ndots:0\\n\");\n"
+        },
+        {
+          "file": "src/network.rs",
+          "old": "        out.push_str(&options_line);\n        return out;",
+          "new": "        return out;"
+        }
+      ]
+    },
+    {
+      "name": "b06_cli_drops_dns_option",
+      "kind": "revert",
+      "test": "container_files::b05_prop_generated_etc_files_match_docker",
+      "system": true,
+      "edits": [
+        {
+          "file": "src/cli.rs",
+          "old": "    s.dns_options = a.dns_option.clone();\n",
+          "new": ""
+        }
+      ]
+    }
+  ]
+}

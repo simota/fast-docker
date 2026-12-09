@@ -1,0 +1,29 @@
+{
+  "id": "C-04",
+  "commits": [
+    "58c8163"
+  ],
+  "source": "commit message (\"cgroupns host skips the cgroup namespace\"); src/runtime.rs child_main; the --cgroupns flag existed and was dropped",
+  "title": "--cgroupns host / HostConfig.CgroupnsMode ignored",
+  "contract": "--cgroupns host shares the host cgroup namespace (the container sees its full cgroup path); private (default) shows /; inspect reports CgroupnsMode (default private)",
+  "status": "pbt",
+  "tests": [
+    "container_files::c03_prop_cgroup_parent_and_namespace"
+  ],
+  "examples": [],
+  "mutants": [
+    {
+      "name": "c04_always_private",
+      "kind": "revert",
+      "test": "container_files::c03_prop_cgroup_parent_and_namespace",
+      "system": true,
+      "edits": [
+        {
+          "file": "src/runtime.rs",
+          "old": "if c.spec.cgroupns_mode != \"host\" && unsafe { libc::unshare(libc::CLONE_NEWCGROUP) } != 0 {",
+          "new": "if unsafe { libc::unshare(libc::CLONE_NEWCGROUP) } != 0 {"
+        }
+      ]
+    }
+  ]
+}

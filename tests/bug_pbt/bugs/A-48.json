@@ -1,0 +1,30 @@
+{
+  "id": "A-48",
+  "commits": [
+    "08a175a"
+  ],
+  "source": "commit message (\"--pid container: did not join the namespace\"); src/runtime.rs launch",
+  "title": "--pid container:<x> created a fresh PID namespace instead of joining the target's",
+  "contract": "Docker --pid container:<x> runs the container in x's PID namespace (x's processes visible, same namespace); a non-running target is refused (\"cannot join PID of a non running container\")",
+  "status": "pbt",
+  "tests": [
+    "container_files::a48_prop_pid_container_joins_target_namespace"
+  ],
+  "examples": [],
+  "mutants": [
+    {
+      "name": "a48_always_new_pidns",
+      "kind": "revert",
+      "test": "container_files::a48_prop_pid_container_joins_target_namespace",
+      "system": true,
+      "edits": [
+        {
+          "file": "src/runtime.rs",
+          "old": "        m if m.starts_with(\"container:\") => {\n            let other = crate::container::find(&m[10..])?;\n            if !other.running() {\n                bail!(\"cannot join PID of a non running container: {}\", other.id);\n            }\n            pid_join = Some(open_ns(other.state.pid, \"pid\")?);\n        }\n",
+          "new": ""
+        }
+      ],
+      "note": "pre-fix: any pid_mode other than host set CLONE_NEWPID"
+    }
+  ]
+}

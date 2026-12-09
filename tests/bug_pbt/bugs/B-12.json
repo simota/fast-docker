@@ -1,0 +1,31 @@
+{
+  "id": "B-12",
+  "commits": [
+    "e725be6"
+  ],
+  "source": "commit message (\"rm -f of a running container reports kill\"); src/ops.rs remove",
+  "title": "rm -f of a running container emitted no kill event",
+  "contract": "rm -f of a running container reports kill(9), die, destroy in that order",
+  "status": "pbt",
+  "tests": [
+    "lifecycle::b10_prop_lifecycle_event_order_and_wait_codes"
+  ],
+  "examples": [
+    "lifecycle::b12_example_rm_force_emits_kill"
+  ],
+  "mutants": [
+    {
+      "name": "b12_no_kill_event",
+      "kind": "revert",
+      "test": "lifecycle::b10_prop_lifecycle_event_order_and_wait_codes",
+      "system": true,
+      "edits": [
+        {
+          "file": "src/ops.rs",
+          "old": "            crate::events::container(\"kill\", c, &[(\"signal\", &libc::SIGKILL.to_string())]);\n        }\n        wait_stopped(&c.id, Duration::from_secs(10))?;",
+          "new": "        }\n        wait_stopped(&c.id, Duration::from_secs(10))?;"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "id": "B-07",
+  "commits": [
+    "e725be6"
+  ],
+  "source": "commit message (\"--domainname did not reach /etc/hosts\"); src/network.rs hosts_file",
+  "title": "--domainname did not reach /etc/hosts",
+  "contract": "Docker writes the container's own address lines as \"IP\\thost.domain host\" when a domain name is set, \"IP\\thost\" otherwise (IPv4 and IPv6)",
+  "status": "pbt",
+  "tests": [
+    "network::bug_pbt_g4b::b05_prop_hosts_file_layout",
+    "container_files::b05_prop_generated_etc_files_match_docker"
+  ],
+  "examples": [
+    "network::bug_pbt_g4b::b07_example_domainname"
+  ],
+  "mutants": [
+    {
+      "name": "b07_hostname_only",
+      "kind": "revert",
+      "test": "network::bug_pbt_g4b::b05_prop_hosts_file_layout",
+      "edits": [
+        {
+          "file": "src/network.rs",
+          "old": "    let names = if c.spec.domainname.is_empty() { c.spec.hostname.clone() } else { format!(\"{}.{} {}\", c.spec.hostname, c.spec.domainname, c.spec.hostname) };",
+          "new": "    let names = c.spec.hostname.clone();"
+        }
+      ]
+    }
+  ]
+}

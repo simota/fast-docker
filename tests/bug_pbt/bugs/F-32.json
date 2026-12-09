@@ -1,0 +1,31 @@
+{
+  "id": "F-32",
+  "commits": [
+    "63dd5bc"
+  ],
+  "source": "commit 63dd5bc (\"propagate store read failures through callers\"); src/ops.rs wait_stopped",
+  "title": "wait_stopped treated any read error as \"container gone\"",
+  "contract": "Fail-closed reads: wait_stopped reports Err for an unreadable record and \"gone\" only for an absent one; a readable stopped record is returned",
+  "status": "pbt",
+  "tests": [
+    "ops::bug_pbt_g4b::f32_prop_wait_stopped_separates_gone_from_unreadable"
+  ],
+  "examples": [
+    "ops::bug_pbt_g4b::f33_example_corrupt_state_is_an_error"
+  ],
+  "mutants": [
+    {
+      "name": "f32_read_error_is_gone",
+      "kind": "revert",
+      "test": "ops::bug_pbt_g4b::f32_prop_wait_stopped_separates_gone_from_unreadable",
+      "edits": [
+        {
+          "file": "src/ops.rs",
+          "old": "        Err(e) => {\n            error = Some(e);\n            true\n        }",
+          "new": "        Err(_) => {\n            last = None;\n            true\n        }"
+        }
+      ]
+    }
+  ],
+  "note": "uses the fault generator in src/bug_pbt/store_faults_g4b.rs: exited record, removed record, config.json missing, corrupt/odd state.json, state.json as a directory, corrupt config.json, config ID mismatch, replaced incarnation. The callers that discarded the result (stop/kill/remove/checkpoint) are not modelled separately."
+}

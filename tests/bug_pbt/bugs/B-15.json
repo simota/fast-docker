@@ -1,0 +1,45 @@
+{
+  "id": "B-15",
+  "commits": [
+    "e725be6"
+  ],
+  "source": "commit message (\"Containers had no /.dockerenv ... .dockerenv stays out of diff and commit\"); src/runtime.rs setup_rootfs, src/transfer.rs INIT_PATHS",
+  "title": "Containers had no /.dockerenv",
+  "contract": "Every container has an empty /.dockerenv (mode 0755) from the init layer; it never appears in diff, commit or build layers",
+  "status": "pbt",
+  "tests": [
+    "container_files::b15_prop_dockerenv_present_and_diff_shows_only_user_changes",
+    "transfer::bug_pbt_g4b::a50_prop_upper_tar_leaves_out_exactly_init_files"
+  ],
+  "examples": [
+    "transfer::bug_pbt_g4b::b15_example_dockerenv_not_committed"
+  ],
+  "mutants": [
+    {
+      "name": "b15_no_dockerenv",
+      "kind": "revert",
+      "test": "container_files::b15_prop_dockerenv_present_and_diff_shows_only_user_changes",
+      "system": true,
+      "edits": [
+        {
+          "file": "src/runtime.rs",
+          "old": "    if fs::symlink_metadata(&dockerenv).is_err() {",
+          "new": "    if false {"
+        }
+      ]
+    },
+    {
+      "name": "b15_dockerenv_in_layer",
+      "kind": "analog",
+      "test": "transfer::bug_pbt_g4b::a50_prop_upper_tar_leaves_out_exactly_init_files",
+      "edits": [
+        {
+          "file": "src/transfer.rs",
+          "old": "const INIT_PATHS: [&str; 5] = [\"etc/resolv.conf\", \"etc/hostname\", \"etc/hosts\", \"sbin/docker-init\", \".dockerenv\"];",
+          "new": "const INIT_PATHS: [&str; 4] = [\"etc/resolv.conf\", \"etc/hostname\", \"etc/hosts\", \"sbin/docker-init\"];"
+        }
+      ],
+      "note": "the fix added the file and its exclusion together; this mutant keeps the file but drops the exclusion (the pre-fix INIT_PATHS)"
+    }
+  ]
+}

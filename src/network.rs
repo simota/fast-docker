@@ -1272,3 +1272,7 @@ eth1\t0041A8C0\t00000000\t0001\t0\t0\t0\t00FFFFFF\n";
         assert_eq!(mac_string(mac_for(Ipv4Addr::new(10, 88, 0, 2))), "02:42:0a:58:00:02");
     }
 }
+
+#[cfg(test)]
+#[path = "bug_pbt/network_g4b.rs"]
+mod bug_pbt_g4b;
