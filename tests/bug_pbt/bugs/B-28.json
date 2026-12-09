@@ -1,0 +1,30 @@
+{
+  "id": "B-28",
+  "commits": [
+    "6288bf4"
+  ],
+  "source": "docs/bug-pbt/inventory (G6b)",
+  "title": "Registry login to a refused port gave ureq's message instead of Docker's",
+  "contract": "login to a closed port fails with exactly 'Get \"http(s)://HOST/v2/\": dial tcp HOST: connect: connection refused'",
+  "status": "pbt",
+  "tests": [
+    "registry::bug_pbt_g6b::b28_prop_login_to_closed_port_reports_docker_dial_error"
+  ],
+  "examples": [
+    "registry::bug_pbt_g6b::b28_example_localhost_closed_port"
+  ],
+  "mutants": [
+    {
+      "name": "b28_transport_message",
+      "kind": "revert",
+      "test": "registry::bug_pbt_g6b::b28_prop_login_to_closed_port_reports_docker_dial_error",
+      "edits": [
+        {
+          "file": "src/registry.rs",
+          "old": "Err(anyhow!(\"Get \\\"{}\\\": dial tcp {}: connect: connection refused\", url, host))",
+          "new": "Err(anyhow!(\"{}\", t))"
+        }
+      ]
+    }
+  ]
+}

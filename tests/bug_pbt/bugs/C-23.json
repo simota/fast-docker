@@ -1,0 +1,30 @@
+{
+  "id": "C-23",
+  "commits": [
+    "65b7267"
+  ],
+  "source": "docs/bug-pbt/inventory (G6b)",
+  "title": "containerd.io/distribution.source.* annotation ignored on load (RepoDigests lost)",
+  "contract": "After load, each loaded image's RepoDigests are exactly familiar(registry/repo)@entry-digest for every distribution.source annotation of its index.json entries",
+  "status": "pbt",
+  "tests": [
+    "transfer::bug_pbt_g6b::c23_prop_distribution_source_annotations_become_repo_digests"
+  ],
+  "examples": [
+    "transfer::bug_pbt_g6b::c23_example_docker_io_library_source"
+  ],
+  "mutants": [
+    {
+      "name": "c23_sources_ignored",
+      "kind": "revert",
+      "test": "transfer::bug_pbt_g6b::c23_prop_distribution_source_annotations_become_repo_digests",
+      "edits": [
+        {
+          "file": "src/transfer.rs",
+          "old": "for (k, repo) in e[\"annotations\"].as_object().into_iter().flatten() {",
+          "new": "for (k, repo) in e[\"annotations\"].as_object().into_iter().flatten().filter(|_| false) {"
+        }
+      ]
+    }
+  ]
+}

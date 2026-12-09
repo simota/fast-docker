@@ -1,0 +1,30 @@
+{
+  "id": "F-56",
+  "commits": [
+    "e03cbcf"
+  ],
+  "source": "docs/bug-pbt/inventory (G6b)",
+  "title": "docker export without -o wrote a tar to a terminal",
+  "contract": "export without -o to a terminal fails with 'cowardly refusing to save to a terminal' and writes nothing; with -o, a pipe or a file it writes the tar",
+  "status": "pbt",
+  "tests": [
+    "transfer_g6b::f56_prop_export_refuses_terminal_stdout_only"
+  ],
+  "examples": [],
+  "mutants": [
+    {
+      "name": "f56_no_tty_guard",
+      "kind": "revert",
+      "test": "transfer_g6b::f56_prop_export_refuses_terminal_stdout_only",
+      "system": true,
+      "edits": [
+        {
+          "file": "src/transfer.rs",
+          "old": "if output.is_none() && crate::tty::is_tty(1) {",
+          "new": "if false {"
+        }
+      ]
+    }
+  ],
+  "note": "uncertain in the inventory (Docker compatibility guard); kept as pbt since Docker refuses the same way"
+}

@@ -1,0 +1,32 @@
+{
+  "id": "C-18",
+  "commits": [
+    "cef2b45"
+  ],
+  "source": "docs/bug-pbt/inventory (G6b)",
+  "title": "Push progress lines are not Docker status/id records",
+  "contract": "A push output line becomes {status, progressDetail: {}, id} exactly when it is '<12 hex>: Pushed' or '<12 hex>: Layer already exists'; any other line is {status: line}",
+  "status": "pbt",
+  "tests": [
+    "api::bug_pbt_g6b::c18_prop_push_lines_become_id_records_exactly_for_layer_lines",
+    "api::bug_pbt_g6b::c16_prop_push_without_tag_pushes_every_local_tag"
+  ],
+  "examples": [
+    "api::bug_pbt_g6b::c18_example_pushed_line"
+  ],
+  "mutants": [
+    {
+      "name": "c18_plain_status_lines",
+      "kind": "revert",
+      "test": "api::bug_pbt_g6b::c18_prop_push_lines_become_id_records_exactly_for_layer_lines",
+      "edits": [
+        {
+          "file": "src/api.rs",
+          "old": "Some((id, st)) => json!({\"status\": st, \"progressDetail\": {}, \"id\": id}),",
+          "new": "Some(_) => json!({\"status\": l}),"
+        }
+      ]
+    }
+  ],
+  "refactor": "src/api.rs: extracted push_progress_record(line) from the push route"
+}

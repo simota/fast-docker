@@ -1,0 +1,30 @@
+{
+  "id": "F-52",
+  "commits": [
+    "e03cbcf"
+  ],
+  "source": "docs/bug-pbt/inventory (G6b)",
+  "title": "docker cp CTR:LINK host followed the final symlink",
+  "contract": "cp out without -L copies a final-component symlink as a link (dangling ones too) under the given name; intermediate links resolve inside the root; result equals a chroot-path model",
+  "status": "pbt",
+  "tests": [
+    "transfer::bug_pbt_g6b::f52_prop_cp_out_keeps_final_links_and_names_like_the_model"
+  ],
+  "examples": [
+    "transfer::bug_pbt_g6b::f52_example_localtime_and_dangling_link"
+  ],
+  "mutants": [
+    {
+      "name": "f52_follow_final_link",
+      "kind": "revert",
+      "test": "transfer::bug_pbt_g6b::f52_prop_cp_out_keeps_final_links_and_names_like_the_model",
+      "edits": [
+        {
+          "file": "src/transfer.rs",
+          "old": "        Some(base) if !follow => {\n            let parent = &p[..p.trim_end_matches('/').len() - base.len()];\n            (mounts::secure_join(root, parent).join(base), base.into())\n        }",
+          "new": "        Some(_) if !follow => {\n            let full = mounts::secure_join(root, p);\n            let name = full.file_name().map(|n| n.to_os_string()).unwrap_or_default();\n            (full, name)\n        }"
+        }
+      ]
+    }
+  ]
+}
