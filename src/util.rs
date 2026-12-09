@@ -3,6 +3,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::io::{AsRawFd, RawFd};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub fn root() -> PathBuf {
@@ -228,12 +229,35 @@ pub fn parse_bytes(s: &str) -> Result<i64> {
 }
 
 pub fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
-    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-    {
-        let mut f = fs::File::create(&tmp).with_context(|| format!("create {}", tmp.display()))?;
-        f.write_all(data)?;
+    static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+
+    // A process can have many writers, including writers for paths with the
+    // same stem. Reserve a separate sibling for each operation. create_new
+    // also handles leftovers from a previous process with a reused PID.
+    let (tmp, mut file) = loop {
+        let sequence = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
+        let tmp = path.with_file_name(format!(".fdock-tmp-{}-{:016x}", std::process::id(), sequence));
+        if tmp.file_name() == path.file_name() {
+            continue;
+        }
+        match fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
+            Ok(file) => break (tmp, file),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error).with_context(|| format!("create {}", tmp.display())),
+        }
+    };
+    let result: Result<()> = (|| {
+        file.write_all(data).with_context(|| format!("write {}", tmp.display()))?;
+        drop(file);
+        fs::rename(&tmp, path).with_context(|| format!("rename to {}", path.display()))
+    })();
+    if let Err(error) = result {
+        return match fs::remove_file(&tmp) {
+            Ok(()) => Err(error),
+            Err(cleanup) if cleanup.kind() == std::io::ErrorKind::NotFound => Err(error),
+            Err(cleanup) => Err(error.context(format!("also failed to remove temporary file {}: {}", tmp.display(), cleanup))),
+        };
     }
-    fs::rename(&tmp, path).with_context(|| format!("rename to {}", path.display()))?;
     Ok(())
 }
 
@@ -242,8 +266,18 @@ pub fn write_json<T: serde::Serialize>(path: &Path, v: &T) -> Result<()> {
 }
 
 pub fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
-    let data = fs::read(path).with_context(|| format!("read {}", path.display()))?;
-    serde_json::from_slice(&data).with_context(|| format!("parse {}", path.display()))
+    let data = fs::read(path).with_context(|| crate::errdefs::StoreReadError(format!("read {}", path.display())))?;
+    serde_json::from_slice(&data).with_context(|| crate::errdefs::StoreReadError(format!("parse {}", path.display())))
+}
+
+/// Missing optional data is distinct from unreadable or malformed data.
+pub fn read_json_optional<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>> {
+    let data = match fs::read(path) {
+        Ok(data) => data,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error).with_context(|| crate::errdefs::StoreReadError(format!("read {}", path.display()))),
+    };
+    serde_json::from_slice(&data).map(Some).with_context(|| crate::errdefs::StoreReadError(format!("parse {}", path.display())))
 }
 
 pub struct FileLock {
@@ -399,6 +433,211 @@ pub fn parse_cpu_list(list: &str) -> Vec<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct TestDir(PathBuf);
+
+    impl TestDir {
+        fn new() -> Self {
+            let path = std::env::temp_dir().join(format!("fdock-util-{}-{}", std::process::id(), random_id()));
+            fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn atomic_payload(tag: u8) -> Vec<u8> {
+        vec![tag; 32 * 1024 + usize::from(tag)]
+    }
+
+    fn assert_atomic_payload(path: &Path, allowed: impl Fn(u8) -> bool) {
+        let content = fs::read(path).unwrap();
+        let tag = *content.first().expect("a complete payload is never empty");
+        assert!(allowed(tag), "unexpected writer's payload at {}", path.display());
+        assert_eq!(content, atomic_payload(tag), "partial or mixed payload at {}", path.display());
+    }
+
+    fn assert_directory_entries(root: &Path, expected: &[&Path]) {
+        let mut actual: Vec<_> = fs::read_dir(root).unwrap().map(|entry| entry.unwrap().path()).collect();
+        let mut expected: Vec<_> = expected.iter().map(|path| path.to_path_buf()).collect();
+        actual.sort();
+        expected.sort();
+        assert_eq!(actual, expected, "unexpected files remain after replacement");
+    }
+
+    #[test]
+    fn atomic_replacements_are_complete_across_threads_and_equal_stems() {
+        let root = TestDir::new();
+        let paths = [root.0.join("config.json"), root.0.join("config.backup")];
+        for (index, path) in paths.iter().enumerate() {
+            fs::write(path, atomic_payload(240 + index as u8)).unwrap();
+        }
+        let barrier = std::sync::Barrier::new(9);
+        std::thread::scope(|scope| {
+            let writers: Vec<_> = (0..8).map(|worker| {
+                let path = &paths[worker / 4];
+                let barrier = &barrier;
+                scope.spawn(move || {
+                    barrier.wait();
+                    for round in 0..16 {
+                        let tag = (1 + worker * 16 + round) as u8;
+                        write_atomic(path, &atomic_payload(tag)).unwrap();
+                    }
+                })
+            }).collect();
+            barrier.wait();
+            loop {
+                for (index, path) in paths.iter().enumerate() {
+                    assert_atomic_payload(path, |tag| tag == 240 + index as u8
+                        || (1 + index * 64..=64 + index * 64).contains(&usize::from(tag)));
+                }
+                if writers.iter().all(|writer| writer.is_finished()) {
+                    break;
+                }
+            }
+            for writer in writers {
+                writer.join().unwrap();
+            }
+        });
+        assert_directory_entries(&root.0, &[&paths[0], &paths[1]]);
+    }
+
+    #[test]
+    fn atomic_replacements_are_complete_across_processes() {
+        const CHILD_ROOT: &str = "FDOCK_UTIL_ATOMIC_CHILD_ROOT";
+        const CHILD_ID: &str = "FDOCK_UTIL_ATOMIC_CHILD_ID";
+        if let Some(root) = std::env::var_os(CHILD_ROOT) {
+            let root = PathBuf::from(root);
+            let worker: u8 = std::env::var(CHILD_ID).unwrap().parse().unwrap();
+            // Simulate a temporary left by a process whose PID was reused.
+            // The operation must not truncate, rename or clean up this file.
+            let occupied = root.join(format!(".fdock-tmp-{}-0000000000000000", std::process::id()));
+            fs::write(&occupied, b"unrelated previous operation").unwrap();
+            fs::write(root.join(format!("ready-{}", worker)), b"").unwrap();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+            while !root.join("start").exists() {
+                assert!(std::time::Instant::now() < deadline, "parent did not release writer");
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            for round in 0..32 {
+                write_atomic(&root.join("state.json"), &atomic_payload(1 + worker * 32 + round)).unwrap();
+            }
+            assert_eq!(fs::read(&occupied).unwrap(), b"unrelated previous operation");
+            fs::remove_file(occupied).unwrap();
+            return;
+        }
+
+        let root = TestDir::new();
+        let path = root.0.join("state.json");
+        fs::write(&path, atomic_payload(0)).unwrap();
+        let mut children: Vec<_> = (0..4).map(|worker| {
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "util::tests::atomic_replacements_are_complete_across_processes", "--nocapture"])
+                .env(CHILD_ROOT, &root.0).env(CHILD_ID, worker.to_string())
+                .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped())
+                .spawn().unwrap()
+        }).collect();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while !(0..4).all(|worker| root.0.join(format!("ready-{}", worker)).exists()) {
+            assert!(std::time::Instant::now() < deadline, "child writers did not become ready");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        fs::write(root.0.join("start"), b"").unwrap();
+        loop {
+            assert_atomic_payload(&path, |tag| tag <= 128);
+            if children.iter_mut().all(|child| child.try_wait().unwrap().is_some()) {
+                break;
+            }
+        }
+        for child in children {
+            let output = child.wait_with_output().unwrap();
+            assert!(output.status.success(), "child writer failed: {}{}",
+                String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        }
+        let markers: Vec<_> = (0..4).map(|worker| root.0.join(format!("ready-{}", worker)))
+            .chain([path, root.0.join("start")]).collect();
+        assert_directory_entries(&root.0, &markers.iter().map(PathBuf::as_path).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn atomic_rename_failure_preserves_target_and_removes_temporary() {
+        let root = TestDir::new();
+        let path = root.0.join("target");
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("existing"), b"committed").unwrap();
+        assert!(write_atomic(&path, b"replacement").is_err());
+        assert_eq!(fs::read(path.join("existing")).unwrap(), b"committed");
+        assert_directory_entries(&root.0, &[&path]);
+    }
+
+    #[test]
+    fn atomic_partial_write_failure_preserves_target_and_removes_temporary() {
+        const CHILD_ROOT: &str = "FDOCK_UTIL_ATOMIC_LIMIT_ROOT";
+        if let Some(root) = std::env::var_os(CHILD_ROOT) {
+            let root = PathBuf::from(root);
+            let path = root.join("state.json");
+            // The file-size limit applies only to this child process. Force a
+            // real partial write followed by EFBIG without exhausting storage.
+            let limit = libc::rlimit { rlim_cur: 4096, rlim_max: 4096 };
+            assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_FSIZE, &limit) }, 0);
+            assert_ne!(unsafe { libc::signal(libc::SIGXFSZ, libc::SIG_IGN) }, libc::SIG_ERR);
+            let error = write_atomic(&path, &atomic_payload(1)).unwrap_err();
+            assert!(error.chain().any(|cause| cause.downcast_ref::<std::io::Error>()
+                .is_some_and(|error| error.raw_os_error() == Some(libc::EFBIG))), "{:#}", error);
+            assert_eq!(fs::read(&path).unwrap(), b"committed");
+            assert_directory_entries(&root, &[&path]);
+            return;
+        }
+        let root = TestDir::new();
+        fs::write(root.0.join("state.json"), b"committed").unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "util::tests::atomic_partial_write_failure_preserves_target_and_removes_temporary", "--nocapture"])
+            .env(CHILD_ROOT, &root.0).output().unwrap();
+        assert!(output.status.success(), "write-failure child failed: {}{}",
+            String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        assert_eq!(fs::read(root.0.join("state.json")).unwrap(), b"committed");
+        assert_directory_entries(&root.0, &[&root.0.join("state.json")]);
+    }
+
+    #[test]
+    fn atomic_replacement_accepts_long_and_non_utf8_names_with_default_permissions() {
+        use std::os::unix::ffi::OsStringExt;
+        use std::os::unix::fs::PermissionsExt;
+        let root = TestDir::new();
+        let reference = root.0.join("reference");
+        fs::write(&reference, b"same default mode").unwrap();
+        let paths = [root.0.join(format!("{}.json", "x".repeat(240))),
+            root.0.join(std::ffi::OsString::from_vec(b"state-\xff.json".to_vec()))];
+        for path in &paths {
+            write_atomic(path, b"complete").unwrap();
+            assert_eq!(fs::read(path).unwrap(), b"complete");
+            assert_eq!(fs::metadata(path).unwrap().permissions().mode(),
+                fs::metadata(&reference).unwrap().permissions().mode());
+        }
+        assert_directory_entries(&root.0, &[&reference, &paths[0], &paths[1]]);
+    }
+
+    #[test]
+    fn optional_json_only_treats_not_found_as_absence() {
+        let root = TestDir::new();
+        let path = root.0.join("state.json");
+        assert_eq!(read_json_optional::<serde_json::Value>(&path).unwrap(), None);
+        fs::write(&path, br#"{"status":"running"}"#).unwrap();
+        assert_eq!(read_json_optional::<serde_json::Value>(&path).unwrap(),
+            Some(serde_json::json!({"status": "running"})));
+        fs::write(&path, b"{truncated").unwrap();
+        let malformed = read_json_optional::<serde_json::Value>(&path).unwrap_err();
+        assert!(malformed.downcast_ref::<crate::errdefs::StoreReadError>().is_some());
+        assert_eq!(malformed.to_string(), format!("parse {}", path.display()));
+        let unreadable = read_json_optional::<serde_json::Value>(&root.0).unwrap_err();
+        assert!(unreadable.downcast_ref::<crate::errdefs::StoreReadError>().is_some());
+        let required = read_json::<serde_json::Value>(&root.0.join("missing")).unwrap_err();
+        assert!(required.downcast_ref::<crate::errdefs::StoreReadError>().is_some());
+    }
 
     #[test]
     fn rfc3339_roundtrip() {

@@ -145,8 +145,7 @@ fn signalfd() -> Result<RawFd> {
 }
 
 fn restart_wanted(c: &Container, code: i32, restarts: i64) -> bool {
-    let st: crate::container::State = util::read_json(&c.dir().join("state.json")).unwrap_or_default();
-    if st.stopping {
+    if c.state.stopping {
         return false;
     }
     match c.spec.restart_policy.as_str() {
@@ -190,8 +189,10 @@ pub fn supervise(id: &str, attach: Option<AttachIo>, result_fd: RawFd, wait_clie
         }
     };
     if ports != c.spec.ports {
-        c.spec.ports = ports;
-        c.save()?;
+        c = c.update_config(|current| {
+            current.spec.ports = ports;
+            Ok(())
+        })?;
     }
     let sock_path = attach_socket_path(&c);
     let _ = std::fs::remove_file(&sock_path);
@@ -225,7 +226,7 @@ pub fn supervise(id: &str, attach: Option<AttachIo>, result_fd: RawFd, wait_clie
     let mut restarts: i64 = c.state.restart_count;
     let mut backoff_ms = 100u64;
     loop {
-        let mut cur = Container::load(id)?;
+        let mut cur = c.current()?;
         let launched = match restore.take() {
             Some(dir) => runtime::restore(&mut cur, &dir),
             None => runtime::launch(&mut cur),
@@ -244,7 +245,9 @@ pub fn supervise(id: &str, attach: Option<AttachIo>, result_fd: RawFd, wait_clie
                 })?;
                 if cur.spec.auto_remove {
                     ops::record_exit(&cur.id, code);
-                    let _ = ops::remove_files(&cur);
+                    if let Err(error) = ops::remove_files(&cur) {
+                        eprintln!("remove container {} after failed start: {:#}", cur.id, error);
+                    }
                 }
                 report(result_fd, &format!("err {} {}", code, msg.replace('\n', "\\n")));
                 break;
@@ -294,20 +297,21 @@ pub fn supervise(id: &str, attach: Option<AttachIo>, result_fd: RawFd, wait_clie
                 libc::waitpid(p, &mut st, 0);
             }
         }
-        crate::ops::unmount_plugin_volumes(&Container::load(&cur.id).unwrap_or_else(|_| cur.clone()));
-        network::detach_remote(&Container::load(&cur.id).unwrap_or_else(|_| cur.clone()));
+        cur = cur.current()?;
+        crate::ops::unmount_plugin_volumes(&cur);
+        network::detach_remote(&cur);
         let oom = cgroup::oom_killed(&cur.id);
         if oom {
             crate::events::container("oom", &cur, &[]);
         }
-        if !Container::load(&cur.id).map(|c| c.state.stop_requested).unwrap_or(false) {
+        if !cur.state.stop_requested {
             crate::events::container("die", &cur, &[("exitCode", &code.to_string())]);
         }
         cgroup::remove(&cur.id);
         network::release_all(&cur);
         let finished = util::now_nanos();
-        let checkpointed = util::read_json::<crate::container::State>(&cur.dir().join("state.json")).map(|s| s.checkpointed).unwrap_or(false);
-        let code = if checkpointed { 0 } else { code };
+        cur = cur.current()?;
+        let code = if cur.state.checkpointed { 0 } else { code };
         let restart = restart_wanted(&cur, code, restarts);
         cur.update_state(|s| {
             s.status = if restart { "restarting".into() } else { "exited".into() };
@@ -320,8 +324,10 @@ pub fn supervise(id: &str, attach: Option<AttachIo>, result_fd: RawFd, wait_clie
         })?;
         if !restart && cur.spec.auto_remove {
             ops::record_exit(&cur.id, code);
-            let _ = ops::remove_files(&cur);
-            crate::events::container("destroy", &cur, &[]);
+            match ops::remove_files(&cur) {
+                Ok(()) => crate::events::container("destroy", &cur, &[]),
+                Err(error) => eprintln!("remove container {} after exit: {:#}", cur.id, error),
+            }
         }
         if result_fd >= 0 {
             report(result_fd, &format!("exit {}", code));
@@ -349,7 +355,7 @@ pub fn supervise(id: &str, attach: Option<AttachIo>, result_fd: RawFd, wait_clie
         }
         std::thread::sleep(std::time::Duration::from_millis(backoff_ms));
         backoff_ms = (backoff_ms * 2).min(60_000);
-        let st: crate::container::State = util::read_json(&cur.dir().join("state.json")).unwrap_or_default();
+        let st = cur.current()?.state;
         if st.stopping {
             cur.update_state(|s| s.status = "exited".into())?;
             break;

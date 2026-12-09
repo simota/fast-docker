@@ -2360,7 +2360,7 @@ impl Compose {
         let width = names.iter().map(|n| n.len()).max().unwrap_or(0);
         let lock = Arc::new(Mutex::new(()));
         let exits: Arc<Mutex<Vec<(String, String, i64)>>> = Arc::new(Mutex::new(Vec::new()));
-        let (tx, rx) = std::sync::mpsc::channel::<(String, String, i64)>();
+        let (tx, rx) = std::sync::mpsc::channel::<std::result::Result<(String, String, i64), String>>();
         for c in &ctrs {
             let ct = Container::load(&c.id)?;
             let short = short_name(&self.p.name, &c.name);
@@ -2371,15 +2371,16 @@ impl Compose {
             std::thread::spawn(move || {
                 let opts = logs_opts(true, None, false, None, None);
                 let _ = stream_logs(&ct, prefix, &opts, lock);
-                let code = ops_wait(&ct.id);
-                let _ = tx.send((short, svc, code));
+                let result = ops_wait(&ct).map(|code| (short, svc, code)).map_err(|e| format!("{:#}", e));
+                let _ = tx.send(result);
             });
         }
         drop(tx);
         let mut first: Option<(String, String, i64)> = None;
         let mut remaining = ctrs.len();
         while remaining > 0 {
-            let Ok((short, svc, code)) = rx.recv() else { break };
+            let message = rx.recv().map_err(|_| anyhow!("container wait worker exited without a result"))?;
+            let (short, svc, code) = message.map_err(|e| anyhow!("{}", e))?;
             remaining -= 1;
             {
                 let _g = lock.lock().unwrap();
@@ -2409,12 +2410,13 @@ impl Compose {
     }
 }
 
-fn ops_wait(id: &str) -> i64 {
+fn ops_wait(handle: &Container) -> Result<i64> {
     loop {
-        match Container::load(id) {
+        match handle.current() {
             Ok(c) if c.running() || c.state.status == "restarting" => std::thread::sleep(Duration::from_millis(100)),
-            Ok(c) => return c.state.exit_code as i64,
-            Err(_) => return 0,
+            Ok(c) => return Ok(c.state.exit_code as i64),
+            Err(e) if e.downcast_ref::<crate::errdefs::ContainerLookupError>().is_some() => return Ok(0),
+            Err(e) => return Err(e),
         }
     }
 }

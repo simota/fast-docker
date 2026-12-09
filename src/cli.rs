@@ -1484,39 +1484,47 @@ fn cmd_inspect(names: Vec<String>, fmt: Option<String>, kind: Option<String>, si
     let mut code = 0;
     for n in &names {
         let k = kind.as_deref().unwrap_or("");
-        let found: Option<Value> = (|| -> Option<Value> {
+        let found: Result<Option<Value>> = (|| -> Result<Option<Value>> {
             if k.is_empty() || k == "container" {
-                if let Ok(c) = container::find(n) {
-                    let mut v = inspect::container(&c);
-                    if size {
-                        inspect::add_size(&c, &mut v);
+                match container::find(n) {
+                    Ok(c) => {
+                        let mut v = inspect::container(&c);
+                        if size {
+                            inspect::add_size(&c, &mut v);
+                        }
+                        return Ok(Some(v));
                     }
-                    return Some(v);
+                    Err(e) if e.downcast_ref::<crate::errdefs::ContainerLookupError>().is_some() => {}
+                    Err(e) => return Err(e),
                 }
             }
             if k.is_empty() || k == "image" {
                 if let Ok(Some(id)) = image::resolve(n) {
                     if let Ok(img) = image::load(&id).map(|i| i.with_ref(n)) {
-                        return Some(inspect::image(&img));
+                        return Ok(Some(inspect::image(&img)));
                     }
                 }
             }
             if k.is_empty() || k == "network" {
                 if let Ok(nw) = network::find(n) {
-                    return Some(inspect::network(&nw));
+                    return Ok(Some(inspect::network(&nw)?));
                 }
             }
             if k.is_empty() || k == "volume" {
                 if let Some(v) = ops::list_volumes().into_iter().find(|v| &v.name == n) {
-                    return Some(inspect::volume(&v));
+                    return Ok(Some(inspect::volume(&v)));
                 }
             }
-            None
+            Ok(None)
         })();
         match found {
-            Some(v) => out.push(v),
-            None => {
+            Ok(Some(v)) => out.push(v),
+            Ok(None) => {
                 eprintln!("Error: No such object: {}", n);
+                code = 1;
+            }
+            Err(e) => {
+                eprintln!("Error: {:#}", e);
                 code = 1;
             }
         }
@@ -1661,7 +1669,7 @@ fn attach_socket(c: &Container, stdin: bool) -> Result<i32> {
         }
     }
     drop(raw);
-    let code = ops::wait_stopped(&c.id, std::time::Duration::from_millis(500)).map(|c| c.state.exit_code).unwrap_or(0);
+    let code = ops::wait_stopped(&c.id, std::time::Duration::from_millis(500))?.map(|c| c.state.exit_code).unwrap_or(0);
     Ok(code)
 }
 
@@ -1703,8 +1711,8 @@ fn cmd_images(quiet: bool, no_trunc: bool, digests: bool, filter: Vec<String>, f
     Ok(0)
 }
 
-fn containers_using(image_id: &str) -> Vec<Container> {
-    container::list_all().unwrap_or_default().into_iter().filter(|c| c.spec.image_id == image_id).collect()
+fn containers_using(image_id: &str) -> Result<Vec<Container>> {
+    Ok(container::list_all()?.into_iter().filter(|c| c.spec.image_id == image_id).collect())
 }
 
 fn cmd_rmi(names: Vec<String>, force: bool) -> Result<i32> {
@@ -1723,7 +1731,7 @@ fn cmd_rmi(names: Vec<String>, force: bool) -> Result<i32> {
             } else if img.tags.len() > 1 && !force {
                 bail!("conflict: unable to delete {} (must be forced) - image is referenced in multiple repositories", img.short_id());
             }
-            let users = containers_using(&id);
+            let users = containers_using(&id)?;
             if !users.is_empty() && !force {
                 let c = &users[0];
                 bail!(
@@ -1780,8 +1788,8 @@ pub fn version_json() -> Value {
     v
 }
 
-pub fn info_json() -> Value {
-    let all = container::list_all().unwrap_or_default();
+pub fn info_json() -> Result<Value> {
+    let all = container::list_all()?;
     let running = all.iter().filter(|c| c.running() && !c.state.paused).count();
     let paused = all.iter().filter(|c| c.running() && c.state.paused).count();
     let images = image::list().map(|l| l.len()).unwrap_or(0);
@@ -1863,7 +1871,7 @@ pub fn info_json() -> Value {
         v["BridgeNfIptables"] = json!(true);
         v["BridgeNfIp6tables"] = json!(true);
     }
-    v
+    Ok(v)
 }
 
 fn cmd_version(fmt: Option<String>) -> Result<i32> {
@@ -1891,7 +1899,7 @@ fn cmd_version(fmt: Option<String>) -> Result<i32> {
 }
 
 fn cmd_info(fmt: Option<String>) -> Result<i32> {
-    let v = info_json();
+    let v = info_json()?;
     if let Some(f) = fmt {
         println!("{}", format::Template::new(&f)?.render(&v)?);
         return Ok(0);
@@ -2500,8 +2508,8 @@ fn cmd_network(cmd: NetworkCmd) -> Result<i32> {
             let mut out = Vec::new();
             let mut code = 0;
             for n in names {
-                match network::find(&n) {
-                    Ok(nw) => out.push(inspect::network(&nw)),
+                match network::find(&n).and_then(|nw| inspect::network(&nw)) {
+                    Ok(value) => out.push(value),
                     Err(e) => {
                         eprintln!("Error response from daemon: {}", e);
                         code = 1;
@@ -2543,10 +2551,10 @@ fn cmd_volume(cmd: VolumeCmd) -> Result<i32> {
         }
         VolumeCmd::Ls { quiet, format: fmt, filter } => {
             let filter = filters::VolumeFilter::compile(filters::Filters::from_cli(&filter)?)?;
-            let used = std::cell::OnceCell::new();
+            let used = if filter.needs_used() { ops::volumes_in_use()? } else { Default::default() };
             let rows: Vec<Value> = ops::list_volumes()
                 .into_iter()
-                .filter(|v| filter.matches(v, |n| used.get_or_init(ops::volumes_in_use).contains(n)))
+                .filter(|v| filter.matches(v, |n| used.contains(n)))
                 .map(|v| json!({"Driver": v.driver, "Name": v.name, "Mountpoint": ops::volume_mountpoint(&v), "Scope": "local", "Labels": v.labels.iter().map(|(k, x)| format!("{}={}", k, x)).collect::<Vec<_>>().join(",")}))
                 .collect();
             if quiet {
@@ -2744,7 +2752,7 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
         Cmd::Version { format } => cmd_version(format),
         Cmd::Info { format } => cmd_info(format),
         Cmd::Wait { containers } => each(&containers, |c| {
-            println!("{}", ops::wait_exit(c));
+            println!("{}", ops::wait_exit(c)?);
             Ok(())
         }),
         Cmd::Update { memory, memory_swap, memory_reservation, cpus, cpu_shares, cpu_quota, cpu_period, cpuset_cpus, pids_limit, restart, containers } => {

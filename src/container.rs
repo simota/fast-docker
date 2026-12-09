@@ -202,6 +202,10 @@ pub struct Container {
     pub id: String,
     pub name: String,
     pub created: i128,
+    /// Distinguishes explicit re-creation of a deterministic ID from an old
+    /// handle. Empty only for records written before incarnation tokens.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub incarnation: String,
     pub spec: Spec,
     #[serde(skip)]
     pub state: State,
@@ -209,6 +213,39 @@ pub struct Container {
 
 pub fn containers_root() -> PathBuf {
     util::root().join("containers")
+}
+
+/// The lock inode must outlive removal and re-creation of the record. Never
+/// unlink these files: an existing waiter may still hold the old inode.
+fn container_lock(root: &Path, id: &str) -> Result<util::FileLock> {
+    if !index::path_safe(id) || id.starts_with('.') {
+        bail!("invalid container ID: {}", id);
+    }
+    util::lock_file(&root.join(".locks").join(id))
+}
+
+fn missing(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// Missing records are expected for stale index entries and interrupted
+/// creations. Every other read/parse failure must reach the caller.
+fn load_candidate(root: &Path, id: &str) -> Result<Option<Container>> {
+    match Container::load_in(root, id) {
+        Ok(c) => Ok(Some(c)),
+        Err(e) if missing(&e) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+fn sort_containers(containers: &mut [Container]) {
+    // Timestamp ties are possible. Directory iteration order is unspecified
+    // and differs between index directories and the full-store directory.
+    containers.sort_by(|a, b| b.created.cmp(&a.created).then_with(|| a.id.cmp(&b.id)));
+}
+
+fn precedes(a: &Container, b: &Container) -> bool {
+    a.created > b.created || (a.created == b.created && a.id < b.id)
 }
 
 impl Container {
@@ -245,16 +282,67 @@ impl Container {
         parts.join(" ")
     }
 
-    pub fn save(&self) -> Result<()> {
-        self.save_in(&containers_root())
+    pub fn create(&mut self) -> Result<()> {
+        self.create_in(&containers_root())
     }
 
-    /// Writes config.json under `root`. The name index entry is created
-    /// before the config, so a crash between the two leaves an extra (stale)
-    /// entry, which lookups ignore, never an unindexed container.
-    pub fn save_in(&self, root: &Path) -> Result<()> {
+    /// Explicitly creates a new incarnation. A directory left by an
+    /// interrupted creation is reusable only when it has no committed config.
+    pub fn create_in(&mut self, root: &Path) -> Result<()> {
+        let _lock = container_lock(root, &self.id)?;
         let dir = root.join(&self.id);
+        if util::read_json_optional::<Container>(&dir.join("config.json"))?.is_some() {
+            bail!("container {} already exists", self.id);
+        }
+        // A previous interrupted creation may have left state or runtime
+        // files. They must never become the state of this new incarnation.
+        crate::image::remove_tree(&dir)?;
         fs::create_dir_all(&dir)?;
+        self.incarnation = util::random_id();
+        self.write_config_in(root)
+    }
+
+    pub fn update_config(&self, f: impl FnOnce(&mut Container) -> Result<()>) -> Result<Container> {
+        self.update_config_in(&containers_root(), f)
+    }
+
+    /// Applies only the requested mutation to the latest committed record,
+    /// under the same stable lock as state updates and removal.
+    pub fn update_config_in(&self, root: &Path, f: impl FnOnce(&mut Container) -> Result<()>) -> Result<Container> {
+        let _lock = container_lock(root, &self.id)?;
+        let mut current = self.current_in(root)?;
+        f(&mut current)?;
+        self.check_incarnation(&current)?;
+        current.write_config_in(root)?;
+        Ok(current)
+    }
+
+    fn check_incarnation(&self, current: &Container) -> Result<()> {
+        if self.id != current.id || self.created != current.created || self.incarnation != current.incarnation {
+            bail!("container {} was replaced; reload the current container", self.id);
+        }
+        Ok(())
+    }
+
+    fn current_in(&self, root: &Path) -> Result<Container> {
+        let current = load_candidate(root, &self.id)?.ok_or_else(|| {
+            crate::errdefs::container_lookup_error(format!("No such container: {}", self.id))
+        })?;
+        self.check_incarnation(&current)?;
+        Ok(current)
+    }
+
+    /// Refreshes a handle without following a reused ID to a new incarnation.
+    /// This read does not reserve a lifecycle operation or acquire a lock.
+    pub fn current(&self) -> Result<Container> {
+        self.current_in(&containers_root())
+    }
+
+    /// Adds index entries before publishing config, so interruption leaves
+    /// only extra candidates, never a committed unindexed container. Caller
+    /// holds the stable container lock.
+    fn write_config_in(&self, root: &Path) -> Result<()> {
+        let dir = root.join(&self.id);
         crash_point(1)?;
         index::add(root, &self.name, &self.id)?;
         index::add_attrs(root, self)?;
@@ -271,7 +359,10 @@ impl Container {
     pub fn load_in(root: &Path, id: &str) -> Result<Container> {
         let dir = root.join(id);
         let mut c: Container = util::read_json(&dir.join("config.json"))?;
-        c.state = util::read_json(&dir.join("state.json")).unwrap_or_default();
+        if c.id != id {
+            return Err(crate::errdefs::StoreReadError(format!("container record ID {} does not match directory {}", c.id, dir.display())).into());
+        }
+        c.state = util::read_json_optional(&dir.join("state.json"))?.unwrap_or_default();
         if c.state.status.is_empty() {
             c.state.status = "created".into();
         }
@@ -347,9 +438,17 @@ impl Container {
     }
 
     pub fn update_state_in(&self, root: &Path, f: impl FnOnce(&mut State)) -> Result<State> {
+        let _lock = container_lock(root, &self.id)?;
         let dir = root.join(&self.id);
-        let _l = util::lock_file(&dir.join(".lock"))?;
-        let mut st: State = util::read_json(&dir.join("state.json")).unwrap_or_default();
+        let current: Container = util::read_json_optional(&dir.join("config.json"))?.ok_or_else(|| {
+            crate::errdefs::container_lookup_error(format!("No such container: {}", self.id))
+        })?;
+        self.check_incarnation(&current)?;
+        // A shim already running across an upgrade still uses this lock.
+        // The stable outer lock protects the parent directory's lifetime;
+        // take the legacy lock before reading the state it can change.
+        let _legacy_lock = util::lock_file(&dir.join(".lock"))?;
+        let mut st: State = util::read_json_optional(&dir.join("state.json"))?.unwrap_or_default();
         f(&mut st);
         let live = index::live_status(&st.status);
         if live {
@@ -425,8 +524,8 @@ pub fn list_all() -> Result<Vec<Container>> {
 }
 
 pub fn list_all_in(root: &Path) -> Result<Vec<Container>> {
-    let mut out = load_many(&dir_entries(root), |n| Container::load_in(root, n).ok());
-    out.sort_by_key(|c| std::cmp::Reverse(c.created));
+    let mut out = load_many(&dir_entries(root)?, |n| load_candidate(root, n))?;
+    sort_containers(&mut out);
     Ok(out)
 }
 
@@ -435,15 +534,13 @@ pub fn list_live() -> Result<Vec<Container>> {
 }
 
 pub fn list_live_in(root: &Path) -> Result<Vec<Container>> {
-    if !index::ensure_live(root) {
+    if !index::ensure_live(root)? {
         return Ok(list_all_in(root)?.into_iter().filter(Container::live).collect());
     }
-    let mut out: Vec<Container> = index::list(&index::live_dir(root))
-        .iter()
-        .filter_map(|id| Container::load_in(root, id).ok())
-        .filter(Container::live)
-        .collect();
-    out.sort_by_key(|c| std::cmp::Reverse(c.created));
+    let mut out = load_many(&index::list(&index::live_dir(root))?, |id| {
+        Ok(load_candidate(root, id)?.filter(Container::live))
+    })?;
+    sort_containers(&mut out);
     Ok(out)
 }
 
@@ -453,12 +550,12 @@ pub fn list_live_in(root: &Path) -> Result<Vec<Container>> {
 /// attribute index lists for the rarest pair.
 pub fn list_labeled_in(root: &Path, labels: &[(String, String)]) -> Result<Vec<Container>> {
     let has_all = |c: &Container| labels.iter().all(|(k, v)| c.spec.labels.get(k) == Some(v));
-    if labels.is_empty() || !index::ensure_attrs(root) {
+    if labels.is_empty() || !index::ensure_attrs(root)? {
         return Ok(list_all_in(root)?.into_iter().filter(has_all).collect());
     }
-    let candidates = labels.iter().map(|(k, v)| index::list(&index::attr_dir(root, index::LABEL, k, v))).min_by_key(Vec::len).unwrap_or_default();
-    let mut out = load_many(&candidates, |id| Container::load_in(root, id).ok().filter(|c| c.id == id && has_all(c)));
-    out.sort_by_key(|c| std::cmp::Reverse(c.created));
+    let candidates = labels.iter().map(|(k, v)| index::list(&index::attr_dir(root, index::LABEL, k, v))).collect::<Result<Vec<_>>>()?.into_iter().min_by_key(Vec::len).unwrap_or_default();
+    let mut out = load_many(&candidates, |id| Ok(load_candidate(root, id)?.filter(|c| c.id == id && has_all(c))))?;
+    sort_containers(&mut out);
     Ok(out)
 }
 
@@ -470,30 +567,43 @@ pub fn volume_users(name: &str) -> Result<Vec<Container>> {
 
 pub fn volume_users_in(root: &Path, name: &str) -> Result<Vec<Container>> {
     let uses = |c: &Container| c.spec.mounts.iter().any(|m| m.kind == "volume" && m.name == name);
-    if !index::ensure_attrs(root) {
+    if !index::ensure_attrs(root)? {
         return Ok(list_all_in(root)?.into_iter().filter(uses).collect());
     }
-    let candidates = index::list(&index::attr_dir(root, index::VOLUME, name, ""));
-    let mut out = load_many(&candidates, |id| Container::load_in(root, id).ok().filter(|c| c.id == id && uses(c)));
-    out.sort_by_key(|c| std::cmp::Reverse(c.created));
+    let candidates = index::list(&index::attr_dir(root, index::VOLUME, name, ""))?;
+    let mut out = load_many(&candidates, |id| Ok(load_candidate(root, id)?.filter(|c| c.id == id && uses(c))))?;
+    sort_containers(&mut out);
     Ok(out)
 }
 
-fn dir_entries(root: &Path) -> Vec<String> {
-    match fs::read_dir(root) {
-        Ok(rd) => rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect(),
-        Err(_) => Vec::new(),
+fn dir_entries(root: &Path) -> Result<Vec<String>> {
+    let rd = match fs::read_dir(root) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e.into()),
+    };
+    let mut names = Vec::new();
+    for entry in rd {
+        let entry = entry?;
+        let name = entry.file_name().into_string().map_err(|_| anyhow!("non-UTF-8 container directory in {}", root.display()))?;
+        if !name.starts_with('.') && entry.file_type()?.is_dir() {
+            names.push(name);
+        }
     }
+    Ok(names)
 }
 
-/// Applies `load` to every entry (dropping `None`s, keeping entry order),
+/// Applies `load` to every entry (dropping missing records, keeping entry
+/// order and propagating every other read failure),
 /// on several threads for large stores. The threads are joined before
 /// returning, so callers stay single-threaded.
-fn load_many(names: &[String], load_one: impl Fn(&str) -> Option<Container> + Sync) -> Vec<Container> {
+fn load_many(names: &[String], load_one: impl Fn(&str) -> Result<Option<Container>> + Sync) -> Result<Vec<Container>> {
     const PER_THREAD: usize = 256;
     const MAX_THREADS: usize = 8;
     let load_one = &load_one;
-    let load = move |part: &[String]| part.iter().filter_map(|n| load_one(n)).collect::<Vec<_>>();
+    let load = move |part: &[String]| {
+        part.iter().map(|n| load_one(n)).collect::<Result<Vec<_>>>().map(|v| v.into_iter().flatten().collect::<Vec<_>>())
+    };
     let cpus = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
     let threads = (names.len() / PER_THREAD).min(cpus).min(MAX_THREADS);
     if threads < 2 {
@@ -511,17 +621,17 @@ fn load_many(names: &[String], load_one: impl Fn(&str) -> Option<Container> + Sy
                 Err(_) => handles.push(Err(part)),
             }
         }
-        let mut out = load(first);
+        let mut out = load(first)?;
         for h in handles {
             match h {
                 Ok(h) => match h.join() {
-                    Ok(v) => out.extend(v),
+                    Ok(v) => out.extend(v?),
                     Err(p) => std::panic::resume_unwind(p),
                 },
-                Err(part) => out.extend(load(part)),
+                Err(part) => out.extend(load(part)?),
             }
         }
-        out
+        Ok(out)
     })
 }
 
@@ -538,22 +648,30 @@ pub fn find(name_or_id: &str) -> Result<Container> {
 /// Shorter prefixes list the containers directory (names only).
 pub fn find_in(root: &Path, name_or_id: &str) -> Result<Container> {
     let key = name_or_id.trim_start_matches('/');
-    if !index::path_safe(key) || !index::ensure(root) {
+    if !index::path_safe(key) || !index::ensure(root)? {
         return find_scan(root, name_or_id);
     }
     let mut exact: Option<Container> = None;
     let mut consider = |c: Container| {
-        if exact.as_ref().is_none_or(|e| c.created > e.created) {
+        if exact.as_ref().is_none_or(|e| precedes(&c, e)) {
             exact = Some(c);
         }
     };
-    if let Ok(c) = Container::load_in(root, key) {
+    // A reference is also allowed to be a name such as ".names.lock"; a
+    // regular file at that path is not an exact-ID directory. Indexed IDs,
+    // by contrast, must propagate structural errors such as ENOTDIR.
+    let exact_dir = match fs::metadata(root.join(key)) {
+        Ok(metadata) => metadata.is_dir(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(e) => return Err(e.into()),
+    };
+    if let Some(c) = if exact_dir { load_candidate(root, key)? } else { None } {
         if c.id == key {
             consider(c);
         }
     }
-    for id in index::list(&index::name_dir(root, key)) {
-        if let Ok(c) = Container::load_in(root, &id) {
+    for id in index::list(&index::name_dir(root, key))? {
+        if let Some(c) = load_candidate(root, &id)? {
             if c.name == key {
                 consider(c);
             }
@@ -563,12 +681,12 @@ pub fn find_in(root: &Path, name_or_id: &str) -> Result<Container> {
         return Ok(c);
     }
     let candidates = match index::shard(key) {
-        Some(sh) => index::list(&index::prefix_dir(root, sh)),
-        None => index::list(root),
+        Some(sh) => index::list(&index::prefix_dir(root, sh))?,
+        None => dir_entries(root)?,
     };
     let mut matches: Vec<Container> = Vec::new();
     for id in candidates.iter().filter(|id| id.starts_with(key)) {
-        if let Ok(c) = Container::load_in(root, id) {
+        if let Some(c) = load_candidate(root, id)? {
             if c.id.starts_with(key) {
                 matches.push(c);
             }
@@ -576,8 +694,8 @@ pub fn find_in(root: &Path, name_or_id: &str) -> Result<Container> {
     }
     match matches.len() {
         1 => Ok(matches.pop().unwrap()),
-        0 => bail!("No such container: {}", name_or_id),
-        _ => Err(anyhow!("multiple containers match prefix {}", name_or_id)),
+        0 => Err(crate::errdefs::container_lookup_error(format!("No such container: {}", name_or_id))),
+        _ => Err(crate::errdefs::container_lookup_error(format!("multiple containers match prefix {}", name_or_id))),
     }
 }
 
@@ -595,8 +713,8 @@ pub fn find_among(all: &[Container], name_or_id: &str) -> Result<Container> {
     let matches: Vec<&Container> = all.iter().filter(|c| c.id.starts_with(key)).collect();
     match matches.len() {
         1 => Ok(matches[0].clone()),
-        0 => bail!("No such container: {}", name_or_id),
-        _ => Err(anyhow!("multiple containers match prefix {}", name_or_id)),
+        0 => Err(crate::errdefs::container_lookup_error(format!("No such container: {}", name_or_id))),
+        _ => Err(crate::errdefs::container_lookup_error(format!("multiple containers match prefix {}", name_or_id))),
     }
 }
 
@@ -606,6 +724,24 @@ pub fn remove_dir(c: &Container) -> Result<()> {
 }
 
 pub fn remove_dir_in(root: &Path, c: &Container) -> Result<()> {
+    remove_with_in(root, c, |_| Ok(()))
+}
+
+/// Validates the handle and keeps removal serialized with all metadata
+/// writers while the caller releases resources belonging to this record.
+pub fn remove_with(c: &Container, before: impl FnOnce(&Container) -> Result<()>) -> Result<()> {
+    remove_with_in(&containers_root(), c, before)
+}
+
+pub fn remove_with_in(root: &Path, handle: &Container, before: impl FnOnce(&Container) -> Result<()>) -> Result<()> {
+    let _lock = container_lock(root, &handle.id)?;
+    let dir = root.join(&handle.id);
+    let Some(config) = util::read_json_optional::<Container>(&dir.join("config.json"))? else { return Ok(()) };
+    handle.check_incarnation(&config)?;
+    let _legacy_lock = util::lock_file(&dir.join(".lock"))?;
+    let current = handle.current_in(root)?;
+    before(&current)?;
+    let c = &current;
     crate::image::remove_tree(&root.join(&c.id))?;
     crash_point(1)?;
     index::remove(root, &c.name, &c.id);
@@ -692,9 +828,9 @@ fn crash_point(_: u32) -> Result<()> {
 /// mounts (both never change after create); once `r1` exists, `r/<id>` for every container
 /// whose state.json says "running" or "restarting" (`update_state` adds it
 /// before writing such a status and removes it after writing another one,
-/// under the container lock). Entries may be
+/// under the stable container lock). Entries may be
 /// stale (renamed or removed containers): readers load config.json and
-/// check. `save_in` adds entries before writing config.json, entries are
+/// check. `write_config_in` adds entries before writing config.json, entries are
 /// removed only after the container directory is gone, and the marker is
 /// written only after every existing container was indexed. Only writers
 /// that maintain the index (this version of fdock onwards) may change the
@@ -741,19 +877,20 @@ pub mod index {
         }
     }
 
-    pub fn ensure_live(root: &Path) -> bool {
-        if dir(root).join(LIVE_MARKER).exists() {
-            return true;
+    pub fn ensure_live(root: &Path) -> Result<bool> {
+        if marker_present(&dir(root).join(LIVE_MARKER))? {
+            return Ok(true);
         }
-        let Ok(rd) = fs::read_dir(root) else { return false };
-        for e in rd.flatten() {
-            let id = e.file_name().to_string_lossy().into_owned();
-            let st: State = util::read_json(&root.join(&id).join("state.json")).unwrap_or_default();
+        for id in dir_entries(root)? {
+            // Only committed records are part of migration. Missing config
+            // is normal for metadata directories and interrupted creation.
+            let Some(_) = util::read_json_optional::<Container>(&root.join(&id).join("config.json"))? else { continue };
+            let st: State = util::read_json_optional(&root.join(&id).join("state.json"))?.unwrap_or_default();
             if live_status(&st.status) && add_live(root, &id).is_err() {
-                return false;
+                return Ok(false);
             }
         }
-        fs::create_dir_all(dir(root)).is_ok() && util::write_atomic(&dir(root).join(LIVE_MARKER), b"").is_ok()
+        Ok(fs::create_dir_all(dir(root)).is_ok() && util::write_atomic(&dir(root).join(LIVE_MARKER), b"").is_ok())
     }
 
     /// Strings usable as one directory entry. Other names (only possible in
@@ -861,43 +998,56 @@ pub mod index {
 
     /// Indexes every existing container by attribute once per store (after
     /// [`ensure`]). False if that could not be completed (callers then scan).
-    pub fn ensure_attrs(root: &Path) -> bool {
-        if dir(root).join(ATTR_MARKER).exists() {
-            return true;
+    pub fn ensure_attrs(root: &Path) -> Result<bool> {
+        if marker_present(&dir(root).join(ATTR_MARKER))? {
+            return Ok(true);
         }
-        if !ensure(root) {
-            return false;
+        if !ensure(root)? {
+            return Ok(false);
         }
-        let Ok(all) = list_all_in(root) else { return false };
+        let all = list_all_in(root)?;
         for c in &all {
             if !path_safe(&c.id) || add_attrs(root, c).is_err() {
-                return false;
+                return Ok(false);
             }
         }
-        util::write_atomic(&dir(root).join(ATTR_MARKER), b"").is_ok()
+        Ok(util::write_atomic(&dir(root).join(ATTR_MARKER), b"").is_ok())
     }
 
     /// Entry names of a directory (unvalidated).
-    pub fn list(d: &Path) -> Vec<String> {
-        match fs::read_dir(d) {
-            Ok(rd) => rd.flatten().filter_map(|e| e.file_name().into_string().ok()).collect(),
-            Err(_) => Vec::new(),
+    pub fn list(d: &Path) -> Result<Vec<String>> {
+        let rd = match fs::read_dir(d) {
+            Ok(rd) => rd,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(e.into()),
+        };
+        rd.map(|entry| {
+            entry?.file_name().into_string().map_err(|_| anyhow!("non-UTF-8 index entry in {}", d.display()))
+        }).collect()
+    }
+
+    fn marker_present(path: &Path) -> Result<bool> {
+        match fs::metadata(path) {
+            Ok(m) if m.is_file() => Ok(true),
+            Ok(_) => Err(crate::errdefs::StoreReadError(format!("invalid index marker {}", path.display())).into()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e.into()),
         }
     }
 
     /// Indexes every existing container once per store. False if the index
     /// could not be completed (callers then scan).
-    pub fn ensure(root: &Path) -> bool {
-        if dir(root).join(MARKER).exists() {
-            return true;
+    pub fn ensure(root: &Path) -> Result<bool> {
+        if marker_present(&dir(root).join(MARKER))? {
+            return Ok(true);
         }
-        let Ok(all) = list_all_in(root) else { return false };
+        let all = list_all_in(root)?;
         for c in &all {
             if add(root, &c.name, &c.id).is_err() {
-                return false;
+                return Ok(false);
             }
         }
-        fs::create_dir_all(dir(root)).is_ok() && util::write_atomic(&dir(root).join(MARKER), b"").is_ok()
+        Ok(fs::create_dir_all(dir(root)).is_ok() && util::write_atomic(&dir(root).join(MARKER), b"").is_ok())
     }
 }
 
@@ -921,13 +1071,13 @@ pub fn name_holder(name: &str) -> Result<Option<Container>> {
 }
 
 pub fn name_holder_in(root: &Path, name: &str) -> Result<Option<Container>> {
-    if !index::path_safe(name) || !index::ensure(root) {
+    if !index::path_safe(name) || !index::ensure(root)? {
         return Ok(list_all_in(root)?.into_iter().find(|c| c.name == name));
     }
     let mut best: Option<Container> = None;
-    for id in index::list(&index::name_dir(root, name)) {
-        if let Ok(c) = Container::load_in(root, &id) {
-            if c.name == name && best.as_ref().is_none_or(|b| c.created > b.created) {
+    for id in index::list(&index::name_dir(root, name))? {
+        if let Some(c) = load_candidate(root, &id)? {
+            if c.name == name && best.as_ref().is_none_or(|b| precedes(&c, b)) {
                 best = Some(c);
             }
         }
@@ -939,14 +1089,11 @@ pub fn name_holder_in(root: &Path, name: &str) -> Result<Option<Container>> {
 /// leases: running, or created and not yet started. Loads only that
 /// container (same answer as searching `list_all` for it, by I1: a
 /// container's directory is named after its ID).
-pub fn holds_leases(id: &str) -> bool {
+pub fn holds_leases(id: &str) -> Result<bool> {
     if !index::path_safe(id) {
-        return false;
+        return Ok(false);
     }
-    match Container::load(id) {
-        Ok(c) => c.id == id && (c.is_alive() || c.state.status == "created"),
-        Err(_) => false,
-    }
+    Ok(load_candidate(&containers_root(), id)?.is_some_and(|c| c.id == id && (c.is_alive() || c.state.status == "created")))
 }
 
 pub fn generate_name() -> String {
@@ -1017,11 +1164,12 @@ mod lookup_tests {
         NameAsId { target: usize, len: usize, seed: u64 },
         /// `ops::rename`: save with the new name; old entries stay (stale).
         Rename { target: usize, name: usize },
-        /// A writer saving an older snapshot (`update`/`network connect` racing a rename).
+        /// A mutation requested through an older handle. It must preserve newer
+        /// unrelated fields, or fail if that incarnation was removed.
         StaleSave { snapshot: usize },
         /// `remove_dir` with the given (possibly stale) copy.
         Remove { snapshot: usize },
-        /// Crash inside `save_in` after step 1 or 2.
+        /// Crash inside config publication after step 1 or 2.
         CrashSave { name: usize, prefix: usize, seed: u64, existing: Option<usize>, step: u32 },
         /// Crash inside `remove_dir` after its first step.
         CrashRemove { snapshot: usize },
@@ -1142,10 +1290,18 @@ mod lookup_tests {
         fn pick(&self, i: usize) -> Option<String> {
             (!self.ids.is_empty()).then(|| self.ids[i % self.ids.len()].clone())
         }
-        fn save(&mut self, c: Container) {
-            c.save_in(&self.root).unwrap();
-            self.ids.push(c.id.clone());
-            self.snapshots.push(c);
+        fn create(&mut self, mut c: Container) {
+            let before = fs::read(self.root.join(&c.id).join("config.json")).ok();
+            match c.create_in(&self.root) {
+                Ok(()) => {
+                    self.ids.push(c.id.clone());
+                    self.snapshots.push(c);
+                }
+                Err(e) => {
+                    assert!(before.is_some(), "unexpected create error: {e:#}");
+                    assert_eq!(fs::read(self.root.join(&c.id).join("config.json")).ok(), before);
+                }
+            }
         }
         fn apply(&mut self, op: &Op) {
             match op.clone() {
@@ -1161,7 +1317,7 @@ mod lookup_tests {
                 }
                 Op::Create { name, prefix, seed } => {
                     let c = self.container(hex_id(ID_PREFIXES[prefix], seed), NAMES[name].into());
-                    self.save(c);
+                    self.create(c);
                 }
                 Op::LegacyNoLabels { name, prefix, seed } => {
                     if !self.indexed || self.labels_indexed {
@@ -1211,54 +1367,88 @@ mod lookup_tests {
                         let name = t[..len.min(t.len())].to_string();
                         if index::path_safe(&name) {
                             let c = self.container(hex_id("", seed), name);
-                            self.save(c);
+                            self.create(c);
                         }
                     }
                 }
                 Op::Rename { target, name } => {
                     if let Some(id) = self.pick(target) {
-                        if let Ok(mut c) = Container::load_in(&self.root, &id) {
-                            c.name = NAMES[name].into();
-                            self.save(c);
+                        if let Ok(c) = Container::load_in(&self.root, &id) {
+                            let changed = c.update_config_in(&self.root, |cur| { cur.name = NAMES[name].into(); Ok(()) }).unwrap();
+                            self.snapshots.push(changed);
                         }
                     }
                 }
                 Op::StaleSave { snapshot } => {
                     if !self.snapshots.is_empty() {
                         let c = self.snapshots[snapshot % self.snapshots.len()].clone();
-                        self.save(c);
+                        let before = fs::read(self.root.join(&c.id).join("config.json")).ok();
+                        let current = load_candidate(&self.root, &c.id).unwrap();
+                        let same = current.as_ref().is_some_and(|cur| c.id == cur.id && c.created == cur.created && c.incarnation == cur.incarnation);
+                        let result = c.update_config_in(&self.root, |cur| { cur.spec.memory += 1; Ok(()) });
+                        assert_eq!(result.is_ok(), same);
+                        if let Ok(changed) = result {
+                            let previous = current.unwrap();
+                            assert_eq!(changed.name, previous.name);
+                            assert_eq!(changed.spec.memory, previous.spec.memory + 1);
+                            self.snapshots.push(changed);
+                        } else {
+                            assert_eq!(fs::read(self.root.join(&c.id).join("config.json")).ok(), before);
+                        }
                     }
                 }
                 Op::Remove { snapshot } => {
                     if !self.snapshots.is_empty() {
                         let c = self.snapshots[snapshot % self.snapshots.len()].clone();
-                        remove_dir_in(&self.root, &c).unwrap();
+                        let before = fs::read(self.root.join(&c.id).join("config.json")).ok();
+                        let current = load_candidate(&self.root, &c.id).unwrap();
+                        let replaced = current.as_ref().is_some_and(|cur| c.id != cur.id || c.created != cur.created || c.incarnation != cur.incarnation);
+                        assert_eq!(remove_dir_in(&self.root, &c).is_err(), replaced);
+                        if replaced {
+                            assert_eq!(fs::read(self.root.join(&c.id).join("config.json")).ok(), before);
+                        }
                     }
                 }
                 Op::CrashSave { name, prefix, seed, existing, step } => {
-                    let c = match existing.and_then(|i| self.pick(i)).and_then(|id| Container::load_in(&self.root, &id).ok()) {
-                        Some(mut c) => {
-                            c.name = NAMES[name].into();
-                            c
-                        }
-                        None => self.container(hex_id(ID_PREFIXES[prefix], seed), NAMES[name].into()),
-                    };
+                    let current = existing.and_then(|i| self.pick(i)).and_then(|id| Container::load_in(&self.root, &id).ok());
                     CRASH_AFTER.with(|x| x.set(Some(step)));
-                    assert!(c.save_in(&self.root).is_err());
-                    self.ids.push(c.id);
+                    let id = if let Some(c) = current {
+                        assert!(c.update_config_in(&self.root, |cur| { cur.name = NAMES[name].into(); Ok(()) }).is_err());
+                        c.id
+                    } else {
+                        let mut c = self.container(hex_id(ID_PREFIXES[prefix], seed), NAMES[name].into());
+                        assert!(c.create_in(&self.root).is_err());
+                        c.id
+                    };
+                    CRASH_AFTER.with(|x| x.set(None));
+                    self.ids.push(id);
                 }
                 Op::CrashRemove { snapshot } => {
                     if !self.snapshots.is_empty() {
                         let c = self.snapshots[snapshot % self.snapshots.len()].clone();
+                        let present = self.root.join(&c.id).join("config.json").try_exists().unwrap();
                         CRASH_AFTER.with(|x| x.set(Some(1)));
-                        assert!(remove_dir_in(&self.root, &c).is_err());
+                        let result = remove_dir_in(&self.root, &c);
+                        CRASH_AFTER.with(|x| x.set(None));
+                        // Missing records have an idempotent successful
+                        // removal. Every present record must instead reject
+                        // a stale handle or reach the injected failure.
+                        assert_eq!(result.is_err(), present, "crash removal of {}: {result:?}", c.id);
                     }
                 }
                 Op::Junk { kind } => {
                     let _ = match kind {
                         0 => fs::write(self.root.join(".names.lock"), b""),
                         1 => fs::create_dir_all(self.root.join("abcjunk")),
-                        2 => fs::create_dir_all(self.root.join("abc0bad")).and_then(|_| fs::write(self.root.join("abc0bad/config.json"), b"{not json")),
+                        2 => {
+                            fs::create_dir_all(self.root.join("abc0bad")).unwrap();
+                            fs::write(self.root.join("abc0bad/config.json"), b"{not json").unwrap();
+                            assert!(list_all_in(&self.root).is_err());
+                            assert!(find_in(&self.root, "abc0bad").is_err());
+                            // A corrupt record is an error, not another empty
+                            // junk directory. Exercise recovery explicitly.
+                            fs::remove_dir_all(self.root.join("abc0bad"))
+                        },
                         _ => fs::write(self.root.join("abfile"), b"x"),
                     };
                 }
@@ -1358,8 +1548,8 @@ mod lookup_tests {
         let my_start = util::process_start_time(me).unwrap();
         // Enough containers for the threaded loader; every state kind repeats.
         for i in 0..1100u64 {
-            let c = Container { id: hex_id("", 2 * i + 1), name: format!("c{}", i), created: (i as i128 * 7919) % 1000, ..Default::default() };
-            c.save_in(&root).unwrap();
+            let mut c = Container { id: hex_id("", 2 * i + 1), name: format!("c{}", i), created: (i as i128 * 7919) % 1000, ..Default::default() };
+            c.create_in(&root).unwrap();
             let mut st = State::default();
             match i % 7 {
                 0 => {
@@ -1399,11 +1589,10 @@ mod lookup_tests {
         let root = dir.join("containers");
         let mut c = Container { id: hex_id("abc", 9), name: "web".into(), created: 1, ..Default::default() };
         let g0 = generation_in(&root);
-        c.save_in(&root).unwrap();
+        c.create_in(&root).unwrap();
         let g1 = generation_in(&root);
         assert!(!g1.is_empty() && g1 != g0);
-        c.name = "web2".into();
-        c.save_in(&root).unwrap();
+        c = c.update_config_in(&root, |cur| { cur.name = "web2".into(); Ok(()) }).unwrap();
         let g2 = generation_in(&root);
         assert_ne!(g2, g1);
         remove_dir_in(&root, &c).unwrap();
@@ -1417,8 +1606,8 @@ mod lookup_tests {
     fn index_entries_follow_the_layout() {
         let dir = std::env::temp_dir().join(format!("fdock-lookup-layout-{}", util::random_id()));
         let root = dir.join("containers");
-        let c = Container { id: hex_id("abc", 7), name: "web".into(), created: 1, ..Default::default() };
-        c.save_in(&root).unwrap();
+        let mut c = Container { id: hex_id("abc", 7), name: "web".into(), created: 1, ..Default::default() };
+        c.create_in(&root).unwrap();
         assert!(root.join(".idx/n/web").join(&c.id).exists());
         assert!(root.join(".idx/p/abc").join(&c.id).exists());
         remove_dir_in(&root, &c).unwrap();
@@ -1516,21 +1705,25 @@ mod live_tests {
                 return None;
             }
             let id = &self.ids[i % self.ids.len()];
-            Some(Container { id: id.clone(), ..Default::default() })
+            util::read_json_optional(&self.root.join(id).join("config.json")).unwrap()
         }
         fn apply(&mut self, op: &Op) {
             match op.clone() {
                 Op::Create { seed } => {
                     self.clock += 1;
                     let id = format!("{:064x}", (seed as u128) << 64 | self.clock as u128);
-                    let c = Container { id: id.clone(), name: format!("c{}", self.clock), created: self.clock, ..Default::default() };
-                    c.save_in(&self.root).unwrap();
+                    let mut c = Container { id: id.clone(), name: format!("c{}", self.clock), created: self.clock, ..Default::default() };
+                    c.create_in(&self.root).unwrap();
                     self.ids.push(id);
                 }
                 Op::SetState { target, status, task, monitor } => {
                     if let Some(c) = self.pick(target) {
                         if self.root.join(&c.id).exists() {
-                            c.update_state_in(&self.root, |s| apply_proc(s, status, task, monitor)).unwrap();
+                            let state_path = self.root.join(&c.id).join("state.json");
+                            let before = fs::read(&state_path).ok();
+                            let corrupt = before.as_ref().is_some_and(|b| serde_json::from_slice::<State>(b).is_err());
+                            assert_eq!(c.update_state_in(&self.root, |s| apply_proc(s, status, task, monitor)).is_err(), corrupt);
+                            if corrupt { assert_eq!(fs::read(&state_path).ok(), before); }
                         }
                     }
                 }
@@ -1555,35 +1748,47 @@ mod live_tests {
                 Op::LegacyCorrupt { target } => {
                     if let (false, Some(c)) = (self.indexed, self.pick(target)) {
                         if self.root.join(&c.id).exists() {
-                            fs::write(self.root.join(&c.id).join("state.json"), b"{\"status\":\"running\"").unwrap();
+                            let path = self.root.join(&c.id).join("state.json");
+                            let broken = b"{\"status\":\"running\"";
+                            fs::write(&path, broken).unwrap();
+                            assert!(Container::load_in(&self.root, &c.id).is_err());
+                            assert!(c.update_state_in(&self.root, |_| {}).is_err());
+                            assert_eq!(fs::read(&path).unwrap(), broken);
                         }
                     }
                 }
                 Op::Remove { target } => {
                     if let Some(c) = self.pick(target) {
-                        remove_dir_in(&self.root, &c).unwrap();
+                        let corrupt = Container::load_in(&self.root, &c.id).is_err();
+                        assert_eq!(remove_dir_in(&self.root, &c).is_err(), corrupt);
                     }
                 }
                 Op::CrashRemove { target } => {
                     if let Some(c) = self.pick(target) {
                         CRASH_AFTER.with(|x| x.set(Some(1)));
-                        let _ = remove_dir_in(&self.root, &c);
+                        let result = remove_dir_in(&self.root, &c);
                         CRASH_AFTER.with(|x| x.set(None));
+                        // pick() read a committed config in this serial
+                        // model, so success cannot be an idempotent miss.
+                        assert!(result.is_err(), "crash removal unexpectedly succeeded for {}", c.id);
                     }
                 }
                 Op::Junk { kind } => {
                     let _ = match kind {
                         0 => fs::write(self.root.join(".names.lock"), b""),
                         1 => fs::create_dir_all(self.root.join("junkdir")),
-                        _ => fs::create_dir_all(self.root.join("badcfg")).and_then(|_| {
-                            fs::write(self.root.join("badcfg/config.json"), b"{not json")?;
-                            fs::write(self.root.join("badcfg/state.json"), br#"{"status":"running"}"#)
-                        }),
+                        _ => {
+                            fs::create_dir_all(self.root.join("badcfg")).unwrap();
+                            fs::write(self.root.join("badcfg/config.json"), b"{not json").unwrap();
+                            fs::write(self.root.join("badcfg/state.json"), br#"{"status":"running"}"#).unwrap();
+                            assert!(list_all_in(&self.root).is_err());
+                            assert!(Container::load_in(&self.root, "badcfg").is_err());
+                            fs::remove_dir_all(self.root.join("badcfg"))
+                        },
                     };
                 }
                 Op::List => {
-                    self.indexed = true;
-                    let _ = list_live_in(&self.root);
+                    self.indexed = list_live_in(&self.root).is_ok();
                 }
             }
         }
@@ -1607,8 +1812,13 @@ mod live_tests {
                     prop_assert_eq!(ids(list_live_in(&w.root).unwrap()), ids(want), "after {:?}", op);
                 }
             }
-            let want: Vec<Container> = list_all_in(&w.root).unwrap().into_iter().filter(Container::live).collect();
-            prop_assert_eq!(ids(list_live_in(&w.root).unwrap()), ids(want), "at end");
+            let want = list_all_in(&w.root).map(|all| ids(all.into_iter().filter(Container::live).collect()));
+            let actual = list_live_in(&w.root).map(ids);
+            match (actual, want) {
+                (Ok(actual), Ok(want)) => prop_assert_eq!(actual, want, "at end"),
+                (Err(_), Err(_)) => (), // Both reject a corrupt committed record.
+                (actual, want) => prop_assert!(false, "different failure behavior: actual={actual:?}, expected={want:?}"),
+            }
             let _ = fs::remove_dir_all(&dir);
         }
     }
@@ -1617,8 +1827,8 @@ mod live_tests {
     fn live_entries_follow_the_layout() {
         let dir = std::env::temp_dir().join(format!("fdock-live-layout-{}", util::random_id()));
         let root = dir.join("containers");
-        let c = Container { id: format!("{:064x}", 7), name: "web".into(), created: 1, ..Default::default() };
-        c.save_in(&root).unwrap();
+        let mut c = Container { id: format!("{:064x}", 7), name: "web".into(), created: 1, ..Default::default() };
+        c.create_in(&root).unwrap();
         let entry = root.join(".idx/r").join(&c.id);
         c.update_state_in(&root, |s| s.status = "running".into()).unwrap();
         assert!(entry.exists());
@@ -1630,5 +1840,445 @@ mod live_tests {
         remove_dir_in(&root, &c).unwrap();
         assert!(!entry.exists());
         let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod store_tests {
+    use super::*;
+    use std::sync::{mpsc, Arc, Barrier};
+    use std::time::Duration;
+
+    struct Store(PathBuf);
+
+    impl Store {
+        fn new() -> Self {
+            let root = std::env::temp_dir().join(format!("fdock-store-{}", util::random_id()));
+            fs::create_dir_all(&root).unwrap();
+            Self(root)
+        }
+
+        fn create(&self) -> Container {
+            let mut c = Container {
+                id: format!("{:064x}", 7),
+                name: "web".into(),
+                created: 42,
+                ..Default::default()
+            };
+            c.spec.labels.insert("project".into(), "example".into());
+            c.spec.mounts.push(Mount { kind: "volume".into(), name: "data".into(), ..Default::default() });
+            c.create_in(&self.0).unwrap();
+            c
+        }
+    }
+
+    impl Drop for Store {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn parallel_mutations_keep_every_successful_change() {
+        let store = Store::new();
+        let c = store.create();
+        let start = Arc::new(Barrier::new(17));
+        std::thread::scope(|scope| {
+            for i in 0..16 {
+                let start = start.clone();
+                let c = &c;
+                let root = &store.0;
+                scope.spawn(move || {
+                    start.wait();
+                    // All requests use the same old handle, as concurrent
+                    // API requests do. Each patch reads the latest config.
+                    c.update_config_in(root, |current| {
+                        current.spec.memory += 1;
+                        current.spec.env.push(format!("PATCH_{i}=1"));
+                        Ok(())
+                    }).unwrap();
+                    c.update_state_in(root, |state| state.health_failing += 1).unwrap();
+                });
+            }
+            start.wait();
+            c.update_config_in(&store.0, |current| { current.name = "renamed".into(); Ok(()) }).unwrap();
+        });
+        let current = Container::load_in(&store.0, &c.id).unwrap();
+        assert_eq!(current.name, "renamed");
+        assert_eq!(current.spec.memory, 16);
+        assert_eq!(current.spec.env.len(), 16);
+        assert_eq!(current.state.health_failing, 16);
+        assert_eq!(find_in(&store.0, "renamed").unwrap().id, c.id);
+        assert!(name_holder_in(&store.0, "web").unwrap().is_none());
+        assert_eq!(list_labeled_in(&store.0, &[("project".into(), "example".into())]).unwrap().len(), 1);
+        assert_eq!(volume_users_in(&store.0, "data").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn removal_waits_for_metadata_transactions_and_old_handles_stay_dead() {
+        for update_state in [false, true] {
+            let store = Store::new();
+            let c = store.create();
+            let (entered_tx, entered_rx) = mpsc::channel();
+            let (release_tx, release_rx) = mpsc::channel();
+            let (removing_tx, removing_rx) = mpsc::channel();
+            let (removed_tx, removed_rx) = mpsc::channel();
+            std::thread::scope(|scope| {
+                let c = &c;
+                let root = &store.0;
+                scope.spawn(move || {
+                    let hold = || {
+                        entered_tx.send(()).unwrap();
+                        release_rx.recv().unwrap();
+                    };
+                    if update_state {
+                        c.update_state_in(root, |state| {
+                            state.health_failing = 123;
+                            hold();
+                        }).unwrap();
+                    } else {
+                        c.update_config_in(root, |cur| {
+                            cur.spec.memory = 123;
+                            hold();
+                            Ok(())
+                        }).unwrap();
+                    }
+                });
+                entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                scope.spawn(move || {
+                    removing_tx.send(()).unwrap();
+                    let result = remove_with_in(root, c, |current| {
+                        let observed = if update_state { current.state.health_failing } else { current.spec.memory };
+                        assert_eq!(observed, 123);
+                        Ok(())
+                    });
+                    removed_tx.send(result).unwrap();
+                });
+                removing_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                let premature = removed_rx.recv_timeout(Duration::from_millis(100));
+                // Always release the writer before asserting; a broken lock
+                // must fail the test rather than deadlock during scope join.
+                release_tx.send(()).unwrap();
+                assert!(matches!(premature, Err(mpsc::RecvTimeoutError::Timeout)));
+                removed_rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+            });
+            assert!(!store.0.join(&c.id).exists());
+            assert!(c.update_config_in(&store.0, |_| Ok(())).is_err());
+            assert!(c.update_state_in(&store.0, |_| {}).is_err());
+            assert!(!store.0.join(&c.id).exists());
+            assert!(find_in(&store.0, "web").is_err());
+            assert!(list_all_in(&store.0).unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn state_and_removal_obey_the_stable_lock_before_legacy_locking() {
+        for remove in [false, true] {
+            let store = Store::new();
+            let c = store.create();
+            let held = container_lock(&store.0, &c.id).unwrap();
+            let (ready_tx, ready_rx) = mpsc::channel();
+            let (done_tx, done_rx) = mpsc::channel();
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    ready_tx.send(()).unwrap();
+                    let result = if remove {
+                        remove_dir_in(&store.0, &c)
+                    } else {
+                        c.update_state_in(&store.0, |s| s.restart_count += 1).map(|_| ())
+                    };
+                    done_tx.send(result).unwrap();
+                });
+                ready_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                let premature = done_rx.recv_timeout(Duration::from_millis(100));
+                drop(held);
+                assert!(matches!(premature, Err(mpsc::RecvTimeoutError::Timeout)));
+                done_rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+            });
+        }
+    }
+
+    #[test]
+    fn an_existing_legacy_shim_and_new_state_writer_keep_both_changes() {
+        let store = Store::new();
+        let c = store.create();
+        c.update_state_in(&store.0, |s| {
+            s.status = "running".into();
+            s.pid = std::process::id() as i32;
+            s.pid_start = util::process_start_time(s.pid).unwrap();
+        }).unwrap();
+        list_live_in(&store.0).unwrap();
+        let (legacy_ready_tx, legacy_ready_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let (new_ready_tx, new_ready_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        std::thread::scope(|scope| {
+            let dir = store.0.join(&c.id);
+            scope.spawn(move || {
+                // Reproduce the pre-upgrade shim's lock/read/write contract,
+                // without taking the new stable lock or changing the index.
+                let _legacy = util::lock_file(&dir.join(".lock")).unwrap();
+                let mut state: State = util::read_json(&dir.join("state.json")).unwrap();
+                state.health_failing = 17;
+                legacy_ready_tx.send(()).unwrap();
+                release_rx.recv().unwrap();
+                util::write_json(&dir.join("state.json"), &state).unwrap();
+            });
+            legacy_ready_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            scope.spawn(|| {
+                new_ready_tx.send(()).unwrap();
+                let result = c.update_state_in(&store.0, |s| s.restart_count += 1);
+                done_tx.send(result).unwrap();
+            });
+            new_ready_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            let premature = done_rx.recv_timeout(Duration::from_millis(100));
+            release_tx.send(()).unwrap();
+            assert!(matches!(premature, Err(mpsc::RecvTimeoutError::Timeout)));
+            done_rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        });
+        let current = Container::load_in(&store.0, &c.id).unwrap();
+        assert_eq!(current.state.health_failing, 17);
+        assert_eq!(current.state.restart_count, 1);
+        assert_eq!(list_live_in(&store.0).unwrap()[0].id, c.id);
+    }
+
+    #[test]
+    fn reused_id_and_timestamp_do_not_authorize_an_old_incarnation() {
+        let store = Store::new();
+        let old = store.create();
+        let mut duplicate = old.clone();
+        assert!(duplicate.create_in(&store.0).is_err());
+        assert_eq!(Container::load_in(&store.0, &old.id).unwrap().incarnation, old.incarnation);
+        remove_dir_in(&store.0, &old).unwrap();
+        let fresh = store.create();
+        assert_eq!((&old.id, old.created), (&fresh.id, fresh.created));
+        assert_ne!(old.incarnation, fresh.incarnation);
+        let path = store.0.join(&fresh.id).join("config.json");
+        let before = fs::read(&path).unwrap();
+        assert!(old.update_config_in(&store.0, |c| { c.name = "stale".into(); Ok(()) }).is_err());
+        assert!(old.update_state_in(&store.0, |s| s.status = "running".into()).is_err());
+        let mut cleanup_called = false;
+        assert!(remove_with_in(&store.0, &old, |_| { cleanup_called = true; Ok(()) }).is_err());
+        assert!(!cleanup_called);
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert_eq!(find_in(&store.0, "web").unwrap().incarnation, fresh.incarnation);
+    }
+
+    #[test]
+    fn mutations_cannot_change_identity() {
+        let store = Store::new();
+        let c = store.create();
+        let path = store.0.join(&c.id).join("config.json");
+        let before = fs::read(&path).unwrap();
+        for identity_field in 0..3 {
+            assert!(c.update_config_in(&store.0, |cur| {
+                match identity_field {
+                    0 => cur.id.push('f'),
+                    1 => cur.created += 1,
+                    _ => cur.incarnation.clear(),
+                }
+                Ok(())
+            }).is_err());
+            assert_eq!(fs::read(&path).unwrap(), before);
+        }
+    }
+
+    #[test]
+    fn legacy_records_and_missing_initial_state_migrate_without_resetting_identity() {
+        let store = Store::new();
+        let mut c = Container { id: format!("{:064x}", 11), name: "legacy".into(), created: 7, ..Default::default() };
+        let dir = store.0.join(&c.id);
+        fs::create_dir_all(&dir).unwrap();
+        util::write_json(&dir.join("config.json"), &c).unwrap();
+        assert!(!fs::read_to_string(dir.join("config.json")).unwrap().contains("incarnation"));
+        assert_eq!(find_in(&store.0, "legacy").unwrap().state.status, "created");
+        assert!(list_live_in(&store.0).unwrap().is_empty());
+        c = c.update_config_in(&store.0, |cur| { cur.spec.memory = 17; Ok(()) }).unwrap();
+        assert!(c.incarnation.is_empty());
+        c.update_state_in(&store.0, |s| s.status = "created".into()).unwrap();
+        remove_dir_in(&store.0, &c).unwrap();
+        let old = c.clone();
+        c.create_in(&store.0).unwrap();
+        assert!(!c.incarnation.is_empty());
+        assert!(old.update_state_in(&store.0, |_| {}).is_err());
+    }
+
+    #[test]
+    fn corrupt_state_is_not_absence_and_cannot_be_overwritten() {
+        let store = Store::new();
+        let c = store.create();
+        c.update_state_in(&store.0, |s| {
+            s.status = "running".into();
+            s.pid = std::process::id() as i32;
+            s.pid_start = util::process_start_time(s.pid).unwrap();
+        }).unwrap();
+        find_in(&store.0, "web").unwrap();
+        list_live_in(&store.0).unwrap();
+        volume_users_in(&store.0, "data").unwrap();
+        let path = store.0.join(&c.id).join("state.json");
+        let broken = b"{\"status\":\"running\"";
+        fs::write(&path, broken).unwrap();
+        assert!(Container::load_in(&store.0, &c.id).is_err());
+        assert!(list_all_in(&store.0).is_err());
+        assert!(find_in(&store.0, "web").is_err());
+        assert!(name_holder_in(&store.0, "web").is_err());
+        assert!(list_live_in(&store.0).is_err());
+        assert!(list_labeled_in(&store.0, &[("project".into(), "example".into())]).is_err());
+        assert!(volume_users_in(&store.0, "data").is_err());
+        assert!(c.update_config_in(&store.0, |_| Ok(())).is_err());
+        assert!(c.update_state_in(&store.0, |_| {}).is_err());
+        assert!(remove_dir_in(&store.0, &c).is_err());
+        assert_eq!(fs::read(&path).unwrap(), broken);
+    }
+
+    #[test]
+    fn failed_index_reads_are_errors_while_missing_buckets_are_empty() {
+        let store = Store::new();
+        let c = store.create();
+        assert!(name_holder_in(&store.0, "unused").unwrap().is_none());
+        assert!(volume_users_in(&store.0, "unused").unwrap().is_empty());
+        assert!(list_labeled_in(&store.0, &[("unused".into(), "value".into())]).unwrap().is_empty());
+        list_live_in(&store.0).unwrap();
+        let cases = [
+            index::name_dir(&store.0, "web"),
+            index::attr_dir(&store.0, index::LABEL, "project", "example"),
+            index::attr_dir(&store.0, index::VOLUME, "data", ""),
+            index::live_dir(&store.0),
+        ];
+        for path in &cases {
+            if path.exists() { fs::remove_dir_all(path).unwrap(); }
+            fs::write(path, b"not a directory").unwrap();
+        }
+        assert!(find_in(&store.0, "web").is_err());
+        assert!(name_holder_in(&store.0, "web").is_err());
+        assert!(list_labeled_in(&store.0, &[("project".into(), "example".into())]).is_err());
+        assert!(volume_users_in(&store.0, "data").is_err());
+        assert!(list_live_in(&store.0).is_err());
+        assert_eq!(list_all_in(&store.0).unwrap()[0].id, c.id);
+        let marker = index::dir(&store.0).join("v1");
+        fs::remove_file(&marker).unwrap();
+        fs::create_dir(&marker).unwrap();
+        let error = name_holder_in(&store.0, "unused").unwrap_err();
+        assert!(error.downcast_ref::<crate::errdefs::StoreReadError>().is_some());
+    }
+
+    #[test]
+    fn an_indexed_record_replaced_by_a_file_is_a_read_failure() {
+        let store = Store::new();
+        let c = store.create();
+        find_in(&store.0, "web").unwrap();
+        volume_users_in(&store.0, "data").unwrap();
+        fs::remove_dir_all(store.0.join(&c.id)).unwrap();
+        fs::write(store.0.join(&c.id), b"damaged container directory").unwrap();
+        for error in [
+            find_in(&store.0, "web").unwrap_err(),
+            find_in(&store.0, &c.id).unwrap_err(),
+            name_holder_in(&store.0, "web").unwrap_err(),
+            volume_users_in(&store.0, "data").unwrap_err(),
+        ] {
+            assert_eq!(error.downcast_ref::<std::io::Error>().unwrap().kind(), std::io::ErrorKind::NotADirectory);
+        }
+    }
+
+    #[test]
+    fn mismatched_record_identity_is_not_an_unused_volume() {
+        let store = Store::new();
+        let mut c = store.create();
+        assert_eq!(volume_users_in(&store.0, "data").unwrap().len(), 1);
+        let path = store.0.join(&c.id).join("config.json");
+        c.id = format!("{:064x}", 99);
+        util::write_json(&path, &c).unwrap();
+        assert!(list_all_in(&store.0).is_err());
+        let error = volume_users_in(&store.0, "data").unwrap_err();
+        assert!(error.downcast_ref::<crate::errdefs::StoreReadError>().is_some());
+    }
+
+    #[test]
+    fn timestamp_ties_have_the_same_order_in_all_indexes() {
+        let store = Store::new();
+        let mut high = store.create();
+        let mut low = Container { id: format!("{:064x}", 1), incarnation: String::new(), ..high.clone() };
+        low.create_in(&store.0).unwrap();
+        for c in [&mut high, &mut low] {
+            c.update_state_in(&store.0, |s| {
+                s.status = "running".into();
+                s.pid = std::process::id() as i32;
+                s.pid_start = util::process_start_time(s.pid).unwrap();
+            }).unwrap();
+        }
+        // A stable metadata directory must never be treated as a record.
+        fs::write(store.0.join(".locks/config.json"), b"lock metadata").unwrap();
+        let ids = |all: Vec<Container>| all.into_iter().map(|c| c.id).collect::<Vec<_>>();
+        let expected = vec![low.id.clone(), high.id.clone()];
+        assert_eq!(ids(list_all_in(&store.0).unwrap()), expected);
+        assert_eq!(ids(list_live_in(&store.0).unwrap()), expected);
+        assert_eq!(ids(list_labeled_in(&store.0, &[("project".into(), "example".into())]).unwrap()), expected);
+        assert_eq!(ids(volume_users_in(&store.0, "data").unwrap()), expected);
+        assert_eq!(find_in(&store.0, "web").unwrap().id, low.id);
+        assert_eq!(name_holder_in(&store.0, "web").unwrap().unwrap().id, low.id);
+    }
+
+    #[test]
+    fn migration_racing_current_writers_and_recreation_preserves_all_indexes() {
+        let store = Store::new();
+        let mut records = Vec::new();
+        for i in 0..40 {
+            let mut c = Container { id: format!("{i:064x}"), name: format!("legacy{i}"), created: i, ..Default::default() };
+            c.spec.labels.insert("project".into(), "example".into());
+            c.spec.mounts.push(Mount { kind: "volume".into(), name: "data".into(), ..Default::default() });
+            fs::create_dir_all(store.0.join(&c.id)).unwrap();
+            util::write_json(&store.0.join(&c.id).join("config.json"), &c).unwrap();
+            records.push(c);
+        }
+        let start = Arc::new(Barrier::new(3));
+        std::thread::scope(|scope| {
+            let start_reader = start.clone();
+            let root = &store.0;
+            scope.spawn(move || {
+                start_reader.wait();
+                for _ in 0..20 {
+                    // The first calls migrate three independent indexes
+                    // while another process may remove/recreate a record.
+                    name_holder_in(root, "legacy1").unwrap();
+                    list_labeled_in(root, &[("project".into(), "example".into())]).unwrap();
+                    volume_users_in(root, "data").unwrap();
+                    list_live_in(root).unwrap();
+                }
+            });
+            let start_writer = start.clone();
+            let first = records[0].clone();
+            scope.spawn(move || {
+                start_writer.wait();
+                let mut current = first;
+                for i in 0..20 {
+                    let old = current.clone();
+                    remove_dir_in(root, &current).unwrap();
+                    current.name = format!("replacement{i}");
+                    current.create_in(root).unwrap();
+                    assert!(old.update_state_in(root, |_| {}).is_err());
+                    current.update_state_in(root, |state| {
+                        state.status = "running".into();
+                        state.pid = std::process::id() as i32;
+                        state.pid_start = util::process_start_time(state.pid).unwrap();
+                    }).unwrap();
+                }
+            });
+            start.wait();
+            for c in records.iter().skip(1) {
+                c.update_config_in(root, |cur| { cur.name.push_str("-updated"); Ok(()) }).unwrap();
+                c.update_state_in(root, |state| state.status = "exited".into()).unwrap();
+            }
+        });
+        let all = list_all_in(&store.0).unwrap();
+        assert_eq!(all.len(), 40);
+        let ids = |all: Vec<Container>| all.into_iter().map(|c| c.id).collect::<Vec<_>>();
+        assert_eq!(ids(list_live_in(&store.0).unwrap()), ids(all.iter().filter(|c| c.live()).cloned().collect()));
+        assert_eq!(ids(list_labeled_in(&store.0, &[("project".into(), "example".into())]).unwrap()), ids(all.clone()));
+        assert_eq!(ids(volume_users_in(&store.0, "data").unwrap()), ids(all.clone()));
+        for c in &all {
+            assert_eq!(find_in(&store.0, &c.name).unwrap().id, c.id);
+            assert_eq!(find_in(&store.0, &c.id).unwrap().incarnation, c.incarnation);
+            assert_eq!(name_holder_in(&store.0, &c.name).unwrap().unwrap().id, c.id);
+        }
     }
 }

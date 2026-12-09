@@ -95,8 +95,8 @@ pub fn scan(image_id: &str, scanner: &str, out: &mut dyn Write) -> Result<Vec<Va
         ],
         ..Default::default()
     };
-    let mut c = Container { id: id.clone(), name: format!("fdock-sbom-{}", &id[..12]), created: util::now_nanos(), spec, state: Default::default() };
-    c.save()?;
+    let mut c = Container { id: id.clone(), name: format!("fdock-sbom-{}", &id[..12]), created: util::now_nanos(), spec, ..Default::default() };
+    c.create()?;
     let result = (|| -> Result<i32> {
         let l = crate::runtime::launch(&mut c)?;
         let mut fds: Vec<i32> = [l.stdout_r, l.stderr_r].into_iter().flatten().collect();

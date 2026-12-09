@@ -62,6 +62,9 @@ fn status_of(e: &anyhow::Error) -> u16 {
     if e.downcast_ref::<crate::errdefs::InvalidParameter>().is_some() {
         return 400;
     }
+    if e.downcast_ref::<crate::errdefs::StoreReadError>().is_some() {
+        return 500;
+    }
     if let Some(h) = e.downcast_ref::<crate::swarm::SwarmError>() {
         return h.0;
     }
@@ -481,7 +484,13 @@ fn segs(path: &str) -> Vec<String> {
 }
 
 fn find_container(name: &str) -> Result<Container> {
-    container::find(name).map_err(|_| not_found(format!("No such container: {}", name)))
+    container::find(name).map_err(|e| {
+        if e.downcast_ref::<crate::errdefs::ContainerLookupError>().is_some() {
+            not_found(format!("No such container: {}", name))
+        } else {
+            e
+        }
+    })
 }
 
 pub const MIN_API_VERSION: (u32, u32) = (1, 40);
@@ -513,7 +522,7 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
             conn.send(200, "text/plain; charset=utf-8", if m == "HEAD" { b"" } else { b"OK" }, &[("Builder-Version", "2"), ("Cache-Control", "no-cache, no-store, must-revalidate"), ("Pragma", "no-cache")])?;
         }
         ("GET", ["version"]) => conn.json(200, &cli::version_json())?,
-        ("GET", ["info"]) => conn.json(200, &cli::info_json())?,
+        ("GET", ["info"]) => conn.json(200, &cli::info_json()?)?,
         ("GET", ["events"]) => {
             let since = req.q("since").and_then(crate::events::parse_time);
             let until = req.q("until").and_then(crate::events::parse_time);
@@ -687,8 +696,11 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
             let c = find_container(id)?;
             let since = util::now_nanos();
             conn.start_stream("application/json")?;
-            let code = wait_condition(&c, &condition, since, conn.stream.as_raw_fd());
-            let _ = conn.chunk(format!("{}\n", json!({"StatusCode": code, "Error": null})).as_bytes());
+            let result = match wait_condition(&c, &condition, since, conn.stream.as_raw_fd()) {
+                Ok(code) => json!({"StatusCode": code, "Error": null}),
+                Err(e) => json!({"StatusCode": -1, "Error": {"Message": runtime::error_message(&e)}}),
+            };
+            let _ = conn.chunk(format!("{}\n", result).as_bytes());
             conn.end_stream()?;
         }
         ("DELETE", ["containers", id]) => {
@@ -865,18 +877,18 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
             let list: Vec<Value> = image::list()?
                 .iter()
                 .filter(|i| i.listed() && filter.matches(i))
-                .map(|i| {
+                .map(|i| -> Result<Value> {
                     let mut v = image_summary(i);
                     if req.qbool("manifests") {
-                        v["Manifests"] = json!(manifest_summaries(i));
+                        v["Manifests"] = json!(manifest_summaries(i)?);
                     }
                     if filter.has_reference() {
                         v["RepoTags"] = json!(i.tags.iter().filter(|t| filter.reference_match(t)).collect::<Vec<_>>());
                         v["RepoDigests"] = json!(i.meta.repo_digests.iter().filter(|d| filter.reference_match(d.split('@').next().unwrap_or_default())).collect::<Vec<_>>());
                     }
-                    v
+                    Ok(v)
                 })
-                .collect();
+                .collect::<Result<_>>()?;
             conn.json(200, &Value::Array(list))?;
         }
         ("POST", ["images", "create"]) => {
@@ -1038,7 +1050,7 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
                 .iter()
                 .filter(|n| filter.matches(n, &used))
                 .map(inspect::network)
-                .collect();
+                .collect::<Result<_>>()?;
             conn.json(200, &Value::Array(list))?;
         }
         ("POST", ["networks", "create"]) => {
@@ -1073,7 +1085,7 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
         }
         ("GET", ["networks", id]) => {
             let n = network::find(id).map_err(|_| not_found(format!("network {} not found", id)))?;
-            conn.json(200, &inspect::network(&n))?;
+            conn.json(200, &inspect::network(&n)?)?;
         }
         ("DELETE", ["networks", id]) => {
             network::find(id).map_err(|_| not_found(format!("network {} not found", id)))?;
@@ -1104,10 +1116,10 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
         }
         ("GET", ["volumes"]) => {
             let filter = filters::VolumeFilter::compile(Filters::from_query(req.q("filters"))?)?;
-            let used = std::cell::OnceCell::new();
+            let used = if filter.needs_used() { ops::volumes_in_use()? } else { Default::default() };
             let list: Vec<Value> = ops::list_volumes()
                 .iter()
-                .filter(|v| filter.matches(v, |n| used.get_or_init(ops::volumes_in_use).contains(n)))
+                .filter(|v| filter.matches(v, |n| used.contains(n)))
                 .map(inspect::volume)
                 .collect();
             conn.json(200, &json!({"Volumes": list, "Warnings": []}))?;
@@ -1205,7 +1217,7 @@ pub fn system_df(types: &[&str]) -> Result<Value> {
         df["Containers"] = json!(containers);
     }
     if want("volume") {
-        let used = ops::volumes_in_use();
+        let used = ops::volumes_in_use()?;
         let volumes: Vec<Value> = ops::list_volumes().iter().map(|v| {
             let mut x = inspect::volume(v);
             x["UsageData"] = json!({"Size": util::dir_size(&ops::volumes_root().join(&v.name)), "RefCount": if used.contains(&v.name) { 1 } else { 0 }});
@@ -1246,7 +1258,7 @@ fn blob_size(digest: &str) -> Option<u64> {
     image::read_blob(digest).ok().map(|b| b.len() as u64)
 }
 
-fn manifest_summaries(i: &image::Image) -> Vec<Value> {
+fn manifest_summaries(i: &image::Image) -> Result<Vec<Value>> {
     let top = i.descriptor();
     let entries: Vec<Value> = if [crate::registry::MT_OCI_INDEX, crate::registry::MT_DOCKER_LIST].contains(&top["mediaType"].as_str().unwrap_or_default()) {
         top["digest"]
@@ -1262,8 +1274,8 @@ fn manifest_summaries(i: &image::Image) -> Vec<Value> {
         }
         vec![d]
     };
-    let containers = container::list_all().unwrap_or_default();
-    entries
+    let containers = container::list_all()?;
+    Ok(entries
         .iter()
         .map(|entry| {
             let digest = entry["digest"].as_str().unwrap_or_default();
@@ -1315,7 +1327,7 @@ fn manifest_summaries(i: &image::Image) -> Vec<Value> {
             }
             v
         })
-        .collect()
+        .collect())
 }
 
 fn image_summary(i: &image::Image) -> Value {
@@ -1540,29 +1552,30 @@ fn peer_gone(fd: i32) -> bool {
     n > 0 && (p.revents & (libc::POLLHUP | libc::POLLRDHUP | libc::POLLERR)) != 0
 }
 
-fn wait_condition(c: &Container, condition: &str, since: i128, conn_fd: i32) -> i32 {
+fn wait_condition(c: &Container, condition: &str, since: i128, conn_fd: i32) -> Result<i32> {
     loop {
         if peer_gone(conn_fd) {
-            return -1;
+            return Ok(-1);
         }
-        match Container::load(&c.id) {
+        match c.current() {
             Ok(cur) => {
                 let stopped = cur.state.status != "running" && cur.state.status != "restarting";
                 match condition {
                     "next-exit" => {
                         if stopped && cur.state.finished_at >= since && (cur.state.started_at > 0 || !cur.state.error.is_empty()) {
-                            return cur.state.exit_code;
+                            return Ok(cur.state.exit_code);
                         }
                     }
                     "removed" => {}
                     _ => {
                         if stopped && !(cur.state.status == "created" && cur.state.started_at == 0 && cur.state.error.is_empty() && cur.state.monitor_pid > 0) {
-                            return cur.state.exit_code;
+                            return Ok(cur.state.exit_code);
                         }
                     }
                 }
             }
-            Err(_) => return ops::recorded_exit(&c.id).unwrap_or(0),
+            Err(e) if e.downcast_ref::<crate::errdefs::ContainerLookupError>().is_some() => return Ok(ops::recorded_exit(&c.id).unwrap_or(0)),
+            Err(e) => return Err(e),
         }
         std::thread::sleep(Duration::from_millis(10));
     }

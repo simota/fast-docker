@@ -1,0 +1,23 @@
+[
+  {
+    "file": "bench-store-release.json.gz",
+    "compressed_bytes": 82414,
+    "compressed_sha256": "39f63eb3527746c6db00405cf63f746ff9a24c7a1d768258d424a019f59d5ac1",
+    "uncompressed_bytes": 1327530,
+    "uncompressed_sha256": "8d09775a09cbbb0cc8997c8405893d62ba0eeaac56a069e86973ff357c8da178"
+  },
+  {
+    "file": "bench-store-release-reverse.json.gz",
+    "compressed_bytes": 82248,
+    "compressed_sha256": "aef839fd86d38a3448880e8d3bb505249cde5bd1b8b77819c32574fd2d503c81",
+    "uncompressed_bytes": 1327455,
+    "uncompressed_sha256": "09e645a42ca655cccebbb7e8c5c4272c5c9dc7278a5cf542ad177c144a9d07a1"
+  },
+  {
+    "file": "bench-store-release-seed2-n10.json.gz",
+    "compressed_bytes": 89902,
+    "compressed_sha256": "498f3cc149dff0f9e2e4ac6e7aae9982a4b3225e5c3fca9f97e0eba36a732740",
+    "uncompressed_bytes": 1884426,
+    "uncompressed_sha256": "7df42cfc4e26944a8e448257bc8acd9be4a536b2f6e667c8c7f452a31a55f7fa"
+  }
+]

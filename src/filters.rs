@@ -360,6 +360,10 @@ impl VolumeFilter {
         Ok(VolumeFilter { dangling: f.bool_value("dangling")?, f })
     }
 
+    pub fn needs_used(&self) -> bool {
+        self.dangling.is_some()
+    }
+
     /// `in_use` tells whether a container references the volume.
     pub fn matches(&self, v: &VolumeMeta, in_use: impl Fn(&str) -> bool) -> bool {
         let f = &self.f;
@@ -657,7 +661,7 @@ mod tests {
         for (i, (status, label)) in [("running", "a"), ("exited", "a"), ("created", "a"), ("restarting", "a"), ("running", "b"), ("exited", "b")].iter().enumerate() {
             let mut c = Container { id: format!("{:064x}", i + 1), name: format!("c{}", i), created: i as i128, ..Default::default() };
             c.spec.labels.insert("p".into(), label.to_string());
-            c.save_in(&root).unwrap();
+            c.create_in(&root).unwrap();
             c.update_state_in(&root, |s| {
                 s.status = status.to_string();
                 if *status == "running" {
