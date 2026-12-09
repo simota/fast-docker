@@ -1,0 +1,31 @@
+{
+ "id": "A-68",
+ "commits": [
+  "08a175a"
+ ],
+ "source": "commit 08a175a (differential testing against dockerd 29.10.1, tests/compat/diff.py); docs/bug-pbt/inventory/A.md",
+ "title": "BuildKit-session step labels were numbered per instruction instead of per filesystem step",
+ "contract": "With a BuildKit session, step names are numbered per stage over filesystem steps only (RUN/COPY/ADD/WORKDIR, plus FROM of an image), labelled `[<stage> n/total]` when there are several stages (stage name or stage-<index>), the counter right-aligned to the width of total, with ARG/ENV references expanded",
+ "status": "pbt",
+ "tests": [
+  "build::bug_pbt_g6a::a68_prop_session_steps_numbered_per_stage_fs_steps"
+ ],
+ "examples": [
+  "build::bug_pbt_g6a::a68_example_e2e_steps"
+ ],
+ "mutants": [
+  {
+   "name": "a68_per_instruction_numbering",
+   "kind": "revert",
+   "test": "build::bug_pbt_g6a::a68_prop_session_steps_numbered_per_stage_fs_steps",
+   "edits": [
+    {
+     "file": "src/build.rs",
+     "old": "    fn step(&mut self, n: usize, total: usize, ins: &Instruction, vars: &HashMap<String, String>) {\n        if self.opts.session.is_none() {\n            self.say(&format!(\"Step {}/{} : {}\", n, total, ins.original));\n        } else if is_fs_step(&ins.cmd) {\n            self.stage_vertex(&expand(&ins.original, vars));\n        }\n    }",
+     "new": "    fn step(&mut self, n: usize, total: usize, ins: &Instruction, _vars: &HashMap<String, String>) {\n        match &self.opts.session {\n            Some(sess) => sess.step(&format!(\"[{}/{}] {}\", n, total, ins.original)),\n            None => self.say(&format!(\"Step {}/{} : {}\", n, total, ins.original)),\n        }\n    }"
+    }
+   ]
+  }
+ ],
+ "note": "Tested in situ with a recording BuildSession (no RUN steps, so no containers); e2e_buildkit.sh covers the same strings through buildx."
+}

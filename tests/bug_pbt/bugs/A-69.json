@@ -1,0 +1,60 @@
+{
+ "id": "A-69",
+ "commits": [
+  "08a175a"
+ ],
+ "source": "commit 08a175a (differential testing against dockerd 29.10.1, tests/compat/diff.py); docs/bug-pbt/inventory/A.md",
+ "title": "BuildKit transfer/export progress was sent as log text instead of vertex status",
+ "contract": "Context/dockerfile transfer and image export progress reach the client as VertexStatus messages of the current vertex (`#N transferring context: \u2026`, `#N writing image \u2026`, `#N naming to \u2026`), never as timestamped log text",
+ "status": "pbt",
+ "tests": [
+  "buildkit::bug_pbt_g6a::a69_prop_export_progress_is_vertex_status",
+  "build_cache::a69_prop_transfer_and_export_progress_are_statuses"
+ ],
+ "examples": [
+  "buildkit::bug_pbt_g6a::a69_example_status_message_shape"
+ ],
+ "mutants": [
+  {
+   "name": "a69_export_as_logs",
+   "kind": "revert",
+   "test": "buildkit::bug_pbt_g6a::a69_prop_export_progress_is_vertex_status",
+   "edits": [
+    {
+     "file": "src/buildkit.rs",
+     "old": "                    b.status(&format!(\"writing image {}\", image::load(id)?.display_id()), 0);",
+     "new": "                    b.log(format!(\"writing image {} done\\n\", image::load(id)?.display_id()).as_bytes());"
+    },
+    {
+     "file": "src/buildkit.rs",
+     "old": "                    b.status(&format!(\"naming to {}\", Reference::parse(n)?.full_string()), 0);",
+     "new": "                    b.log(format!(\"naming to {} done\\n\", Reference::parse(n)?.full_string()).as_bytes());"
+    }
+   ]
+  },
+  {
+   "name": "a69_transfer_as_logs",
+   "kind": "revert",
+   "test": "build_cache::a69_prop_transfer_and_export_progress_are_statuses",
+   "system": true,
+   "edits": [
+    {
+     "file": "src/buildkit.rs",
+     "old": "    b.status(\"transferring dockerfile:\", n);",
+     "new": "    b.log(format!(\"transferring dockerfile: {}B done\\n\", n).as_bytes());"
+    },
+    {
+     "file": "src/buildkit.rs",
+     "old": "    b.status(\"transferring context:\", ignore_text.len() as u64);",
+     "new": "    b.log(format!(\"transferring context: {}B done\\n\", ignore_text.len()).as_bytes());"
+    },
+    {
+     "file": "src/buildkit.rs",
+     "old": "    b.status(\"transferring context:\", n);",
+     "new": "    b.log(format!(\"transferring context: {}B done\\n\", n).as_bytes());"
+    }
+   ]
+  }
+ ],
+ "note": "Inventory marks it uncertain (protocol shape). Kept: buildx renders the old log text differently from BuildKit's statuses. The system property drives docker buildx against fdock's BuildKit endpoint."
+}

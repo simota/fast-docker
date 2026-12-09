@@ -1,0 +1,40 @@
+{
+ "id": "A-63",
+ "commits": [
+  "08a175a"
+ ],
+ "source": "commit 08a175a (differential testing against dockerd 29.10.1, tests/compat/diff.py); docs/bug-pbt/inventory/A.md",
+ "title": "COPY/ADD with a wildcard that matched nothing failed",
+ "contract": "A wildcard COPY source may match nothing (BuildKit AllowEmptyWildcard); every wildcard source copies exactly the context paths it matches (minus .dockerignore), a matched directory contributing its contents",
+ "status": "pbt",
+ "tests": [
+  "build::bug_pbt_g6a::a63_prop_wildcard_sources_copy_exactly_their_matches"
+ ],
+ "examples": [
+  "build::bug_pbt_g6a::a63_example_unmatched_wildcard_is_not_an_error"
+ ],
+ "mutants": [
+  {
+   "name": "a63_empty_wildcard_fails",
+   "kind": "revert",
+   "test": "build::bug_pbt_g6a::a63_prop_wildcard_sources_copy_exactly_their_matches",
+   "edits": [
+    {
+     "file": "src/build.rs",
+     "old": "                let mut stack = vec![PathBuf::new()];\n",
+     "new": "                let mut found = false;\n                let mut stack = vec![PathBuf::new()];\n"
+    },
+    {
+     "file": "src/build.rs",
+     "old": "                            out.push((self.ctx.join(&r), rs.clone()));\n",
+     "new": "                            out.push((self.ctx.join(&r), rs.clone()));\n                            found = true;\n"
+    },
+    {
+     "file": "src/build.rs",
+     "old": "                continue;\n            }\n            let p = self.ctx.join(pat);",
+     "new": "                if !found {\n                    bail!(\"COPY failed: no source files were specified\");\n                }\n                continue;\n            }\n            let p = self.ctx.join(pat);"
+    }
+   ]
+  }
+ ]
+}

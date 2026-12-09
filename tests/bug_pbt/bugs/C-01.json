@@ -1,0 +1,31 @@
+{
+ "id": "C-01",
+ "commits": [
+  "c5f901c"
+ ],
+ "source": "commit c5f901c; docs/bug-pbt/inventory/C.md",
+ "title": "FROM step never reported CACHED and had no resolve line in BuildKit progress",
+ "contract": "After the FROM vertex of an image base comes `resolve <ref>@<digest>` iff the image has a repo digest, then CACHED unless the stage's first filesystem step is WORKDIR",
+ "status": "pbt",
+ "tests": [
+  "build::bug_pbt_g6a::c01_prop_from_resolve_and_cached_follow_buildkit"
+ ],
+ "examples": [
+  "build::bug_pbt_g6a::c01_example_workdir_first_is_not_cached"
+ ],
+ "mutants": [
+  {
+   "name": "c01_no_resolve_no_cached",
+   "kind": "revert",
+   "test": "build::bug_pbt_g6a::c01_prop_from_resolve_and_cached_follow_buildkit",
+   "edits": [
+    {
+     "file": "src/build.rs",
+     "old": "                        if let Some(sess) = &self.opts.session {\n                            if let Some(d) = &pinned {\n                                sess.completed_status(&format!(\"resolve {}@{}\", r.full_string(), d));\n                            }\n                            let first_fs_step = instrs[n + 1..].iter().take_while(|i| i.cmd != \"FROM\").find(|i| is_fs_step(&i.cmd));\n                            if first_fs_step.is_none_or(|i| i.cmd != \"WORKDIR\") {\n                                sess.cached();\n                            }\n                        }\n",
+     "new": ""
+    }
+   ]
+  }
+ ],
+ "note": "Inventory marks it uncertain (progress fidelity). Kept: the session output differed from BuildKit's for every image FROM. Domain excludes bases with ONBUILD triggers (the decision ignores spliced triggers; BuildKit's behaviour there was not established)."
+}

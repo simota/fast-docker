@@ -1,0 +1,46 @@
+{
+ "id": "C-14",
+ "commits": [
+  "cef2b45"
+ ],
+ "introduced": "c5f901c",
+ "source": "commit cef2b45 (regression of c5f901c); docs/bug-pbt/inventory/C.md",
+ "title": "Provenance attestation attached unconditionally, ignoring --provenance",
+ "contract": "A built image carries a provenance attestation iff provenance was requested (otherwise a plain OCI manifest); with mode=max the attestation's request.args records build args and labels when there are any, and never with mode=min",
+ "status": "pbt",
+ "tests": [
+  "build::bug_pbt_g6a::c14_prop_attestation_follows_the_request"
+ ],
+ "examples": [
+  "build::bug_pbt_g6a::c14_example_no_provenance_plain_manifest"
+ ],
+ "mutants": [
+  {
+   "name": "c14_always_attested",
+   "kind": "revert",
+   "test": "build::bug_pbt_g6a::c14_prop_attestation_follows_the_request",
+   "edits": [
+    {
+     "file": "src/build.rs",
+     "old": "    let provenance = (opts.provenance.is_some() || !sbom.is_empty()).then(|| crate::transfer::Provenance {\n        mode: opts.provenance.clone(),",
+     "new": "    let provenance = Some(crate::transfer::Provenance {\n        mode: Some(opts.provenance.clone().unwrap_or_else(|| \"min\".to_string())),"
+    }
+   ],
+   "note": "pre-fix: seal_built_image always got a fixed mode=min Provenance"
+  },
+  {
+   "name": "c14_max_without_args",
+   "kind": "revert",
+   "test": "build::bug_pbt_g6a::c14_prop_attestation_follows_the_request",
+   "edits": [
+    {
+     "file": "src/transfer.rs",
+     "old": "    if p.mode.as_deref() == Some(\"max\") && !p.args.is_empty() {",
+     "new": "    if false {"
+    }
+   ],
+   "note": "pre-fix request had no args for any mode"
+  }
+ ],
+ "note": "The buildx attr parsing (attest:provenance \u2192 mode) stays inline in build_platform and is not covered here."
+}

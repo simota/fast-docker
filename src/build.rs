@@ -802,6 +802,14 @@ pub fn select_cache(p: &CachePrune) -> Vec<(PathBuf, serde_json::Value)> {
             entries.push((e.path(), name, r.clone(), used, size));
         }
     }
+    select_entries(p, entries)
+}
+
+/// The selection of [`select_cache`] over `(record file, full name, record,
+/// last used, size)` entries: matching records, least recently used first,
+/// until what remains fits in `keep_storage`.
+#[allow(clippy::type_complexity)]
+pub(crate) fn select_entries(p: &CachePrune, mut entries: Vec<(PathBuf, String, serde_json::Value, i128, u64)>) -> Vec<(PathBuf, serde_json::Value)> {
     let mut total: u64 = entries.iter().map(|e| e.4).sum();
     entries.sort_by(|a, b| a.3.cmp(&b.3).then_with(|| a.1.cmp(&b.1)));
     let mut out = Vec::new();
@@ -1909,3 +1917,7 @@ mod tests {
         assert!(f(&["until=soon"]).is_err());
     }
 }
+
+#[cfg(test)]
+#[path = "bug_pbt/build_g6a.rs"]
+mod bug_pbt_g6a;

@@ -1,0 +1,31 @@
+{
+ "id": "A-62",
+ "commits": [
+  "08a175a"
+ ],
+ "source": "commit 08a175a (differential testing against dockerd 29.10.1, tests/compat/diff.py); docs/bug-pbt/inventory/A.md",
+ "title": "An unknown Dockerfile instruction was detected late (after earlier steps ran), with a non-Docker message",
+ "contract": "The Dockerfile parser rejects the first unknown instruction (case-insensitive) before any step runs, with `dockerfile parse error on line N: unknown instruction: <keyword as written>`, N being the physical line the instruction starts on",
+ "status": "pbt",
+ "tests": [
+  "build::bug_pbt_g6a::a62_prop_unknown_instruction_rejected_at_parse_with_line"
+ ],
+ "examples": [
+  "build::bug_pbt_g6a::a62_example_typo_reported_with_line"
+ ],
+ "mutants": [
+  {
+   "name": "a62_no_parse_check",
+   "kind": "revert",
+   "test": "build::bug_pbt_g6a::a62_prop_unknown_instruction_rejected_at_parse_with_line",
+   "edits": [
+    {
+     "file": "src/build.rs",
+     "old": "        if !INSTRUCTIONS.contains(&cmd.as_str()) {\n            bail!(\"dockerfile parse error on line {}: unknown instruction: {}\", start, keyword);\n        }\n",
+     "new": ""
+    }
+   ],
+   "note": "pre-fix parse accepted any keyword; the build loop failed only on reaching it"
+  }
+ ]
+}

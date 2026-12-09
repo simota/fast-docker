@@ -1,0 +1,31 @@
+{
+ "id": "F-58",
+ "commits": [
+  "b1b2a64"
+ ],
+ "source": "commit b1b2a64 (companion of F-57); docs/bug-pbt/inventory/F.md",
+ "title": "CreatedAt of build cache records was the mtime, which moves on every hit",
+ "contract": "A cache record's CreatedAt is its creation: unchanged by later hits and never after LastUsedAt",
+ "status": "pbt",
+ "tests": [
+  "build::bug_pbt_g6a::f58_prop_created_at_stable_across_hits"
+ ],
+ "examples": [
+  "build::bug_pbt_g6a::f58_example_created_kept_after_hit"
+ ],
+ "mutants": [
+  {
+   "name": "f58_created_is_mtime",
+   "kind": "revert",
+   "test": "build::bug_pbt_g6a::f58_prop_created_at_stable_across_hits",
+   "edits": [
+    {
+     "file": "src/build.rs",
+     "old": "            \"CreatedAt\": util::rfc3339(created),",
+     "new": "            \"CreatedAt\": util::rfc3339(modified),"
+    }
+   ]
+  }
+ ],
+ "note": "Needs a filesystem with birth times (ext4 here); elsewhere CreatedAt falls back to mtime by design."
+}

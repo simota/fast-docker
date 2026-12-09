@@ -1,0 +1,48 @@
+{
+ "id": "A-67",
+ "commits": [
+  "08a175a"
+ ],
+ "source": "commit 08a175a (differential testing against dockerd 29.10.1, tests/compat/diff.py); docs/bug-pbt/inventory/A.md",
+ "title": "Build extra hosts were dropped on the Engine API and BuildKit paths",
+ "contract": "Engine API build `extrahosts` and BuildKit `add-hosts` entries (`host:ip` or `host=ip`, IPv4 or IPv6) appear in /etc/hosts of RUN steps",
+ "status": "pbt",
+ "tests": [
+  "build_cache::a67_prop_api_extrahosts_reach_run_steps",
+  "build_cache::a67_prop_buildkit_add_hosts_reach_run_steps"
+ ],
+ "examples": [
+  "build_cache::a67_example_api_add_host"
+ ],
+ "mutants": [
+  {
+   "name": "a67_api_extrahosts_dropped",
+   "kind": "revert",
+   "test": "build_cache::a67_prop_api_extrahosts_reach_run_steps",
+   "system": true,
+   "edits": [
+    {
+     "file": "src/api.rs",
+     "old": "        extra_hosts: req.q(\"extrahosts\").map(|h| h.split(',').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default(),",
+     "new": "        extra_hosts: vec![],"
+    }
+   ],
+   "note": "pre-fix BuildOpts had no extra_hosts: the API param was received and dropped"
+  },
+  {
+   "name": "a67_buildkit_add_hosts_dropped",
+   "kind": "revert",
+   "test": "build_cache::a67_prop_buildkit_add_hosts_reach_run_steps",
+   "system": true,
+   "edits": [
+    {
+     "file": "src/buildkit.rs",
+     "old": "        extra_hosts: get(\"add-hosts\").map(|h| h.split(',').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default(),",
+     "new": "        extra_hosts: vec![],"
+    }
+   ],
+   "note": "pre-fix build_platform ignored the add-hosts attr"
+  }
+ ],
+ "note": "Inventory marks it uncertain (the CLI flag is new). Kept as a bug: the API parameter and the BuildKit attribute were already sent by docker clients and silently dropped."
+}

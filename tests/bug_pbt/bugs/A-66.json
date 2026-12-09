@@ -1,0 +1,44 @@
+{
+ "id": "A-66",
+ "commits": [
+  "08a175a"
+ ],
+ "source": "commit 08a175a (differential testing against dockerd 29.10.1, tests/compat/diff.py); docs/bug-pbt/inventory/A.md",
+ "title": "COPY --parents and --exclude were accepted by the flag parser but silently ignored",
+ "contract": "COPY --parents keeps each source's context path below the destination; --exclude drops every path below a directory source that a pattern matches (the path or a parent, relative to the source)",
+ "status": "pbt",
+ "tests": [
+  "build::bug_pbt_g6a::a66_prop_parents_keeps_source_paths",
+  "build::bug_pbt_g6a::a66_prop_exclude_drops_matching_paths"
+ ],
+ "examples": [
+  "build::bug_pbt_g6a::a66_example_parents_and_exclude"
+ ],
+ "mutants": [
+  {
+   "name": "a66_parents_ignored",
+   "kind": "revert",
+   "test": "build::bug_pbt_g6a::a66_prop_parents_keeps_source_paths",
+   "edits": [
+    {
+     "file": "src/build.rs",
+     "old": "                    let t = match (parents, md.is_dir()) {\n                        (true, _) => stage.path().join(dest.trim_start_matches('/')).join(&rel),\n                        (false, true) => target_in(\"\"),\n                        (false, false) => target_in(&name),\n                    };\n",
+     "new": "                    let _ = parents;\n                    let t = if md.is_dir() { target_in(\"\") } else { target_in(&name) };\n"
+    }
+   ]
+  },
+  {
+   "name": "a66_exclude_ignored",
+   "kind": "revert",
+   "test": "build::bug_pbt_g6a::a66_prop_exclude_drops_matching_paths",
+   "edits": [
+    {
+     "file": "src/build.rs",
+     "old": "        let excludes: Vec<String> = ins.flags.iter().filter(|(k, _)| k == \"exclude\").map(|(_, v)| expand(v, vars)).collect();",
+     "new": "        let excludes: Vec<String> = Vec::new();"
+    }
+   ]
+  }
+ ],
+ "note": "Inventory marks it uncertain (the commit lists the flags as features). Kept as a bug: parse_dockerfile already accepted --parents/--exclude and the build silently produced a different filesystem than requested. The exclude domain is limited to directory sources and patterns that do not start with the source's own name, where 'relative to the source' and fdock's 'relative or context path' matching agree."
+}

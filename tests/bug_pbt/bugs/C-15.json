@@ -1,0 +1,30 @@
+{
+ "id": "C-15",
+ "commits": [
+  "cef2b45"
+ ],
+ "source": "commit cef2b45; docs/bug-pbt/inventory/C.md",
+ "title": "Exporter response reported the image/index digest as containerimage.config.digest",
+ "contract": "The exporter response's containerimage.descriptor decodes to the stored top blob's {mediaType, digest, size}, its digest equals containerimage.digest, and no key claims a config digest other than the image config's",
+ "status": "pbt",
+ "tests": [
+  "buildkit::bug_pbt_g6a::c15_prop_exporter_response_descriptor_matches_blob"
+ ],
+ "examples": [
+  "buildkit::bug_pbt_g6a::c15_example_no_config_digest_key"
+ ],
+ "mutants": [
+  {
+   "name": "c15_config_digest_is_display_id",
+   "kind": "revert",
+   "test": "buildkit::bug_pbt_g6a::c15_prop_exporter_response_descriptor_matches_blob",
+   "edits": [
+    {
+     "file": "src/buildkit.rs",
+     "old": "    resp.insert(\"containerimage.digest\".to_string(), shown.clone());\n    if let Ok(bytes) = image::read_blob(&shown) {\n        let media_type = serde_json::from_slice::<serde_json::Value>(&bytes).ok().and_then(|v| v[\"mediaType\"].as_str().map(String::from)).unwrap_or_default();\n        let descriptor = serde_json::json!({\"mediaType\": media_type, \"digest\": shown, \"size\": bytes.len()});\n        resp.insert(\"containerimage.descriptor\".to_string(), base64::Engine::encode(&base64::engine::general_purpose::STANDARD, serde_json::to_vec(&descriptor)?));\n    }\n",
+     "new": "    resp.insert(\"containerimage.config.digest\".to_string(), shown.clone());\n    resp.insert(\"containerimage.digest\".to_string(), shown.clone());\n"
+    }
+   ]
+  }
+ ]
+}

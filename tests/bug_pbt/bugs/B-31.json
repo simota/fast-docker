@@ -1,0 +1,31 @@
+{
+ "id": "B-31",
+ "commits": [
+  "6288bf4"
+ ],
+ "source": "commit 6288bf4 (Docker 29 image identity: ID stable through build, push, save, load); docs/bug-pbt/inventory/B.md",
+ "title": "Build `created` was always now, so a fully cached rebuild changed the image ID",
+ "contract": "Rebuilding with every step cached yields the same image ID (config created = time of the last layer)",
+ "status": "pbt",
+ "tests": [
+  "build::bug_pbt_g6a::b31_prop_cached_rebuild_keeps_image_id"
+ ],
+ "examples": [
+  "build::bug_pbt_g6a::b31_example_rebuild_same_id"
+ ],
+ "mutants": [
+  {
+   "name": "b31_created_now",
+   "kind": "revert",
+   "test": "build::bug_pbt_g6a::b31_prop_cached_rebuild_keeps_image_id",
+   "edits": [
+    {
+     "file": "src/build.rs",
+     "old": "    cfg.created = cfg.history.iter().rev().find(|h| !h.empty_layer).and_then(|h| h.created.clone()).or_else(|| Some(util::rfc3339(util::now_nanos())));",
+     "new": "    cfg.created = Some(util::rfc3339(util::now_nanos()));"
+    }
+   ]
+  }
+ ],
+ "note": "Domain: Dockerfiles of filesystem steps only. Metadata-only steps (ENV, LABEL, WORKDIR of an existing dir) get a history entry stamped now at every build, so their rebuilds change the ID at HEAD too; whether BuildKit keeps those stable was not established, so they are outside this property (not claimed as a bug)."
+}

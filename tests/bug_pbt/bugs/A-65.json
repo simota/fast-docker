@@ -1,0 +1,30 @@
+{
+ "id": "A-65",
+ "commits": [
+  "08a175a"
+ ],
+ "source": "commit 08a175a (differential testing against dockerd 29.10.1, tests/compat/diff.py); docs/bug-pbt/inventory/A.md",
+ "title": "ONBUILD triggers never ran, and were inherited into child images",
+ "contract": "FROM <base> runs the base's ONBUILD triggers right after FROM, in the child's context and before its own instructions; the child config's OnBuild holds only the child's own ONBUILD instructions (which run in turn for a grandchild)",
+ "status": "pbt",
+ "tests": [
+  "build::bug_pbt_g6a::a65_prop_onbuild_triggers_run_once_in_the_child"
+ ],
+ "examples": [
+  "build::bug_pbt_g6a::a65_example_trigger_runs_and_is_not_inherited"
+ ],
+ "mutants": [
+  {
+   "name": "a65_triggers_ignored",
+   "kind": "revert",
+   "test": "build::bug_pbt_g6a::a65_prop_onbuild_triggers_run_once_in_the_child",
+   "edits": [
+    {
+     "file": "src/build.rs",
+     "old": "                    let triggers = cfg.config.extra.remove(\"OnBuild\").and_then(|v| v.as_array().cloned()).unwrap_or_default();\n                    let src: String = triggers.iter().filter_map(|t| t.as_str()).map(|t| format!(\"{}\\n\", t)).collect();\n                    let parsed = parse_dockerfile(&src)?;\n                    self.vertex.total += parsed.iter().filter(|i| is_fs_step(&i.cmd)).count();\n                    instrs.splice(n + 1..n + 1, parsed);\n",
+     "new": ""
+    }
+   ]
+  }
+ ]
+}
