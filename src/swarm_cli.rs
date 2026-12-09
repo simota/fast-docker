@@ -9,6 +9,7 @@ use std::io::Read;
 use std::time::Duration;
 
 #[derive(Subcommand)]
+#[command(defer = true)]
 pub enum SwarmCmd {
     Init {
         #[arg(long = "advertise-addr")]
@@ -92,6 +93,7 @@ pub enum SwarmCmd {
 }
 
 #[derive(Subcommand)]
+#[command(defer = true)]
 pub enum NodeCmd {
     #[command(visible_alias = "list")]
     Ls {
@@ -322,6 +324,7 @@ pub struct UpdateOpts {
 }
 
 #[derive(Subcommand)]
+#[command(defer = true)]
 pub enum ServiceCmd {
     Create {
         #[command(flatten)]
@@ -396,6 +399,7 @@ pub enum ServiceCmd {
 }
 
 #[derive(Subcommand)]
+#[command(defer = true)]
 pub enum SecretCmd {
     Create {
         #[arg(short = 'l', long)]

@@ -1191,7 +1191,7 @@ impl Builder<'_> {
             let (diff_id, _) = transfer::store_layer_from_tar_file(tmp.path())?;
             Ok(diff_id)
         })();
-        let _ = image::remove_tree(&c.dir());
+        let _ = crate::container::remove_dir(&c);
         result
     }
 

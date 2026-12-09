@@ -55,6 +55,7 @@ pub struct ComposeArgs {
 }
 
 #[derive(Subcommand)]
+#[command(defer = true)]
 enum ComposeCmd {
     Up {
         #[arg(short = 'd', long)]

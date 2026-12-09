@@ -13,6 +13,7 @@ Commands
 - Benchmark: `N=20 scripts/bench.sh fdock` / `N=20 scripts/bench.sh docker`
 - Heavy-workload benchmark (pull, build, streaming, cp, save/load): `scripts/bench_heavy.sh fdock` / `scripts/bench_heavy.sh docker`
 - Validated log-history and rotation benchmarks: [measurement record and reproduction commands](docs/performance/log-history.md), `scripts/bench_logs.py --help`, `scripts/bench_log_writer.py --help`
+- Container lookup benchmark (N containers, CLI and API, vs a baseline binary): `scripts/bench_lookup.py --baseline OLD --candidate NEW --rootfs-tar ROOTFS.tar`; design, results and invariants in [docs/performance/container-lookup.md](docs/performance/container-lookup.md); lookup index checks: `cargo test container::lookup_tests`, `tests/mutants_lookup.sh`, `tests/compat/lookup_stress.py`, CLI help parity: `tests/compat/cli_help_diff.py OLD NEW`
 - Docker Engine API socket: `fdock system service --socket /var/run/fdock.sock`, then `DOCKER_HOST=unix:///var/run/fdock.sock docker ...`
 
 Source map
@@ -22,6 +23,7 @@ Source map
 - `src/vmguest.rs`, `src/vmproto.rs` — VM guest init and vsock agent; frame protocol shared with the host
 - `scripts/vm-assets.sh` — VM kernel and initramfs (Alpine `linux-virt`, minirootfs, guest `fdock`)
 - `src/api.rs` — Docker Engine API server
+- `src/container.rs` — container records, `find` and the lookup index (`containers/.idx`: by name and by ID prefix)
 - `src/ops.rs` — create (with `validate_create`, the daemon-side checks shared by `run`/`create` and `POST /containers/create`) / start / stop / kill / rm / volumes / prune
 - `src/filters.rs` — list and prune filters (`--filter k=v` and `?filters=`): accepted keys, value validation and matching for containers, images, networks, volumes and prunes, shared by the CLI and the API
 - `src/errdefs.rs` — typed error classes the API maps to status codes (`InvalidParameter` → 400)

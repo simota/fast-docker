@@ -228,6 +228,7 @@ pub struct CreateArgs {
 }
 
 #[derive(Subcommand)]
+#[command(defer = true)]
 enum NetworkCmd {
     Create {
         #[arg(short = 'd', long, default_value = "bridge")]
@@ -301,6 +302,7 @@ enum NetworkCmd {
 }
 
 #[derive(Subcommand)]
+#[command(defer = true)]
 enum VolumeCmd {
     Create {
         #[arg(short = 'd', long, default_value = "local")]
@@ -346,6 +348,7 @@ enum VolumeCmd {
 }
 
 #[derive(Subcommand)]
+#[command(defer = true)]
 enum CheckpointCmd {
     Create {
         #[arg(long = "leave-running")]
@@ -371,6 +374,7 @@ enum CheckpointCmd {
 }
 
 #[derive(Subcommand)]
+#[command(defer = true)]
 enum PluginCmd {
     Install {
         #[arg(long = "grant-all-permissions")]
@@ -431,6 +435,7 @@ enum PluginCmd {
 }
 
 #[derive(Subcommand)]
+#[command(defer = true)]
 enum SystemCmd {
     Prune {
         #[arg(short = 'a', long)]
@@ -468,6 +473,7 @@ enum SystemCmd {
 }
 
 #[derive(Subcommand)]
+#[command(defer = true)]
 enum Cmd {
     Run(CreateArgs),
     Create(CreateArgs),
@@ -852,6 +858,9 @@ enum Cmd {
     Config(crate::swarm_cli::SecretCmd),
     #[command(subcommand)]
     Stack(crate::stack::StackCmd),
+    // Subcommand arguments are built lazily (`defer`), so anything the
+    // top-level help lists about a subcommand must be set on the variant.
+    #[command(about = "Define and run multi-container applications with Docker")]
     Compose(crate::compose::ComposeArgs),
     #[command(subcommand)]
     Network(NetworkCmd),

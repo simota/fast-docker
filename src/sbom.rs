@@ -121,7 +121,7 @@ pub fn scan(image_id: &str, scanner: &str, out: &mut dyn Write) -> Result<Vec<Va
         Ok(crate::exec::reap(l.pid))
     })();
     crate::cgroup::remove(&c.id);
-    let _ = image::remove_tree(&c.dir());
+    let _ = crate::container::remove_dir(&c);
     let code = result?;
     if code != 0 {
         bail!("SBOM scanner {} exited with code {}", scanner, code);

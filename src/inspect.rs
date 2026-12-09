@@ -135,6 +135,7 @@ pub fn container(c: &Container) -> Value {
     let running = c.running();
     let status = if running && st.paused { "paused".to_string() } else { st.status.clone() };
     let networks = networks_json(c);
+    let stored_image = crate::image::load(&c.spec.image_id).ok();
     let default_net = c.spec.network == network::DEFAULT_NETWORK;
     let primary = c.endpoints().into_iter().find(|e| e.network == network::DEFAULT_NETWORK).unwrap_or_default();
     let restart = json!({"Name": c.spec.restart_policy, "MaximumRetryCount": c.spec.restart_max});
@@ -156,7 +157,7 @@ pub fn container(c: &Container) -> Value {
             "StartedAt": util::rfc3339(st.started_at),
             "FinishedAt": util::rfc3339(st.finished_at),
         },
-        "Image": crate::image::load(&c.spec.image_id).map(|i| i.display_id().to_string()).unwrap_or_else(|_| c.spec.image_id.clone()),
+        "Image": stored_image.as_ref().map(|i| i.display_id().to_string()).unwrap_or_else(|| c.spec.image_id.clone()),
         "ResolvConfPath": c.dir().join("resolv.conf"),
         "HostnamePath": c.dir().join("hostname"),
         "HostsPath": c.dir().join("hosts"),
@@ -313,7 +314,7 @@ pub fn container(c: &Container) -> Value {
             }
         }
     }
-    let image = crate::image::load(&c.spec.image_id).ok().map(|i| i.with_ref(&c.spec.image));
+    let image = stored_image.map(|i| i.with_ref(&c.spec.image));
     if api_at_least(48) {
         if let Some(img) = &image {
             v["ImageManifestDescriptor"] = img.manifest_descriptor();
