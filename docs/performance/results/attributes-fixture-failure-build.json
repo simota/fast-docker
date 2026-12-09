@@ -1,0 +1,21 @@
+{
+  "environment": {
+    "PATH": "/workspace/scratch/429ec1acbdd0/rust-toolchain/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/override:/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin:/opt/codex/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/fallback",
+    "CARGO_HOME": "/workspace/scratch/429ec1acbdd0/cargo-cache",
+    "TMPDIR": "/workspace/scratch/429ec1acbdd0/fast-docker/target/test-tmp"
+  },
+  "steps": [
+    {
+      "step": "final-debug-tests",
+      "command": [
+        "cargo",
+        "test",
+        "--locked"
+      ],
+      "cwd": "/workspace/scratch/429ec1acbdd0/fast-docker",
+      "target_directory": "/workspace/scratch/429ec1acbdd0/fast-docker/target",
+      "exit_code": 101,
+      "elapsed_s": 21.356562796000162
+    }
+  ]
+}

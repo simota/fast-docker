@@ -1,0 +1,17 @@
+{
+  "base_revision": "9e7ae88e7c5e04555f68ba1ffb794c47b756458d",
+  "files": {
+    "src/logs.rs": "f54c1d2f0d3896bc1a1741e6917a3cdfc18782c83d6fd7a32104587336d7150e",
+    "src/api.rs": "84f583c388996386e6c8b9da2c16aff1da439b487a4e5f5230a0b8fe321b1345",
+    "scripts/bench_logs.py": "425fea528c9decd0c543bad80aa072dc349cf778efbc191fd6dd22fa22345fba",
+    "scripts/bench_log_writer.py": "0dd98a2be7a96e6f8ac2da3e34b3944609345e5d8c0ab147eb39b4baae0a8e63",
+    "Cargo.toml": "3654738548b83d9ae73e2a603dae34fdd2e39cbec747b9da085052ac5486fb7a",
+    "Cargo.lock": "9235dde9c5fede2aab0c2c73bfd5e0b4b82f7145e0f90f6bbb39a7e4c5ae4aff",
+    ".cargo/config.toml": "ff4030a0fb4d106198d34fb4015d89efb5ffc60efc2b61eaa4f157ddb41a99d7",
+    "build.rs": "37e62edf515fa1410663bcb1881c4831370046b2039f75800b04d37f4e3b20f1"
+  },
+  "production_and_driver_patch_sha256": "99d2fedca253ed966004596100806a34c4081d87a275ca7fbab401a4ffbb0b8d",
+  "common_writer_driver_equal": true,
+  "common_api_source_and_driver_equal": true,
+  "baseline_logs_production_matches_original": true
+}
