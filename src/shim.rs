@@ -155,13 +155,20 @@ fn restart_wanted(c: &Container, code: i32, restarts: i64) -> bool {
     }
 }
 
+/// Rotation of the container's log file: (max bytes per file, files kept). The
+/// `local` driver rotates at 20 MiB over 5 files unless its options say otherwise.
+pub(crate) fn log_rotation(spec: &crate::container::Spec) -> (u64, u32) {
+    let local = spec.log_driver == "local";
+    let max_size = spec.log_opts.get("max-size").and_then(|v| util::parse_bytes(v).ok()).unwrap_or(if local { 20 << 20 } else { 0 }).max(0) as u64;
+    let max_file = spec.log_opts.get("max-file").and_then(|v| v.parse().ok()).unwrap_or(if local { 5 } else { 1 });
+    (max_size, max_file)
+}
+
 pub fn supervise(id: &str, attach: Option<AttachIo>, result_fd: RawFd, wait_clients: usize, restore: Option<std::path::PathBuf>) -> Result<()> {
     let mut restore = restore;
     let sfd = signalfd()?;
     let mut c = Container::load(id)?;
-    let local = c.spec.log_driver == "local";
-    let max_size = c.spec.log_opts.get("max-size").and_then(|v| util::parse_bytes(v).ok()).unwrap_or(if local { 20 << 20 } else { 0 }).max(0) as u64;
-    let max_file = c.spec.log_opts.get("max-file").and_then(|v| v.parse().ok()).unwrap_or(if local { 5 } else { 1 });
+    let (max_size, max_file) = log_rotation(&c.spec);
     let sink = match crate::logdrivers::open(&c) {
         Ok(s) => s,
         Err(e) => {

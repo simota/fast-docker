@@ -270,6 +270,26 @@ pub fn parse_tmpfs(spec: &str) -> Mount {
     }
 }
 
+/// The container's (entrypoint, cmd) from the image defaults and the request.
+/// An entrypoint override (`[""]` resets it) drops the image's cmd.
+pub(crate) fn resolve_command(image_ep: Option<&Vec<String>>, image_cmd: Option<&Vec<String>>, entrypoint: Option<Vec<String>>, cmd: Option<Vec<String>>) -> Result<(Vec<String>, Vec<String>)> {
+    let entrypoint_overridden = entrypoint.is_some();
+    let entrypoint = match entrypoint {
+        Some(e) if e.len() == 1 && e[0].is_empty() => vec![],
+        Some(e) => e,
+        None => image_ep.cloned().unwrap_or_default(),
+    };
+    let cmd = match cmd {
+        Some(c) if !c.is_empty() => c,
+        _ if entrypoint_overridden => vec![],
+        _ => image_cmd.cloned().unwrap_or_default(),
+    };
+    if entrypoint.is_empty() && cmd.is_empty() {
+        bail!("no command specified");
+    }
+    Ok((entrypoint, cmd))
+}
+
 pub fn create(opts: CreateOpts, err: &mut dyn Write) -> Result<Container> {
     validate_create(&opts)?;
     let image_id = ensure_image(&opts.spec.image, &opts.pull, opts.platform.as_deref(), err)?;
@@ -295,20 +315,7 @@ pub fn create(opts: CreateOpts, err: &mut dyn Write) -> Result<Container> {
     let mut spec = opts.spec.clone();
     spec.image_id = image_id.clone();
     spec.oom_kill_disable = opts.oom_kill_disable.map(|_| false);
-    let entrypoint_overridden = opts.entrypoint.is_some();
-    spec.entrypoint = match opts.entrypoint {
-        Some(e) if e.len() == 1 && e[0].is_empty() => vec![],
-        Some(e) => e,
-        None => ic.entrypoint.clone().unwrap_or_default(),
-    };
-    spec.cmd = match opts.cmd {
-        Some(c) if !c.is_empty() => c,
-        _ if entrypoint_overridden => vec![],
-        _ => ic.cmd.clone().unwrap_or_default(),
-    };
-    if spec.entrypoint.is_empty() && spec.cmd.is_empty() {
-        bail!("no command specified");
-    }
+    (spec.entrypoint, spec.cmd) = resolve_command(ic.entrypoint.as_ref(), ic.cmd.as_ref(), opts.entrypoint, opts.cmd)?;
     spec.env = merge_env(&ic.env.clone().unwrap_or_default(), &opts.env);
     spec.working_dir = opts.workdir.unwrap_or_else(|| ic.working_dir.clone());
     spec.user = opts.user.unwrap_or_else(|| ic.user.clone());
@@ -611,7 +618,19 @@ pub struct Update {
 
 pub fn update(c: &Container, u: &Update) -> Result<()> {
     let cur = c.update_config(|cur| {
-        let s = &mut cur.spec;
+        update_spec(&mut cur.spec, u)?;
+        if cur.running() {
+            cgroup::apply(&cgroup::path_for(&cur.id), &cur.spec)?;
+        }
+        Ok(())
+    })?;
+    crate::events::container("update", &cur, &[]);
+    Ok(())
+}
+
+/// The settings of a container after an update request.
+pub(crate) fn update_spec(s: &mut Spec, u: &Update) -> Result<()> {
+    {
         if let Some(v) = u.memory {
             s.memory = v;
         }
@@ -650,12 +669,7 @@ pub fn update(c: &Container, u: &Update) -> Result<()> {
             s.restart_policy = name.into();
             s.restart_max = max.parse().unwrap_or(0);
         }
-        if cur.running() {
-            cgroup::apply(&cgroup::path_for(&cur.id), &cur.spec)?;
-        }
-        Ok(())
-    })?;
-    crate::events::container("update", &cur, &[]);
+    }
     Ok(())
 }
 
@@ -1286,3 +1300,7 @@ mod tests {
         assert!(validate_create(&o).is_ok());
     }
 }
+
+#[cfg(test)]
+#[path = "bug_pbt/ops.rs"]
+mod bug_pbt;

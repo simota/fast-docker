@@ -1,0 +1,36 @@
+{
+  "id": "D-22",
+  "commits": [
+    "ae1e044"
+  ],
+  "source": "commit message ('fdock run/create therefore accepted a relative --workdir ...'); git show ae1e044",
+  "title": "fdock run/create accepted a relative --workdir (only the API checked it)",
+  "contract": "CLI/API agreement: `fdock run` and the API given the docker CLI's body for the same flags accept or reject alike with the same message",
+  "status": "pbt",
+  "tests": [
+    "cli::bug_pbt::d22_prop_workdir_checked_like_the_api"
+  ],
+  "examples": [
+    "cli::bug_pbt::d22_example_relative_workdir_runtime_and_container_network"
+  ],
+  "mutants": [
+    {
+      "name": "d22_workdir_checked_only_by_api",
+      "kind": "revert",
+      "test": "cli::bug_pbt::d22_prop_workdir_checked_like_the_api",
+      "edits": [
+        {
+          "file": "src/ops.rs",
+          "old": "    if let Some(w) = opts.workdir.as_deref().filter(|w| !w.is_empty() && !w.starts_with('/')) {\n        return Err(invalid_parameter(format!(\"the working directory '{}' is invalid, it needs to be an absolute path\", w)));\n    }\n",
+          "new": ""
+        },
+        {
+          "file": "src/api.rs",
+          "old": "    o.workdir = b[\"WorkingDir\"].as_str().filter(|s| !s.is_empty()).map(String::from);\n",
+          "new": "    o.workdir = b[\"WorkingDir\"].as_str().filter(|s| !s.is_empty()).map(String::from);\n    if let Some(w) = o.workdir.as_deref().filter(|w| !w.starts_with('/')) {\n        return Err(anyhow::Error::new(HttpError(400, format!(\"the working directory '{}' is invalid, it needs to be an absolute path\", w))));\n    }\n"
+        }
+      ],
+      "note": "Restores the pre-fix split: the check in the API translation only (its code before ae1e044)."
+    }
+  ]
+}

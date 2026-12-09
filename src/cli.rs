@@ -3007,3 +3007,7 @@ mod tests {
         assert_eq!(empty[3]["TotalCount"], "0");
     }
 }
+
+#[cfg(test)]
+#[path = "bug_pbt/cli.rs"]
+mod bug_pbt;

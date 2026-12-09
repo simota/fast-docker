@@ -1,0 +1,32 @@
+{
+  "id": "C-08",
+  "commits": [
+    "58c8163"
+  ],
+  "source": "commit message ('OomKillDisable is reported discarded'); git show 58c8163 -- src/api.rs src/inspect.rs",
+  "title": "OomKillDisable was not reported as discarded and inspect showed null when it was set",
+  "contract": "OomKillDisable=true gets the 'OomKillDisable discarded' warning; the request records whether the field was sent, so inspect shows false when sent and null when absent",
+  "status": "pbt",
+  "tests": [
+    "ops::bug_pbt::c08_prop_oom_kill_disable_is_discarded_with_a_warning",
+    "create_g4a::d32_prop_cli_prints_the_create_warnings_the_api_returns"
+  ],
+  "examples": [
+    "ops::bug_pbt::c08_example_oom_kill_disable_true"
+  ],
+  "mutants": [
+    {
+      "name": "c08_oom_ignored",
+      "kind": "revert",
+      "test": "ops::bug_pbt::c08_prop_oom_kill_disable_is_discarded_with_a_warning",
+      "edits": [
+        {
+          "file": "src/api.rs",
+          "old": "    o.oom_kill_disable = hc[\"OomKillDisable\"].as_bool();\n",
+          "new": ""
+        }
+      ]
+    }
+  ],
+  "note": "The system test checks the inspect side (false when sent, null when the body leaves it out)."
+}

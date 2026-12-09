@@ -1,0 +1,31 @@
+{
+  "id": "D-26",
+  "commits": [
+    "ae1e044"
+  ],
+  "source": "commit message (docker 29 framing of client-side errors); git show ae1e044 -- src/cli.rs",
+  "title": "--rm with --restart gave the wrong message, framed as a daemon error",
+  "contract": "With --rm and a restart policy other than none, fdock run fails client-side (ClientError) with the docker CLI's 'conflicting options: cannot specify both --restart and --rm'",
+  "status": "pbt",
+  "tests": [
+    "cli::bug_pbt::d26_prop_rm_with_restart_is_a_client_error"
+  ],
+  "examples": [
+    "cli::bug_pbt::d26_example_rm_with_restart_always"
+  ],
+  "mutants": [
+    {
+      "name": "d26_old_message",
+      "kind": "revert",
+      "test": "cli::bug_pbt::d26_prop_rm_with_restart_is_a_client_error",
+      "edits": [
+        {
+          "file": "src/cli.rs",
+          "old": "            return Err(client_err(\"conflicting options: cannot specify both --restart and --rm\"));",
+          "new": "            bail!(\"Conflicting options: --restart and --rm\");"
+        }
+      ]
+    }
+  ],
+  "note": "Residual bug at HEAD, ignored test cli::bug_pbt::d26_prop_rm_with_empty_restart_is_accepted: the docker CLI treats --restart \"\" as no policy (RestartPolicy.IsNone), fdock refuses --rm --restart \"\"."
+}

@@ -1,0 +1,49 @@
+{
+  "id": "C-06",
+  "commits": [
+    "58c8163"
+  ],
+  "source": "commit message; git show 58c8163 -- src/api.rs src/cgroup.rs src/inspect.rs; runc ConvertBlkIOToIOWeightValue",
+  "title": "Blkio weight and per-device weight/bps/iops limits were dropped; an out-of-range blkio weight was accepted",
+  "contract": "BlkioWeight outside 10..=1000 (0 = unset) fails with 'Range of blkio weight is from 10 to 1000'; blkio settings are written to io.weight ('default N', runc's conversion) and io.max with the last value per device and key taking effect",
+  "status": "pbt",
+  "tests": [
+    "ops::bug_pbt::c06_prop_blkio_weight_range",
+    "ops::bug_pbt::c06_prop_blkio_settings_are_written_to_the_io_controller"
+  ],
+  "examples": [
+    "ops::bug_pbt::c06_example_weight_5_and_io_weight_endpoints"
+  ],
+  "mutants": [
+    {
+      "name": "c06_weight_dropped_unchecked",
+      "kind": "revert",
+      "test": "ops::bug_pbt::c06_prop_blkio_weight_range",
+      "edits": [
+        {
+          "file": "src/api.rs",
+          "old": "    s.blkio_weight = u16::try_from(hc[\"BlkioWeight\"].as_u64().unwrap_or(0)).unwrap_or(u16::MAX);\n",
+          "new": ""
+        },
+        {
+          "file": "src/ops.rs",
+          "old": "    if s.blkio_weight != 0 && !(10..=1000).contains(&s.blkio_weight) {\n        return Err(invalid_parameter(\"Range of blkio weight is from 10 to 1000\"));\n    }\n",
+          "new": ""
+        }
+      ]
+    },
+    {
+      "name": "c06_io_not_written",
+      "kind": "revert",
+      "test": "ops::bug_pbt::c06_prop_blkio_settings_are_written_to_the_io_controller",
+      "edits": [
+        {
+          "file": "src/cgroup.rs",
+          "old": "    if spec.blkio_weight > 0 {\n        write_io(dir, \"io.weight\", &format!(\"default {}\", io_weight(spec.blkio_weight as u64)))?;\n    }\n    for d in &spec.blkio_weight_device {\n        if let (Some(dev), Some(w)) = (d[\"Path\"].as_str().and_then(device_numbers), d[\"Weight\"].as_u64()) {\n            write_io(dir, \"io.weight\", &format!(\"{} {}\", dev, io_weight(w)))?;\n        }\n    }\n    let mut limits: BTreeMap<String, Vec<String>> = BTreeMap::new();\n    for (key, list) in [(\"rbps\", &spec.blkio_read_bps), (\"wbps\", &spec.blkio_write_bps), (\"riops\", &spec.blkio_read_iops), (\"wiops\", &spec.blkio_write_iops)] {\n        for d in list {\n            if let (Some(dev), Some(rate)) = (d[\"Path\"].as_str().and_then(device_numbers), d[\"Rate\"].as_u64()) {\n                limits.entry(dev).or_default().push(format!(\"{}={}\", key, rate));\n            }\n        }\n    }\n    for (dev, settings) in limits {\n        write_io(dir, \"io.max\", &format!(\"{} {}\", dev, settings.join(\" \")))?;\n    }\n    Ok(())\n",
+          "new": "    Ok(())\n"
+        }
+      ]
+    }
+  ],
+  "note": "io.max is checked one device per case (a plain file keeps only the last write). The inventory's 'each key at most once per line' is not the contract: the kernel applies repeated keys in order, so the property checks the last value per key."
+}
