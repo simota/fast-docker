@@ -1,0 +1,31 @@
+{
+ "id": "A-64",
+ "commits": [
+  "08a175a"
+ ],
+ "source": "commit 08a175a (differential testing against dockerd 29.10.1, tests/compat/diff.py); docs/bug-pbt/inventory/A.md",
+ "title": "Message for a missing COPY source was not BuildKit's",
+ "contract": "A missing or .dockerignore'd non-wildcard COPY source fails with `failed to compute cache key: failed to calculate checksum of ref R::R: \"/<path>\": not found` (path cleaned of ./, leading and trailing /); present sources build",
+ "status": "pbt",
+ "tests": [
+  "build::bug_pbt_g6a::a64_prop_missing_source_reports_buildkit_not_found"
+ ],
+ "examples": [
+  "build::bug_pbt_g6a::a64_example_missing_file_message"
+ ],
+ "mutants": [
+  {
+   "name": "a64_old_message",
+   "kind": "revert",
+   "test": "build::bug_pbt_g6a::a64_prop_missing_source_reports_buildkit_not_found",
+   "edits": [
+    {
+     "file": "src/build.rs",
+     "old": "bail!(\"failed to compute cache key: failed to calculate checksum of ref {}::{}: \\\"/{}\\\": not found\", buildkit_ref(), buildkit_ref(), pat.trim_start_matches(\"./\").trim_start_matches('/').trim_end_matches('/'));",
+     "new": "bail!(\"COPY failed: file not found in build context or excluded by .dockerignore: stat {}: file does not exist\", pat);"
+    }
+   ]
+  }
+ ],
+ "note": "Reclassification considered: the old message was an error-text incompatibility on an existing path (the commit's differential test against dockerd); kept as a bug."
+}

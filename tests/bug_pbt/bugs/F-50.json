@@ -1,0 +1,32 @@
+{
+ "id": "F-50",
+ "commits": [
+  "e03cbcf"
+ ],
+ "source": "commit e03cbcf; docs/bug-pbt/inventory/F.md",
+ "title": "BuildKit Prune RPC (buildx prune) ignored the PruneRequest and deleted every record",
+ "contract": "A PruneRequest's filter expression, keepDuration and keepBytes select exactly the records BuildKit would: matching every condition, last used before now-keepDuration, least recently used first until what is left fits keepBytes",
+ "status": "pbt",
+ "tests": [
+  "buildkit::bug_pbt_g6a::f50_prop_prune_request_honoured"
+ ],
+ "examples": [
+  "buildkit::bug_pbt_g6a::f50_example_keep_duration_keeps_recent"
+ ],
+ "mutants": [
+  {
+   "name": "f50_request_ignored",
+   "kind": "analog",
+   "test": "buildkit::bug_pbt_g6a::f50_prop_prune_request_honoured",
+   "edits": [
+    {
+     "file": "src/buildkit.rs",
+     "old": "    let mut r = proto::Reader::new(req);",
+     "new": "    let mut r = proto::Reader::new(&[]);"
+    }
+   ],
+   "note": "The pre-fix dispatch arm discarded the request (s.recv()) and removed every usage record; that arm needs an h2/gRPC client. The analog makes prune_request read nothing, i.e. ignore the request, so every record is selected."
+  }
+ ],
+ "refactor": "build::select_entries: the sort/budget loop of build::select_cache over in-memory entries (select_cache now reads the cache dir and calls it)"
+}

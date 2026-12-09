@@ -1,0 +1,31 @@
+{
+ "id": "B-29",
+ "commits": [
+  "6288bf4"
+ ],
+ "source": "commit 6288bf4 (quiet legacy build output); docs/bug-pbt/inventory/B.md",
+ "title": "Quiet legacy build (API q=1) emitted aux instead of a stream line with the image ID",
+ "contract": "The legacy builder answers q=1/true with the image ID as a stream message `<id>\\n` and no aux; without quiet it sends aux.ID",
+ "status": "pbt",
+ "tests": [
+  "build_cache::b29_prop_quiet_build_streams_the_id"
+ ],
+ "examples": [
+  "build_cache::b29_example_quiet_build_prints_id"
+ ],
+ "mutants": [
+  {
+   "name": "b29_quiet_aux",
+   "kind": "revert",
+   "test": "build_cache::b29_prop_quiet_build_streams_the_id",
+   "system": true,
+   "edits": [
+    {
+     "file": "src/api.rs",
+     "old": "            let msg = if opts.quiet { json!({\"stream\": format!(\"{}\\n\", shown)}) } else { json!({\"aux\": {\"ID\": shown}}) };",
+     "new": "            let msg = json!({\"aux\": {\"ID\": shown}});"
+    }
+   ]
+  }
+ ]
+}

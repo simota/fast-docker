@@ -1,0 +1,31 @@
+{
+ "id": "F-57",
+ "commits": [
+  "b1b2a64"
+ ],
+ "introduced": "e03cbcf",
+ "source": "PR #8 review (P2, build.rs:789); commit b1b2a64; docs/bug-pbt/inventory/F.md",
+ "title": "A build cache hit did not refresh LastUsedAt, so age and keep-storage pruning evicted hot records",
+ "contract": "Every cache hit makes the record's LastUsedAt recent: after any build, exactly that build's step records are recent and pruning until the build's start keeps all of them",
+ "status": "pbt",
+ "tests": [
+  "build::bug_pbt_g6a::f57_prop_cache_hit_refreshes_last_used"
+ ],
+ "examples": [
+  "build::bug_pbt_g6a::f57_example_hit_is_recent"
+ ],
+ "mutants": [
+  {
+   "name": "f57_hit_not_touched",
+   "kind": "revert",
+   "test": "build::bug_pbt_g6a::f57_prop_cache_hit_refreshes_last_used",
+   "edits": [
+    {
+     "file": "src/build.rs",
+     "old": "            let _ = fs::File::options().write(true).open(&path).and_then(|f| f.set_modified(std::time::SystemTime::now()));\n",
+     "new": ""
+    }
+   ]
+  }
+ ]
+}
