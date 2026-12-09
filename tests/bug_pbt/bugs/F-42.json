@@ -1,0 +1,55 @@
+{
+  "id": "F-42",
+  "commits": [
+    "63dd5bc"
+  ],
+  "source": "docs/store-consistency.md (acceptance condition 5: read failures cannot authorize destructive decisions); hunks of 63dd5bc in src/cli.rs info_json, src/api.rs manifest_summaries, src/inspect.rs network (list_all/list_live().unwrap_or_default())",
+  "title": "reporting paths hid container read errors (info counts, image manifest users, network inspect endpoints)",
+  "contract": "Under any store read failure, docker info container counts, network inspect Containers and images --tree manifest users either fail or report exactly what the intact store reports, which matches the containers",
+  "status": "pbt",
+  "tests": [
+    "api::bug_pbt_g8::f42_prop_reports_never_hide_container_read_errors"
+  ],
+  "examples": [
+    "api::bug_pbt_g8::f42_example_info_with_unreadable_container"
+  ],
+  "note": "Faults generated: corrupt or directory config.json/state.json, record ID not matching its directory, attribute/live index marker as a directory, a volume's index bucket or the live index as a file, the containers directory as a file. Inventory: non-destructive, same defect class (hidden read errors).",
+  "mutants": [
+    {
+      "name": "f42_info_swallows_read_error",
+      "kind": "revert",
+      "test": "api::bug_pbt_g8::f42_prop_reports_never_hide_container_read_errors",
+      "edits": [
+        {
+          "file": "src/cli.rs",
+          "old": "    let all = container::list_all()?;",
+          "new": "    let all = container::list_all().unwrap_or_default();"
+        }
+      ]
+    },
+    {
+      "name": "f42_network_inspect_swallows_read_error",
+      "kind": "revert",
+      "test": "api::bug_pbt_g8::f42_prop_reports_never_hide_container_read_errors",
+      "edits": [
+        {
+          "file": "src/inspect.rs",
+          "old": "    for c in crate::container::list_live()? {",
+          "new": "    for c in crate::container::list_live().unwrap_or_default() {"
+        }
+      ]
+    },
+    {
+      "name": "f42_manifest_summaries_swallow_read_error",
+      "kind": "revert",
+      "test": "api::bug_pbt_g8::f42_prop_reports_never_hide_container_read_errors",
+      "edits": [
+        {
+          "file": "src/api.rs",
+          "old": "    let containers = container::list_all()?;\n    Ok(entries",
+          "new": "    let containers = container::list_all().unwrap_or_default();\n    Ok(entries"
+        }
+      ]
+    }
+  ]
+}

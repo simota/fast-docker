@@ -1,0 +1,32 @@
+{
+  "id": "F-29",
+  "commits": [
+    "63dd5bc"
+  ],
+  "source": "docs/store-consistency.md (acceptance condition 5: read failures cannot authorize destructive decisions); hunks of 63dd5bc in src/image.rs (drop_unreferenced: list_all().map(..).unwrap_or_default())",
+  "title": "image variant GC deleted variants used by containers when the container read failed",
+  "contract": "Under any container-store read failure, untag/delete either fail with no event and the store unchanged or behave as on the intact store; an image used by a container is never removed by the variant GC",
+  "status": "pbt",
+  "tests": [
+    "image::bug_pbt_g8::f29_prop_variant_gc_fails_closed_on_container_read_errors"
+  ],
+  "examples": [
+    "image::tests::variant_removal_read_failure_preserves_repository_and_all_images",
+    "image::tests::variant_removal_retains_container_and_repository_references"
+  ],
+  "note": "Faults generated: corrupt or directory config.json/state.json, record ID not matching its directory, attribute/live index marker as a directory, a volume's index bucket or the live index as a file, the containers directory as a file. Plus corrupt/directory repositories.json.",
+  "mutants": [
+    {
+      "name": "f29_container_read_error_means_unused",
+      "kind": "revert",
+      "test": "image::bug_pbt_g8::f29_prop_variant_gc_fails_closed_on_container_read_errors",
+      "edits": [
+        {
+          "file": "src/image.rs",
+          "old": "crate::container::list_all_in(containers)?.into_iter().map(|c| c.spec.image_id).collect();",
+          "new": "crate::container::list_all_in(containers).unwrap_or_default().into_iter().map(|c| c.spec.image_id).collect();"
+        }
+      ]
+    }
+  ]
+}

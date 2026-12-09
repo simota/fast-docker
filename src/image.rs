@@ -1406,3 +1406,7 @@ mod tests {
 #[cfg(test)]
 #[path = "bug_pbt/image_g6b.rs"]
 mod bug_pbt_g6b;
+
+#[cfg(test)]
+#[path = "bug_pbt/image_g8.rs"]
+mod bug_pbt_g8;

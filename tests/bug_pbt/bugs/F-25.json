@@ -1,0 +1,36 @@
+{
+  "id": "F-25",
+  "commits": [
+    "63dd5bc"
+  ],
+  "source": "docs/store-consistency.md (acceptance condition 5: read failures cannot authorize destructive decisions); hunks of 63dd5bc in src/ops.rs (volumes_in_use, volume_in_use, remove_volume, prune_volumes)",
+  "title": "volume rm (no force) and volume prune treated a failed container read as 'volume unused' and deleted in-use volumes",
+  "contract": "Under any store read failure, volume rm either fails leaving the store unchanged or behaves as without the fault; volume prune never removes a volume the fault-free store keeps; fault-free: a volume is in use iff a container mounts it",
+  "status": "pbt",
+  "tests": [
+    "ops::bug_pbt_g8::f25_prop_volume_removal_and_prune_fail_closed"
+  ],
+  "examples": [
+    "ops::bug_pbt_g8::f25_example_unreadable_user_keeps_its_volume"
+  ],
+  "note": "Faults generated: corrupt or directory config.json/state.json, record ID not matching its directory, attribute/live index marker as a directory, a volume's index bucket or the live index as a file, the containers directory as a file. Prune is not all-or-nothing at HEAD (an index-bucket fault on a later candidate fails remove_volume's re-check after earlier unused candidates were removed; no in-use volume is lost): ignored property ops::bug_pbt_g8::f25_prop_volume_prune_is_all_or_nothing keeps the counterexample.",
+  "mutants": [
+    {
+      "name": "f25_read_errors_mean_unused",
+      "kind": "revert",
+      "test": "ops::bug_pbt_g8::f25_prop_volume_removal_and_prune_fail_closed",
+      "edits": [
+        {
+          "file": "src/ops.rs",
+          "old": "    Ok(container::list_all()?\n        .iter()",
+          "new": "    Ok(container::list_all()\n        .unwrap_or_default()\n        .iter()"
+        },
+        {
+          "file": "src/ops.rs",
+          "old": "    Ok(container::volume_users(name)?.into_iter().next().map(|c| c.id))",
+          "new": "    Ok(container::volume_users(name).unwrap_or_default().into_iter().next().map(|c| c.id))"
+        }
+      ]
+    }
+  ]
+}

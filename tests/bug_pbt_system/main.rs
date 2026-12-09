@@ -10,6 +10,8 @@ mod volumes_g1;
 mod create_g4a;
 mod transfer_g6b;
 mod network;
+mod compose_g8;
+mod plugins_g8;
 
 #[test]
 #[ignore = "system: needs root and cgroup2 (scripts/bug_pbt_system.sh)"]

@@ -1,0 +1,37 @@
+{
+  "id": "F-61",
+  "commits": [
+    "6d56ba9"
+  ],
+  "introduced": "087c167",
+  "source": "commit message ('any event restarts the quiet period, not only events for paths new to the batch'); hunk of 6d56ba9 in src/watch.rs (Watcher::wait_once)",
+  "title": "the inotify debounce ended a batch during repeated writes to a path already in the batch",
+  "contract": "A batch of changes ends only after the watched tree has been quiet for QUIET (bounded by MAX_BATCH), whether or not the events repeat paths already in the batch",
+  "status": "pbt",
+  "tests": [
+    "watch::bug_pbt_g8::f61_prop_batch_ends_only_after_the_last_write"
+  ],
+  "examples": [
+    "watch::tests::repeated_writes_to_one_file_keep_the_batch_open"
+  ],
+  "note": "Real inotify and a writer thread with generated gaps below QUIET; timing-based like the original example (the gaps leave >= 250 ms of margin).",
+  "mutants": [
+    {
+      "name": "f61_only_new_paths_extend_the_batch",
+      "kind": "revert",
+      "test": "watch::bug_pbt_g8::f61_prop_batch_ends_only_after_the_last_write",
+      "edits": [
+        {
+          "file": "src/watch.rs",
+          "old": "        let (overflow, events) = ino.read_events(triggers, changed)?;",
+          "new": "        let before = changed.len();\n        let (overflow, _events) = ino.read_events(triggers, changed)?;"
+        },
+        {
+          "file": "src/watch.rs",
+          "old": "        Ok(events > 0 || overflow)",
+          "new": "        Ok(changed.len() > before || overflow)"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "id": "F-43",
+  "commits": [
+    "63dd5bc"
+  ],
+  "source": "hunks of 63dd5bc in src/swarm.rs (start_task, service_remove_local)",
+  "title": "swarm task start returned a stale handle on read error; swarm service removal reloaded task containers by ID",
+  "contract": "A task container handle is refreshed without hiding read errors and without following a reused ID to another incarnation",
+  "status": "not-pbt",
+  "reason": "No generable input reaches either changed decision. start_task: the reload error happens inside one CLI/API call between ops::start and the reload, with no hook to inject a store fault there (an external writer would race a sub-millisecond window). service_remove_local: Container::load(id) and c.current() differ only when the task's container ID was reused by another incarnation, but swarm task container IDs are fresh random IDs and no interface can force one; the fault-only difference (a read error) is swallowed by `if let Ok` in both versions.",
+  "tests": [],
+  "examples": [],
+  "mutants": []
+}

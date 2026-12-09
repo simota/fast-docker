@@ -1099,10 +1099,8 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
         }
         ("GET", ["volumes"]) => {
             let filter = filters::VolumeFilter::compile(Filters::from_query(req.q("filters"))?)?;
-            let used = if filter.needs_used() { ops::volumes_in_use()? } else { Default::default() };
-            let list: Vec<Value> = ops::list_volumes()
+            let list: Vec<Value> = ops::filtered_volumes(&filter)?
                 .iter()
-                .filter(|v| filter.matches(v, |n| used.contains(n)))
                 .map(inspect::volume)
                 .collect();
             conn.json(200, &json!({"Volumes": list, "Warnings": []}))?;
@@ -2554,3 +2552,7 @@ pub(crate) mod bug_pbt_g6b;
 #[cfg(test)]
 #[path = "bug_pbt/api.rs"]
 mod bug_pbt;
+
+#[cfg(test)]
+#[path = "bug_pbt/api_g8.rs"]
+mod bug_pbt_g8;
