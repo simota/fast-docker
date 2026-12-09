@@ -18,7 +18,9 @@ for l in sys.stdin:
     x=json.loads(l)
     if x.get("reason")=="compiler-artifact" and x.get("executable") and x["target"]["name"]=="fdock": print(x["executable"])')
 export FDOCK_PBT_BIN="$FDOCK"
-run="$BIN --ignored --test-threads=1 $*"
+# Bridges, iptables rules and cgroups are host-global: one system run at a time,
+# across every checkout on this host.
+run="flock /tmp/fdock-bug-pbt-system.lock $BIN --ignored --test-threads=1 $*"
 if [ "$(stat -f -c %T /sys/fs/cgroup)" = cgroup2fs ]; then
   exec sh -c "$run"
 fi

@@ -9,7 +9,7 @@ Every bug fixed in this repository's history has a record in `bugs/<ID>.json`:
   "introduced": "4eee383",
   "title": "before/since kept only the last value",
   "contract": "every before/since reference constrains the result; value order is irrelevant",
-  "status": "pbt",                      // pbt | not-pbt
+  "status": "pbt",                      // pbt | not-pbt | not-a-bug (reclassified, with evidence in "reason")
   "reason": "",                         // required when status != pbt
   "tests": ["filters::bug_pbt::d34_prop_time_bounds_use_every_reference"],
   "examples": ["filters::bug_pbt::d34_example_pr1_review"],
