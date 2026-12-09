@@ -31,6 +31,10 @@ pub struct CreateOpts {
     pub platform: Option<String>,
     /// Requested OCI runtime; only validated, fdock always runs containers itself.
     pub runtime: String,
+    /// `OomKillDisable` / `MemorySwappiness` as requested. Neither is supported
+    /// on cgroup v2: both are discarded with a warning, like Docker does.
+    pub oom_kill_disable: Option<bool>,
+    pub memory_swappiness: Option<i64>,
 }
 
 impl CreateOpts {
@@ -38,6 +42,21 @@ impl CreateOpts {
     pub fn for_image(image: &str) -> CreateOpts {
         CreateOpts { spec: Spec { image: image.to_string(), ..Default::default() }, pull: "never".into(), ..Default::default() }
     }
+}
+
+/// Warnings for a create request, returned by the API and printed by the CLI.
+pub fn create_warnings(opts: &CreateOpts) -> Vec<&'static str> {
+    let mut w = Vec::new();
+    if opts.memory_swappiness.is_some_and(|v| v >= 0) {
+        w.push("Your kernel does not support memory swappiness capabilities or the cgroup is not mounted. Memory swappiness discarded.");
+    }
+    if opts.oom_kill_disable == Some(true) {
+        w.push("Your kernel does not support OomKillDisable. OomKillDisable discarded.");
+    }
+    if !opts.spec.links.is_empty() && matches!(opts.spec.network.as_str(), "" | "default" | network::DEFAULT_NETWORK) {
+        w.push("Links on the default bridge network are deprecated and will be removed in a future release. Use a custom network instead.");
+    }
+    w
 }
 
 pub const RESTART_POLICIES: [&str; 4] = ["no", "always", "unless-stopped", "on-failure"];
@@ -275,6 +294,7 @@ pub fn create(opts: CreateOpts, err: &mut dyn Write) -> Result<Container> {
     }
     let mut spec = opts.spec.clone();
     spec.image_id = image_id.clone();
+    spec.oom_kill_disable = opts.oom_kill_disable.map(|_| false);
     let entrypoint_overridden = opts.entrypoint.is_some();
     spec.entrypoint = match opts.entrypoint {
         Some(e) if e.len() == 1 && e[0].is_empty() => vec![],

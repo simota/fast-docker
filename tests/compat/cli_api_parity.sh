@@ -104,6 +104,42 @@ case "$($F ps -a --filter nokey 2>&1)" in
   *) fail=$((fail + 1)); echo "FAIL: ps --filter without '=' is not rejected" ;;
 esac
 
+# A container created by `fdock create FLAGS` must look exactly like one the
+# docker CLI creates with the same FLAGS through the API, warnings included.
+n=0
+inspected() {
+  $F inspect "$1" | jq -S '.[0] | del(.Id, .Created, .Name, .HostnamePath, .HostsPath, .ResolvConfPath, .LogPath, .GraphDriver, .Config.Hostname)'
+}
+create_same() {
+  n=$((n + 1))
+  local wa wb a b
+  wa=$($F create --name pf$n -l parity=1 "$@" "$IMAGE" true 2>&1 >/dev/null)
+  wb=$($D create --name pd$n -l parity=1 "$@" "$IMAGE" true 2>&1 >/dev/null)
+  a=$(inspected pf$n 2>&1); b=$(inspected pd$n 2>&1)
+  if [ "$a" == "$b" ] && [ "$wa" == "$wb" ]; then
+    pass=$((pass + 1))
+  else
+    fail=$((fail + 1))
+    echo "DIFF: create $*"
+    [ "$wa" == "$wb" ] || echo "  warnings: fdock=[$wa] docker=[$wb]"
+    diff <(echo "$a") <(echo "$b") | grep '^[<>]' | head -10 | sed 's/^/  /'
+  fi
+}
+create_same -e A=1 -w /tmp -u 1000
+create_same --memory 64m --memory-swap 128m --cpus 1.5 --cpu-shares 512 --pids-limit 50
+create_same -p 8080:80 -p 127.0.0.1:9090:90/udp --expose 7000
+create_same -v /tmp:/data:ro --tmpfs /run:size=64k --mount type=volume,source=parityvol,target=/v
+create_same --restart on-failure:3 --stop-signal SIGINT --stop-timeout 5 --init
+create_same --cap-add net_admin --cap-drop CHOWN --cap-add all --read-only --security-opt no-new-privileges
+create_same --dns 1.1.1.1 --dns-search x.com --dns-option ndots:2 --add-host h:1.2.3.4 --hostname box --domainname d.com
+create_same --health-cmd true --health-interval 5s --health-retries 2
+create_same --ulimit nofile=100:200 --sysctl net.ipv4.ip_forward=1 --shm-size 128m --oom-score-adj 100
+create_same --log-driver json-file --log-opt max-size=1m --entrypoint /bin/sh -t -i
+create_same --cpuset-mems 0 --blkio-weight 300 --annotation a=b --device-cgroup-rule 'c 1:3 r'
+create_same --blkio-weight-device /dev/null:200 --device-read-bps /dev/null:1mb --device-write-iops /dev/null:100
+create_same --link-local-ip 169.254.1.1 --oom-kill-disable --memory-swappiness 10
+$F volume rm parityvol >/dev/null 2>&1
+
 json='Content-Type: application/json'
 status "unknown filter key" 400 'http://x/containers/json?filters=%7B%22bogus%22%3A%5B%221%22%5D%7D'
 status "malformed filters" 400 'http://x/containers/json?filters=%7Bbad'

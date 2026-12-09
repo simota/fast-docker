@@ -599,18 +599,7 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
         }
         ("POST", ["containers", "create"]) => {
             let body = conn.body_json(req)?;
-            let c = create_from_api(req.q("name"), &body, req.q("platform"))?;
-            let mut warnings = Vec::new();
-            let hc = &body["HostConfig"];
-            if hc["MemorySwappiness"].as_i64().is_some_and(|v| v >= 0) {
-                warnings.push("Your kernel does not support memory swappiness capabilities or the cgroup is not mounted. Memory swappiness discarded.");
-            }
-            if hc["OomKillDisable"].as_bool() == Some(true) {
-                warnings.push("Your kernel does not support OomKillDisable. OomKillDisable discarded.");
-            }
-            if hc["Links"].as_array().is_some_and(|l| !l.is_empty()) && matches!(hc["NetworkMode"].as_str().unwrap_or(""), "" | "default" | "bridge") {
-                warnings.push("Links on the default bridge network are deprecated and will be removed in a future release. Use a custom network instead.");
-            }
+            let (c, warnings) = create_from_api(req.q("name"), &body, req.q("platform"))?;
             conn.json(201, &json!({"Id": c.id, "Warnings": warnings}))?;
         }
         ("POST", ["containers", "prune"]) => {
@@ -1346,7 +1335,7 @@ fn strs(v: &Value) -> Vec<String> {
 
 /// Translates a `POST /containers/create` body into a create request. Checks
 /// that apply to the CLI as well live in `ops::validate_create`.
-fn create_from_api(name: Option<&str>, b: &Value, platform: Option<&str>) -> Result<Container> {
+fn create_from_api(name: Option<&str>, b: &Value, platform: Option<&str>) -> Result<(Container, Vec<&'static str>)> {
     let image = b["Image"].as_str().ok_or_else(|| anyhow::Error::new(HttpError(400, "Config cannot be empty in order to create a container".into())))?;
     let hc = &b["HostConfig"];
     let mut o = CreateOpts::for_image(image);
@@ -1491,9 +1480,6 @@ fn create_from_api(name: Option<&str>, b: &Value, platform: Option<&str>) -> Res
     if let Some(a) = hc["Annotations"].as_object() {
         s.annotations = a.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string())).collect();
     }
-    if hc["OomKillDisable"].as_bool().is_some() {
-        s.oom_kill_disable = Some(false);
-    }
     s.pids_limit = hc["PidsLimit"].as_i64().unwrap_or(0);
     s.oom_score_adj = hc["OomScoreAdj"].as_i64().unwrap_or(0);
     s.privileged = hc["Privileged"].as_bool().unwrap_or(false);
@@ -1530,8 +1516,11 @@ fn create_from_api(name: Option<&str>, b: &Value, platform: Option<&str>) -> Res
     if let Some(d) = hc["Devices"].as_array() {
         s.devices = d.iter().map(|x| format!("{}:{}", x["PathOnHost"].as_str().unwrap_or_default(), x["PathInContainer"].as_str().unwrap_or_default())).collect();
     }
+    o.oom_kill_disable = hc["OomKillDisable"].as_bool();
+    o.memory_swappiness = hc["MemorySwappiness"].as_i64();
+    let warnings = ops::create_warnings(&o);
     let mut sink = io::sink();
-    ops::create(o, &mut sink)
+    Ok((ops::create(o, &mut sink)?, warnings))
 }
 
 fn peer_gone(fd: i32) -> bool {
