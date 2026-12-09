@@ -1,0 +1,44 @@
+{
+  "id": "A-36",
+  "commits": [
+    "08a175a"
+  ],
+  "source": "commit message lists it among features, but `inspect --format` existed and printed wrong output (exit 0, '<no value>') where dockerd fails; classified as a bug per the inventory rule",
+  "title": "inspect --format printed <no value> for missing keys instead of failing",
+  "contract": "docker inspect renders with missingkey=error: a template action fails exactly when its path reaches a map lacking the next key, with Go's message 'template: :L:C: executing \"\" at <TOKEN>: map has no entry for key \"K\"' (C = byte column of the '.' before K); non-strict rendering never fails on a missing key",
+  "status": "pbt",
+  "tests": [
+    "format::bug_pbt_g3::a36_prop_strict_render_fails_exactly_on_missing_map_keys"
+  ],
+  "examples": [
+    "format::bug_pbt_g3::a36_example_missing_state_key"
+  ],
+  "mutants": [
+    {
+      "name": "a36_missing_keys_ignored",
+      "kind": "revert",
+      "test": "format::bug_pbt_g3::a36_prop_strict_render_fails_exactly_on_missing_map_keys",
+      "edits": [
+        {
+          "file": "src/format.rs",
+          "old": "fn lookup_checked(v: &Value, path: &str, tok: &str, ctx: &Ctx) -> Result<Value> {\n    if !ctx.strict {",
+          "new": "fn lookup_checked(v: &Value, path: &str, tok: &str, ctx: &Ctx) -> Result<Value> {\n    if !ctx.strict || true {"
+        }
+      ],
+      "note": "pre-fix lookups never checked keys (there was no strict mode); the flag is kept so callers compile"
+    },
+    {
+      "name": "a36_column_off_by_one",
+      "kind": "analog",
+      "test": "format::bug_pbt_g3::a36_prop_strict_render_fails_exactly_on_missing_map_keys",
+      "edits": [
+        {
+          "file": "src/format.rs",
+          "old": "key_offset: consumed.saturating_sub(1), key: part.to_string() }));\n                }\n            },\n            _ => &NULL,",
+          "new": "key_offset: consumed, key: part.to_string() }));\n                }\n            },\n            _ => &NULL,"
+        }
+      ],
+      "note": "the position logic (line:col) did not exist before the fix; an off-by-one column is the same class of error"
+    }
+  ]
+}

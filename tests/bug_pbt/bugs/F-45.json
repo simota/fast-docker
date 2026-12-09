@@ -1,0 +1,31 @@
+{
+  "id": "F-45",
+  "commits": [
+    "e03cbcf"
+  ],
+  "source": "commit message and diff; docs/bug-pbt/inventory (verified against the commit's hunks)",
+  "title": "ImageUsage.TotalSize counted shared layers once per image",
+  "contract": "ImageUsage.TotalSize == LayersSize (each layer once) <= the sum of image sizes, and ImageUsage.Reclaimable <= TotalSize",
+  "status": "pbt",
+  "tests": [
+    "api::bug_pbt_g3::f45_prop_image_usage_total_counts_shared_layers_once",
+    "api::bug_pbt_g3::c26_prop_usage_counts_present_only_when_nonzero"
+  ],
+  "examples": [
+    "api::bug_pbt_g3::f45_example_shared_layer_once"
+  ],
+  "mutants": [
+    {
+      "name": "f45_sum_of_image_sizes",
+      "kind": "revert",
+      "test": "api::bug_pbt_g3::f45_prop_image_usage_total_counts_shared_layers_once",
+      "edits": [
+        {
+          "file": "src/api.rs",
+          "old": "        let total: u64 = df[\"LayersSize\"].as_u64().unwrap_or_else(|| images.iter().map(|i| i[\"Size\"].as_u64().unwrap_or(0)).sum());",
+          "new": "        let total: u64 = images.iter().map(|i| i[\"Size\"].as_u64().unwrap_or(0)).sum();"
+        }
+      ]
+    }
+  ]
+}

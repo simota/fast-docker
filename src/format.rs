@@ -785,3 +785,7 @@ mod tests {
         assert_eq!(s, "CONTAINER ID   NAMES\nabc            n1\ndefghi         n2\n");
     }
 }
+
+#[cfg(test)]
+#[path = "bug_pbt/format_g3.rs"]
+mod bug_pbt_g3;

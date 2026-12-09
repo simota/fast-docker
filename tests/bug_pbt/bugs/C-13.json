@@ -1,0 +1,30 @@
+{
+  "id": "C-13",
+  "commits": [
+    "58c8163"
+  ],
+  "source": "commit message and diff; docs/bug-pbt/inventory (verified against the commit's hunks)",
+  "title": "explicit HEALTHCHECK NONE / disabled check dropped from the container config",
+  "contract": "The created container's Config.Healthcheck is absent only when neither image nor request has one; an explicit {\"Test\":[\"NONE\"]} (from either) is kept; fields merge request-over-image",
+  "status": "pbt",
+  "tests": [
+    "api::bug_pbt_g3::c13_prop_disabled_healthcheck_is_kept_in_config"
+  ],
+  "examples": [
+    "api::bug_pbt_g3::c13_example_no_healthcheck_kept"
+  ],
+  "mutants": [
+    {
+      "name": "c13_filter_enabled",
+      "kind": "revert",
+      "test": "api::bug_pbt_g3::c13_prop_disabled_healthcheck_is_kept_in_config",
+      "edits": [
+        {
+          "file": "src/ops.rs",
+          "old": "        None => image_health,\n    };",
+          "new": "        None => image_health,\n    }\n    .filter(|h| h.enabled());"
+        }
+      ]
+    }
+  ]
+}

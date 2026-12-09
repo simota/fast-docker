@@ -1,0 +1,30 @@
+{
+  "id": "F-47",
+  "commits": [
+    "e03cbcf"
+  ],
+  "source": "commit message and diff; docs/bug-pbt/inventory (verified against the commit's hunks)",
+  "title": "system df Build Cache row hard-coded to 0",
+  "contract": "The system df summary rows equal the docker CLI aggregates over the detail items, the Build Cache row included (count, in-use count, non-shared size, size not in use)",
+  "status": "pbt",
+  "tests": [
+    "cli::bug_pbt_g3::f47_prop_df_summary_rows_aggregate_the_detail"
+  ],
+  "examples": [
+    "cli::bug_pbt_g3::f47_example_build_cache_row_is_counted"
+  ],
+  "mutants": [
+    {
+      "name": "f47_build_cache_zero",
+      "kind": "revert",
+      "test": "cli::bug_pbt_g3::f47_prop_df_summary_rows_aggregate_the_detail",
+      "edits": [
+        {
+          "file": "src/cli.rs",
+          "old": "        row(\"Build Cache\", cache.len(), cache.iter().filter(|b| in_use(b)).count(), b_total, reclaimable(b_total.saturating_sub(b_in_use), b_total, false)),",
+          "new": "        row(\"Build Cache\", 0, 0, 0 * (b_total + b_in_use), \"0B\".to_string()),"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "id": "A-30",
+  "commits": [
+    "08a175a"
+  ],
+  "source": "commit message and diff; docs/bug-pbt/inventory (verified against the commit's hunks)",
+  "title": "storage driver reported as overlay2 with host paths",
+  "contract": "(none violated) Driver/GraphDriver naming is a property of the daemon's storage configuration",
+  "status": "not-a-bug",
+  "reason": "Parent 08a175a^ reported a self-consistent classic graph-driver shape: container and image inspect Driver / GraphDriver.Name \"overlay2\" with Data {LowerDir, UpperDir, MergedDir, WorkDir} (the real overlay dirs fdock mounts), and info Driver \"overlay2\" (hunks '-        \"Driver\": \"overlay2\",' in inspect::container and cli::info_json). That is what dockerd emits with the overlay2 graph driver. The commit switched every place to the containerd-snapshotter shape (\"overlayfs\", Data null, DriverStatus driver-type io.containerd.snapshotter.v1) to match the one reference daemon of tests/compat/diff.py. Both are valid Docker responses for different daemon configurations; no contract was violated before, and the three places agreed both before and after.",
+  "tests": [],
+  "examples": [],
+  "mutants": []
+}

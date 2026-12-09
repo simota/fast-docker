@@ -1,0 +1,31 @@
+{
+  "id": "C-28",
+  "commits": [
+    "e9ee864"
+  ],
+  "source": "commit message and diff; docs/bug-pbt/inventory (verified against the commit's hunks)",
+  "title": "container changes unsorted and serialised with Kind before Path",
+  "contract": "GET /containers/{id}/changes lists every path of the writable layer once, sorted bytewise by Path, each as {\"Path\":..,\"Kind\":..} with Path first (Kind 0 when a lower layer has the path, else 1)",
+  "status": "pbt",
+  "tests": [
+    "api::bug_pbt_g3::c28_prop_changes_sorted_by_path_with_path_first"
+  ],
+  "examples": [
+    "api::bug_pbt_g3::c28_example_sorted_path_first"
+  ],
+  "mutants": [
+    {
+      "name": "c28_dfs_order_kind_first",
+      "kind": "revert",
+      "test": "api::bug_pbt_g3::c28_prop_changes_sorted_by_path_with_path_first",
+      "edits": [
+        {
+          "file": "src/api.rs",
+          "old": "            let mut list = changes(&c)?;\n            list.sort_by(|a, b| a[\"Path\"].as_str().cmp(&b[\"Path\"].as_str()));\n            let body = format!(\"[{}]\", list.iter().map(|e| format!(\"{{\\\"Path\\\":{},\\\"Kind\\\":{}}}\", e[\"Path\"], e[\"Kind\"])).collect::<Vec<_>>().join(\",\"));\n            conn.send(200, \"application/json\", format!(\"{}\\n\", body).as_bytes(), &[])?;",
+          "new": "            conn.json(200, &Value::Array(changes(&c)?))?;"
+        }
+      ]
+    }
+  ],
+  "note": "whiteouts (Kind 2) need mknod and are not generated"
+}

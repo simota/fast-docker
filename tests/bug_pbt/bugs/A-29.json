@@ -1,0 +1,30 @@
+{
+  "id": "A-29",
+  "commits": [
+    "08a175a"
+  ],
+  "source": "commit message and diff; docs/bug-pbt/inventory (verified against the commit's hunks)",
+  "title": "image inspect Config lacked Docker's default container-config keys",
+  "contract": "Before API 1.50 image inspect Config has every container.Config key (Hostname ... Labels) with set fields keeping their stored values; strict templates on those keys (and on OCI config keys at any version) do not fail",
+  "status": "pbt",
+  "tests": [
+    "inspect::bug_pbt_g3::a29_prop_image_config_has_docker_default_keys"
+  ],
+  "examples": [
+    "inspect::bug_pbt_g3::a29_example_tty_default_false"
+  ],
+  "mutants": [
+    {
+      "name": "a29_stored_keys_only",
+      "kind": "revert",
+      "test": "inspect::bug_pbt_g3::a29_prop_image_config_has_docker_default_keys",
+      "edits": [
+        {
+          "file": "src/inspect.rs",
+          "old": "        \"Config\": image_config(&cfg.config),",
+          "new": "        \"Config\": serde_json::to_value(&cfg.config).unwrap_or(Value::Null),"
+        }
+      ]
+    }
+  ]
+}

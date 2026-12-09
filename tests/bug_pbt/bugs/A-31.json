@@ -1,0 +1,35 @@
+{
+  "id": "A-31",
+  "commits": [
+    "08a175a"
+  ],
+  "source": "commit message and diff; docs/bug-pbt/inventory (verified against the commit's hunks)",
+  "title": "endpoint Aliases included the short container ID and DNSNames omitted user aliases",
+  "contract": "On a user-defined network Aliases is the user aliases (null when none) and DNSNames is [name] ++ aliases ++ [short id]; on the default bridge both are null",
+  "status": "pbt",
+  "tests": [
+    "inspect::bug_pbt_g3::a31_prop_endpoint_aliases_and_dns_names"
+  ],
+  "examples": [
+    "inspect::bug_pbt_g3::a31_example_no_alias_no_short_id"
+  ],
+  "mutants": [
+    {
+      "name": "a31_short_id_alias",
+      "kind": "revert",
+      "test": "inspect::bug_pbt_g3::a31_prop_endpoint_aliases_and_dns_names",
+      "edits": [
+        {
+          "file": "src/inspect.rs",
+          "old": "    let aliases: Vec<String> = att.map(|a| a.aliases.clone()).unwrap_or_default();\n    let dns_names: Vec<String> = std::iter::once(c.name.clone()).chain(aliases.iter().cloned()).chain(std::iter::once(c.id[..12].to_string())).collect();",
+          "new": "    let mut aliases: Vec<String> = att.map(|a| a.aliases.clone()).unwrap_or_default();\n    if n.is_user_defined() {\n        aliases.push(c.id[..12].to_string());\n    }\n    let dns_names: Vec<String> = vec![c.name.clone(), c.id[..12].to_string()];"
+        },
+        {
+          "file": "src/inspect.rs",
+          "old": "        \"Aliases\": if n.is_user_defined() && !aliases.is_empty() { json!(aliases) } else { Value::Null },",
+          "new": "        \"Aliases\": if n.is_user_defined() { json!(aliases) } else { Value::Null },"
+        }
+      ]
+    }
+  ]
+}
