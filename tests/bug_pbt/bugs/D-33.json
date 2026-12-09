@@ -1,0 +1,56 @@
+{
+  "id": "D-33",
+  "commits": [
+    "94aded9"
+  ],
+  "source": "commit message ('fdock run had no --cpuset-mems, ... (clap took the flag for the image name)'); git show 94aded9 -- src/cli.rs",
+  "title": "fdock run lacked options the API took (--cpuset-mems, --blkio-weight[-device], --device-*-bps/iops, --device-cgroup-rule, --memory-swappiness, --annotation, --link-local-ip); clap took them for the image",
+  "contract": "These flags parse as options with the docker CLI's client-side checks and give the request the API gets from the docker CLI's body; parse_weight_device accepts /dev/X:w iff w is 0 or 10..=1000",
+  "status": "pbt",
+  "tests": [
+    "cli::bug_pbt::d33_prop_api_only_options_parse_like_the_docker_cli",
+    "cli::bug_pbt::d33_prop_weight_device_oracle"
+  ],
+  "examples": [
+    "cli::bug_pbt::d33_example_cpuset_mems_is_an_option"
+  ],
+  "mutants": [
+    {
+      "name": "d33_no_cpuset_mems_flag",
+      "kind": "revert",
+      "test": "cli::bug_pbt::d33_prop_api_only_options_parse_like_the_docker_cli",
+      "edits": [
+        {
+          "file": "src/cli.rs",
+          "old": "    #[arg(long = \"cpuset-mems\")]\n",
+          "new": "    #[arg(skip)]\n"
+        }
+      ]
+    },
+    {
+      "name": "d33_no_memory_swappiness_flag",
+      "kind": "revert",
+      "test": "cli::bug_pbt::d33_prop_api_only_options_parse_like_the_docker_cli",
+      "edits": [
+        {
+          "file": "src/cli.rs",
+          "old": "    #[arg(long = \"memory-swappiness\")]\n",
+          "new": "    #[arg(skip)]\n"
+        }
+      ]
+    },
+    {
+      "name": "d33_no_blkio_weight_device_flag",
+      "kind": "revert",
+      "test": "cli::bug_pbt::d33_prop_api_only_options_parse_like_the_docker_cli",
+      "edits": [
+        {
+          "file": "src/cli.rs",
+          "old": "    #[arg(long = \"blkio-weight-device\")]\n",
+          "new": "    #[arg(skip)]\n"
+        }
+      ]
+    }
+  ],
+  "note": "Inventory marked it uncertain (new options); kept: `fdock run --cpuset-mems 0 alpine` was accepted by clap and misparsed (the flag became the image). The revert makes clap not know the flag again."
+}

@@ -1,0 +1,32 @@
+{
+  "id": "B-08",
+  "commits": [
+    "e725be6"
+  ],
+  "source": "commit message ('MemorySwappiness on cgroup v2 now warns like Docker instead of silently discarding it'); git show e725be6 -- src/api.rs",
+  "title": "MemorySwappiness was discarded without dockerd's warning",
+  "contract": "A create body with MemorySwappiness >= 0 gets the cgroup v2 'Memory swappiness discarded' warning; without one, no such warning",
+  "status": "pbt",
+  "tests": [
+    "ops::bug_pbt::b08_prop_memory_swappiness_is_discarded_with_a_warning"
+  ],
+  "examples": [
+    "ops::bug_pbt::b08_example_swappiness_60"
+  ],
+  "mutants": [
+    {
+      "name": "b08_no_swappiness_warning",
+      "kind": "revert",
+      "test": "ops::bug_pbt::b08_prop_memory_swappiness_is_discarded_with_a_warning",
+      "edits": [
+        {
+          "file": "src/ops.rs",
+          "old": "    if opts.memory_swappiness.is_some_and(|v| v >= 0) {\n        w.push(\"Your kernel does not support memory swappiness capabilities or the cgroup is not mounted. Memory swappiness discarded.\");\n    }\n",
+          "new": ""
+        }
+      ],
+      "note": "The warning moved from the API route into ops::create_warnings (94aded9); the revert removes it there."
+    }
+  ],
+  "note": "Negative values are left out of the generator: whether dockerd warns for e.g. -5 on cgroup v2 was not established."
+}

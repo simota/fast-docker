@@ -1,0 +1,31 @@
+{
+  "id": "A-14",
+  "commits": [
+    "08a175a"
+  ],
+  "source": "git show 08a175a -- src/api.rs (create_from_api)",
+  "title": "Container create ignored Config.Volumes, so no anonymous volumes were created",
+  "contract": "The mounts of a create are dst(HostConfig.Binds) plus the Config.Volumes keys not already bound, each key an anonymous volume, one mount per destination",
+  "status": "pbt",
+  "tests": [
+    "ops::bug_pbt::a14_prop_config_volumes_become_anonymous_volumes"
+  ],
+  "examples": [
+    "ops::bug_pbt::a14_example_volumes_key_alone"
+  ],
+  "mutants": [
+    {
+      "name": "a14_volumes_ignored",
+      "kind": "revert",
+      "test": "ops::bug_pbt::a14_prop_config_volumes_become_anonymous_volumes",
+      "edits": [
+        {
+          "file": "src/api.rs",
+          "old": "    if let Some(vols) = b[\"Volumes\"].as_object() {\n        for dst in vols.keys() {\n            if !o.volumes.iter().any(|v| v.split(':').nth(1).map(|d| d == dst).unwrap_or(false)) {\n                o.volumes.push(dst.clone());\n            }\n        }\n    }\n",
+          "new": ""
+        }
+      ]
+    }
+  ],
+  "refactor": "api::create_opts_from_api (see A-13)"
+}

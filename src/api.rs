@@ -55,7 +55,7 @@ fn not_found(msg: impl Into<String>) -> anyhow::Error {
     anyhow::Error::new(HttpError(404, msg.into()))
 }
 
-fn status_of(e: &anyhow::Error) -> u16 {
+pub(crate) fn status_of(e: &anyhow::Error) -> u16 {
     if let Some(h) = e.downcast_ref::<HttpError>() {
         return h.0;
     }
@@ -594,24 +594,7 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
         ("POST", ["containers", id, "update"]) => {
             let c = find_container(id)?;
             let b = conn.body_json(req)?;
-            let restart = b["RestartPolicy"]["Name"].as_str().filter(|n| !n.is_empty()).map(|n| {
-                let max = b["RestartPolicy"]["MaximumRetryCount"].as_i64().unwrap_or(0);
-                if max > 0 { format!("{}:{}", n, max) } else { n.to_string() }
-            });
-            let pos = |k: &str| b[k].as_i64().filter(|v| *v != 0);
-            let u = ops::Update {
-                memory: pos("Memory"),
-                memory_swap: pos("MemorySwap"),
-                memory_reservation: pos("MemoryReservation"),
-                nano_cpus: pos("NanoCpus"),
-                cpu_shares: pos("CpuShares"),
-                cpu_quota: pos("CpuQuota"),
-                cpu_period: pos("CpuPeriod"),
-                cpuset_cpus: b["CpusetCpus"].as_str().filter(|s| !s.is_empty()).map(String::from),
-                pids_limit: b["PidsLimit"].as_i64().map(|v| if v <= 0 { -1 } else { v }),
-                restart,
-            };
-            ops::update(&c, &u)?;
+            ops::update(&c, &update_from_api(&b))?;
             conn.json(200, &json!({"Warnings": []}))?;
         }
         ("POST", ["containers", id, "checkpoints"]) => {
@@ -1356,9 +1339,38 @@ fn strs(v: &Value) -> Vec<String> {
     }
 }
 
+/// The update request a `POST /containers/{id}/update` body stands for.
+pub(crate) fn update_from_api(b: &Value) -> ops::Update {
+    let restart = b["RestartPolicy"]["Name"].as_str().filter(|n| !n.is_empty()).map(|n| {
+        let max = b["RestartPolicy"]["MaximumRetryCount"].as_i64().unwrap_or(0);
+        if max > 0 { format!("{}:{}", n, max) } else { n.to_string() }
+    });
+    let pos = |k: &str| b[k].as_i64().filter(|v| *v != 0);
+    ops::Update {
+        memory: pos("Memory"),
+        memory_swap: pos("MemorySwap"),
+        memory_reservation: pos("MemoryReservation"),
+        nano_cpus: pos("NanoCpus"),
+        cpu_shares: pos("CpuShares"),
+        cpu_quota: pos("CpuQuota"),
+        cpu_period: pos("CpuPeriod"),
+        cpuset_cpus: b["CpusetCpus"].as_str().filter(|s| !s.is_empty()).map(String::from),
+        pids_limit: b["PidsLimit"].as_i64().map(|v| if v <= 0 { -1 } else { v }),
+        restart,
+    }
+}
+
 /// Translates a `POST /containers/create` body into a create request. Checks
 /// that apply to the CLI as well live in `ops::validate_create`.
 fn create_from_api(name: Option<&str>, b: &Value, platform: Option<&str>) -> Result<(Container, Vec<&'static str>)> {
+    let o = create_opts_from_api(name, b, platform)?;
+    let warnings = ops::create_warnings(&o);
+    let mut sink = io::sink();
+    Ok((ops::create(o, &mut sink)?, warnings))
+}
+
+/// The create request a `POST /containers/create` body stands for.
+pub(crate) fn create_opts_from_api(name: Option<&str>, b: &Value, platform: Option<&str>) -> Result<CreateOpts> {
     let image = b["Image"].as_str().ok_or_else(|| anyhow::Error::new(HttpError(400, "Config cannot be empty in order to create a container".into())))?;
     let hc = &b["HostConfig"];
     let mut o = CreateOpts::for_image(image);
@@ -1541,9 +1553,7 @@ fn create_from_api(name: Option<&str>, b: &Value, platform: Option<&str>) -> Res
     }
     o.oom_kill_disable = hc["OomKillDisable"].as_bool();
     o.memory_swappiness = hc["MemorySwappiness"].as_i64();
-    let warnings = ops::create_warnings(&o);
-    let mut sink = io::sink();
-    Ok((ops::create(o, &mut sink)?, warnings))
+    Ok(o)
 }
 
 fn peer_gone(fd: i32) -> bool {

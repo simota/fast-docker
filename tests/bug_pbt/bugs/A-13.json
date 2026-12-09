@@ -1,0 +1,68 @@
+{
+  "id": "A-13",
+  "commits": [
+    "08a175a"
+  ],
+  "source": "commit message (differences against dockerd 29.10.1, tests/compat/diff.py); git show 08a175a -- src/api.rs",
+  "title": "POST /containers/create accepted a relative WorkingDir, an unknown Runtime, port publishing with a container: network mode and an unknown restart policy",
+  "contract": "dockerd rejects these create bodies with 400 and its messages; every other body passes these checks",
+  "status": "pbt",
+  "tests": [
+    "ops::bug_pbt::a13_prop_api_create_rejects_what_dockerd_rejects"
+  ],
+  "examples": [
+    "ops::bug_pbt::a13_example_invalid_create_bodies"
+  ],
+  "mutants": [
+    {
+      "name": "a13_no_workdir_check",
+      "kind": "revert",
+      "test": "ops::bug_pbt::a13_prop_api_create_rejects_what_dockerd_rejects",
+      "edits": [
+        {
+          "file": "src/ops.rs",
+          "old": "    if let Some(w) = opts.workdir.as_deref().filter(|w| !w.is_empty() && !w.starts_with('/')) {\n        return Err(invalid_parameter(format!(\"the working directory '{}' is invalid, it needs to be an absolute path\", w)));\n    }\n",
+          "new": ""
+        }
+      ]
+    },
+    {
+      "name": "a13_no_runtime_check",
+      "kind": "revert",
+      "test": "ops::bug_pbt::a13_prop_api_create_rejects_what_dockerd_rejects",
+      "edits": [
+        {
+          "file": "src/ops.rs",
+          "old": "    if !matches!(opts.runtime.as_str(), \"\" | \"runc\" | \"io.containerd.runc.v2\" | \"fdock\") {\n        return Err(invalid_parameter(format!(\"unknown or invalid runtime name: {}\", opts.runtime)));\n    }\n",
+          "new": ""
+        }
+      ]
+    },
+    {
+      "name": "a13_no_publish_vs_container_net_check",
+      "kind": "revert",
+      "test": "ops::bug_pbt::a13_prop_api_create_rejects_what_dockerd_rejects",
+      "edits": [
+        {
+          "file": "src/ops.rs",
+          "old": "    if (!opts.publish.is_empty() || s.publish_all) && s.network.starts_with(\"container:\") {\n        return Err(invalid_parameter(\"conflicting options: port publishing and the container type network mode\"));\n    }\n",
+          "new": ""
+        }
+      ]
+    },
+    {
+      "name": "a13_no_restart_policy_check",
+      "kind": "revert",
+      "test": "ops::bug_pbt::a13_prop_api_create_rejects_what_dockerd_rejects",
+      "edits": [
+        {
+          "file": "src/ops.rs",
+          "old": "    if !RESTART_POLICIES.contains(&policy) {\n        return Err(invalid_parameter(format!(\"invalid restart policy: unknown policy '{}'; use one of 'no', 'always', 'on-failure', or 'unless-stopped'\", policy)));\n    }\n",
+          "new": ""
+        }
+      ]
+    }
+  ],
+  "note": "The checks moved from create_from_api into ops::validate_create (ae1e044); each revert removes one check from the path the API uses.",
+  "refactor": "api::create_opts_from_api extracted from create_from_api (body -> CreateOpts, no store access); api::status_of made pub(crate)"
+}

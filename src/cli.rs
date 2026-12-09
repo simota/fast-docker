@@ -3015,3 +3015,7 @@ mod bug_pbt_g3;
 #[cfg(test)]
 #[path = "bug_pbt/cli_g1.rs"]
 pub(crate) mod bug_pbt_g1;
+
+#[cfg(test)]
+#[path = "bug_pbt/cli.rs"]
+mod bug_pbt;

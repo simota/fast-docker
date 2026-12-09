@@ -1,0 +1,30 @@
+{
+  "id": "C-07",
+  "commits": [
+    "58c8163"
+  ],
+  "source": "commit message ('real-time CPU limits ... fail at create'); git show 58c8163 -- src/api.rs",
+  "title": "Real-time CPU limits were silently accepted",
+  "contract": "A create with non-zero CpuRealtimePeriod or CpuRealtimeRuntime fails (400) with 'kernel does not support CPU real-time scheduler'; zero/null/absent is accepted",
+  "status": "pbt",
+  "tests": [
+    "ops::bug_pbt::c07_prop_realtime_cpu_limits_are_rejected"
+  ],
+  "examples": [
+    "ops::bug_pbt::c07_example_realtime_runtime"
+  ],
+  "mutants": [
+    {
+      "name": "c07_realtime_accepted",
+      "kind": "revert",
+      "test": "ops::bug_pbt::c07_prop_realtime_cpu_limits_are_rejected",
+      "edits": [
+        {
+          "file": "src/api.rs",
+          "old": "    if hc[\"CpuRealtimePeriod\"].as_i64().unwrap_or(0) != 0 || hc[\"CpuRealtimeRuntime\"].as_i64().unwrap_or(0) != 0 {\n        return Err(anyhow::Error::new(HttpError(400, \"kernel does not support CPU real-time scheduler\".into())));\n    }\n",
+          "new": ""
+        }
+      ]
+    }
+  ]
+}

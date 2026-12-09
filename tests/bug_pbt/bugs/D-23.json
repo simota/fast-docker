@@ -1,0 +1,30 @@
+{
+  "id": "D-23",
+  "commits": [
+    "ae1e044"
+  ],
+  "source": "commit message ('any --runtime (the flag was parsed and dropped)'); git show ae1e044 -- src/cli.rs",
+  "title": "fdock run --runtime was parsed and dropped, so any runtime name was accepted",
+  "contract": "CLI/API agreement (D-22); the runtime is accepted iff it is '', runc, io.containerd.runc.v2 or fdock",
+  "status": "pbt",
+  "tests": [
+    "cli::bug_pbt::d23_prop_runtime_checked_like_the_api"
+  ],
+  "examples": [
+    "cli::bug_pbt::d22_example_relative_workdir_runtime_and_container_network"
+  ],
+  "mutants": [
+    {
+      "name": "d23_runtime_dropped",
+      "kind": "revert",
+      "test": "cli::bug_pbt::d23_prop_runtime_checked_like_the_api",
+      "edits": [
+        {
+          "file": "src/cli.rs",
+          "old": "    o.runtime = a.runtime.clone().unwrap_or_default();\n",
+          "new": ""
+        }
+      ]
+    }
+  ]
+}

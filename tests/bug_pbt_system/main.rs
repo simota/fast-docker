@@ -5,6 +5,7 @@
 
 mod common;
 mod volumes_g1;
+mod create_g4a;
 
 #[test]
 #[ignore = "system: needs root and cgroup2 (scripts/bug_pbt_system.sh)"]
