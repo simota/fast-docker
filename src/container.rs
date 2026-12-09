@@ -789,7 +789,22 @@ thread_local! {
 }
 
 #[cfg(test)]
+type StepHook = Box<dyn FnMut(u32)>;
+
+#[cfg(test)]
+thread_local! {
+    /// Test-only scheduling seam: called at every crash point of this
+    /// thread's store writes, so a test can pause a writer between its steps.
+    pub(crate) static STEP_HOOK: std::cell::RefCell<Option<StepHook>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
 fn crash_point(step: u32) -> Result<()> {
+    let hook = STEP_HOOK.with(|h| h.borrow_mut().take());
+    if let Some(mut hook) = hook {
+        hook(step);
+        STEP_HOOK.with(|h| *h.borrow_mut() = Some(hook));
+    }
     if CRASH_AFTER.with(|c| c.get()) == Some(step) {
         CRASH_AFTER.with(|c| c.set(None));
         bail!("injected crash after step {}", step);
@@ -2282,3 +2297,7 @@ mod store_tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "bug_pbt/container_store.rs"]
+pub(crate) mod bug_pbt_store;

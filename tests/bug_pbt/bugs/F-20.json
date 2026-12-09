@@ -1,0 +1,31 @@
+{
+  "id": "F-20",
+  "commits": [
+    "63dd5bc"
+  ],
+  "source": "commit 63dd5bc and docs/store-consistency.md",
+  "title": "an index marker path that is a directory counted as 'indexed'",
+  "contract": "An index marker is present only if it is a regular file; any other entry is a store read error, never a completed index (acceptance condition 5)",
+  "status": "pbt",
+  "tests": [
+    "container::bug_pbt_store::f16_prop_reads_fail_closed_under_faults"
+  ],
+  "examples": [
+    "container::bug_pbt_store::f20_example_marker_directory_is_rejected"
+  ],
+  "mutants": [
+    {
+      "name": "f20_marker_dir_present",
+      "kind": "revert",
+      "test": "container::bug_pbt_store::f16_prop_reads_fail_closed_under_faults",
+      "edits": [
+        {
+          "file": "src/container.rs",
+          "old": "            Ok(_) => Err(crate::errdefs::StoreReadError(format!(\"invalid index marker {}\", path.display())).into()),",
+          "new": "            Ok(_) => Ok(true),"
+        }
+      ],
+      "note": "pre-fix: `marker.exists()`"
+    }
+  ]
+}

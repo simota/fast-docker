@@ -1,0 +1,31 @@
+{
+  "id": "F-10",
+  "commits": [
+    "63dd5bc"
+  ],
+  "source": "commit 63dd5bc and docs/store-consistency.md",
+  "title": "a stale handle could update or remove a new incarnation of a reused ID (lookups by ID only)",
+  "contract": "Old handles cannot update or delete a new incarnation of the same ID and timestamp (acceptance condition 2)",
+  "status": "pbt",
+  "tests": [
+    "container::bug_pbt_store::f06_prop_store_ops_are_serializable_per_incarnation"
+  ],
+  "examples": [
+    "container::bug_pbt_store::f10_example_old_handle_and_new_incarnation"
+  ],
+  "mutants": [
+    {
+      "name": "f10_identity_by_id_only",
+      "kind": "analog",
+      "test": "container::bug_pbt_store::f06_prop_store_ops_are_serializable_per_incarnation",
+      "edits": [
+        {
+          "file": "src/container.rs",
+          "old": "        if self.id != current.id || self.created != current.created || self.incarnation != current.incarnation {",
+          "new": "        if self.id != current.id {"
+        }
+      ],
+      "note": "pre-fix code had no incarnation check at all (every write was by ID); the analog keeps the lock but identifies records by ID only, which is the same error at HEAD"
+    }
+  ]
+}

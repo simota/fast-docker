@@ -155,6 +155,18 @@ fn restart_wanted(c: &Container, code: i32, restarts: i64) -> bool {
     }
 }
 
+/// Records dynamically allocated host ports on the latest committed record,
+/// without writing back any other field of the shim's startup snapshot.
+fn publish_allocated_ports(c: Container, ports: Vec<crate::container::PortBinding>) -> Result<Container> {
+    if ports != c.spec.ports {
+        return c.update_config(|current| {
+            current.spec.ports = ports;
+            Ok(())
+        });
+    }
+    Ok(c)
+}
+
 pub fn supervise(id: &str, attach: Option<AttachIo>, result_fd: RawFd, wait_clients: usize, restore: Option<std::path::PathBuf>) -> Result<()> {
     let mut restore = restore;
     let sfd = signalfd()?;
@@ -188,12 +200,7 @@ pub fn supervise(id: &str, attach: Option<AttachIo>, result_fd: RawFd, wait_clie
             return Ok(());
         }
     };
-    if ports != c.spec.ports {
-        c = c.update_config(|current| {
-            current.spec.ports = ports;
-            Ok(())
-        })?;
-    }
+    c = publish_allocated_ports(c, ports)?;
     let sock_path = attach_socket_path(&c);
     let _ = std::fs::remove_file(&sock_path);
     let listener = UnixListener::bind(&sock_path).ok();
@@ -738,3 +745,7 @@ fn monitor(c: &Container, l: &Launched, log: &mut LogWriter, attach: Option<Atta
     }
     exit_code.unwrap_or(137)
 }
+
+#[cfg(test)]
+#[path = "bug_pbt/shim_store.rs"]
+mod bug_pbt_store;

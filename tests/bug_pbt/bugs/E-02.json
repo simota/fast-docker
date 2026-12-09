@@ -1,0 +1,37 @@
+{
+  "id": "E-02",
+  "commits": [
+    "63dd5bc"
+  ],
+  "introduced": "e19f0cd",
+  "source": "PR #4 review comment 'Serialize index deletion with concurrent container saves'; fixed in 63dd5bc",
+  "title": "rm racing a stale save resurrected the container, and removal then deleted the new index entries (unfindable by name/short ID) (PR #4 review)",
+  "contract": "Removal and config writes are serialized: a completed removal is not undone, and indexed lookup equals a full scan at quiescence",
+  "status": "pbt",
+  "tests": [
+    "container::bug_pbt_store::f06_prop_store_ops_are_serializable_per_incarnation"
+  ],
+  "examples": [
+    "container::bug_pbt_store::e02_example_stale_writer_after_removal"
+  ],
+  "mutants": [
+    {
+      "name": "e02_unlocked_remove_and_save",
+      "kind": "revert",
+      "test": "container::bug_pbt_store::f06_prop_store_ops_are_serializable_per_incarnation",
+      "edits": [
+        {
+          "file": "src/container.rs",
+          "old": "        let _lock = container_lock(root, &self.id)?;\n        let mut current = self.current_in(root)?;\n        f(&mut current)?;\n        self.check_incarnation(&current)?;\n        current.write_config_in(root)?;\n        Ok(current)",
+          "new": "        // pre-fix save_in: the caller's snapshot, no lock, directory (re)created\n        let mut current = self.clone();\n        f(&mut current)?;\n        fs::create_dir_all(root.join(&self.id))?;\n        current.write_config_in(root)?;\n        Ok(current)"
+        },
+        {
+          "file": "src/container.rs",
+          "old": "    let _lock = container_lock(root, &handle.id)?;\n",
+          "new": ""
+        }
+      ],
+      "note": "pre-fix remove_dir_in (no lock) and save_in (snapshot, no lock, create_dir_all) together"
+    }
+  ]
+}

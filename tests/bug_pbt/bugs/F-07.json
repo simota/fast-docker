@@ -1,0 +1,31 @@
+{
+  "id": "F-07",
+  "commits": [
+    "63dd5bc"
+  ],
+  "source": "commit 63dd5bc and docs/store-consistency.md",
+  "title": "a late state write after removal recreated an orphan directory (the state lock lived inside the removed directory)",
+  "contract": "Deletion is final for state writers too: a state update through a removed container's handle fails and recreates nothing; the live index never references an uncommitted record",
+  "status": "pbt",
+  "tests": [
+    "container::bug_pbt_store::f06_prop_store_ops_are_serializable_per_incarnation"
+  ],
+  "examples": [
+    "container::bug_pbt_store::f07_example_state_write_vs_removal"
+  ],
+  "mutants": [
+    {
+      "name": "f07_state_lock_inside_dir",
+      "kind": "revert",
+      "test": "container::bug_pbt_store::f06_prop_store_ops_are_serializable_per_incarnation",
+      "edits": [
+        {
+          "file": "src/container.rs",
+          "old": "        let _lock = container_lock(root, &self.id)?;\n        let dir = root.join(&self.id);\n        let current: Container = util::read_json_optional(&dir.join(\"config.json\"))?.ok_or_else(|| {\n            crate::errdefs::container_lookup_error(format!(\"No such container: {}\", self.id))\n        })?;\n        self.check_incarnation(&current)?;\n",
+          "new": "        let dir = root.join(&self.id);\n"
+        }
+      ],
+      "note": "pre-fix update_state_in: only util::lock_file(<id>/.lock) (which creates the directory), no committed-record check"
+    }
+  ]
+}

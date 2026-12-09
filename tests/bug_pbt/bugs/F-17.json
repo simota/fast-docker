@@ -1,0 +1,30 @@
+{
+  "id": "F-17",
+  "commits": [
+    "63dd5bc"
+  ],
+  "source": "commit 63dd5bc and docs/store-consistency.md",
+  "title": "update_state overwrote a corrupt state.json with defaults plus the patch (data loss)",
+  "contract": "A state read-modify-write never fabricates its base: if the state cannot be read, nothing is written",
+  "status": "pbt",
+  "tests": [
+    "container::bug_pbt_store::f16_prop_reads_fail_closed_under_faults"
+  ],
+  "examples": [
+    "container::bug_pbt_store::f17_example_corrupt_state_is_not_overwritten"
+  ],
+  "mutants": [
+    {
+      "name": "f17_rmw_from_default",
+      "kind": "revert",
+      "test": "container::bug_pbt_store::f16_prop_reads_fail_closed_under_faults",
+      "edits": [
+        {
+          "file": "src/container.rs",
+          "old": "        let mut st: State = util::read_json_optional(&dir.join(\"state.json\"))?.unwrap_or_default();",
+          "new": "        let mut st: State = util::read_json(&dir.join(\"state.json\")).unwrap_or_default();"
+        }
+      ]
+    }
+  ]
+}

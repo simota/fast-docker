@@ -1,0 +1,31 @@
+{
+  "id": "F-11",
+  "commits": [
+    "63dd5bc"
+  ],
+  "source": "commit 63dd5bc and docs/store-consistency.md",
+  "title": "a failed start with auto-remove reloaded the record by ID and removed a replacement container and its anonymous volume",
+  "contract": "Cleanup after a failed start acts only on the incarnation that was started; another incarnation's record and volume data are untouched",
+  "status": "pbt",
+  "tests": [
+    "ops::bug_pbt_store::f11_prop_stale_failed_start_cleanup_keeps_other_incarnations"
+  ],
+  "examples": [
+    "ops::bug_pbt_store::f11_example_stale_auto_remove_start",
+    "ops::tests::stale_failed_start_cannot_remove_a_replacement_or_its_volume"
+  ],
+  "mutants": [
+    {
+      "name": "f11_cleanup_reloads_by_id",
+      "kind": "revert",
+      "test": "ops::bug_pbt_store::f11_prop_stale_failed_start_cleanup_keeps_other_incarnations",
+      "edits": [
+        {
+          "file": "src/ops.rs",
+          "old": "        let _ = remove(c, true, true);",
+          "new": "        let _ = remove(&Container::load(&c.id).unwrap_or_else(|_| c.clone()), true, true);"
+        }
+      ]
+    }
+  ]
+}

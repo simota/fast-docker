@@ -1,0 +1,30 @@
+{
+  "id": "F-18",
+  "commits": [
+    "63dd5bc"
+  ],
+  "source": "commit 63dd5bc and docs/store-consistency.md",
+  "title": "the full listing dropped corrupt or unreadable records (and an unreadable store listed as empty)",
+  "contract": "list_all fails when a committed record cannot be read; it never answers as if the record were absent (acceptance condition 5)",
+  "status": "pbt",
+  "tests": [
+    "container::bug_pbt_store::f16_prop_reads_fail_closed_under_faults"
+  ],
+  "examples": [
+    "container::bug_pbt_store::f18_example_corrupt_record_is_not_dropped_from_listing"
+  ],
+  "mutants": [
+    {
+      "name": "f18_listing_drops_errors",
+      "kind": "revert",
+      "test": "container::bug_pbt_store::f16_prop_reads_fail_closed_under_faults",
+      "edits": [
+        {
+          "file": "src/container.rs",
+          "old": "    let mut out = load_many(&dir_entries(root)?, |n| load_candidate(root, n))?;",
+          "new": "    let mut out = load_many(&dir_entries(root).unwrap_or_default(), |n| Ok(Container::load_in(root, n).ok()))?;"
+        }
+      ]
+    }
+  ]
+}

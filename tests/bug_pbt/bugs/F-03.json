@@ -1,0 +1,31 @@
+{
+  "id": "F-03",
+  "commits": [
+    "63dd5bc"
+  ],
+  "source": "commit 63dd5bc and docs/store-consistency.md",
+  "title": "network connect: unlocked read-modify-write and preconditions checked only on a stale handle (duplicate endpoints, lost updates)",
+  "contract": "One endpoint per (container, network): of concurrent identical connects at most one succeeds, no attachment is duplicated and no concurrent change is lost",
+  "status": "pbt",
+  "tests": [
+    "network::bug_pbt_store::f03_prop_connect_disconnect_are_linearizable"
+  ],
+  "examples": [
+    "network::bug_pbt_store::f03_example_duplicate_connect"
+  ],
+  "mutants": [
+    {
+      "name": "f03_connect_unlocked_no_recheck",
+      "kind": "revert",
+      "test": "network::bug_pbt_store::f03_prop_connect_disconnect_are_linearizable",
+      "edits": [
+        {
+          "file": "src/network.rs",
+          "old": "    c.update_config(|current| {\n        if current.on_network(&n.name) {\n            bail!(\"endpoint with name {} already exists in network {}\", current.name, n.name);\n        }\n        if matches!(current.spec.network.as_str(), \"host\" | \"none\") || current.spec.network.starts_with(\"container:\") {\n            bail!(\"container cannot be disconnected from host network or connected to host network\");\n        }\n        current.spec.extra_networks.push(att);\n        Ok(())\n    })?;",
+          "new": "    let mut cc = Container::load(&c.id)?;\n    cc.spec.extra_networks.push(att);\n    std::fs::create_dir_all(cc.dir())?;\n    container::index::add(&container::containers_root(), &cc.name, &cc.id)?;\n    util::write_json(&cc.dir().join(\"config.json\"), &cc)?;"
+        }
+      ],
+      "note": "pre-fix connect: Container::load, push, save (save spelled out)"
+    }
+  ]
+}

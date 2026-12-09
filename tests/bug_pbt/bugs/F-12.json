@@ -1,0 +1,31 @@
+{
+  "id": "F-12",
+  "commits": [
+    "63dd5bc"
+  ],
+  "source": "commit 63dd5bc and docs/store-consistency.md",
+  "title": "boot recovery committed its marker before recovering and ignored failures, so stale running states were never reset",
+  "contract": "The boot-recovery marker is committed only after every record was recovered; a failed recovery is retried",
+  "status": "pbt",
+  "tests": [
+    "ops::bug_pbt_store::f12_prop_boot_marker_implies_recovered_records"
+  ],
+  "examples": [
+    "ops::bug_pbt_store::f12_example_failed_recovery_is_not_committed"
+  ],
+  "mutants": [
+    {
+      "name": "f12_marker_first",
+      "kind": "revert",
+      "test": "ops::bug_pbt_store::f12_prop_boot_marker_implies_recovered_records",
+      "edits": [
+        {
+          "file": "src/ops.rs",
+          "old": "    let containers = match container::list_all() {",
+          "new": "    let _ = util::write_atomic(&marker, current.as_bytes());\n    let containers = match container::list_all() {"
+        }
+      ],
+      "note": "pre-fix order: write_atomic(marker) before listing and preparing"
+    }
+  ]
+}

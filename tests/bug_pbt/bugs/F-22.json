@@ -1,0 +1,31 @@
+{
+  "id": "F-22",
+  "commits": [
+    "63dd5bc"
+  ],
+  "source": "commit 63dd5bc and docs/store-consistency.md",
+  "title": "a record whose config ID differed from its directory was accepted by the scan and dropped by indexed queries (volume looked unused)",
+  "contract": "A container directory is named after its ID; a mismatching record is a read failure in every query, never a silent answer",
+  "status": "pbt",
+  "tests": [
+    "container::bug_pbt_store::f16_prop_reads_fail_closed_under_faults"
+  ],
+  "examples": [
+    "container::bug_pbt_store::f22_example_mismatched_identity",
+    "container::store_tests::mismatched_record_identity_is_not_an_unused_volume"
+  ],
+  "mutants": [
+    {
+      "name": "f22_no_identity_check",
+      "kind": "revert",
+      "test": "container::bug_pbt_store::f16_prop_reads_fail_closed_under_faults",
+      "edits": [
+        {
+          "file": "src/container.rs",
+          "old": "        if c.id != id {\n            return Err(crate::errdefs::StoreReadError(format!(\"container record ID {} does not match directory {}\", c.id, dir.display())).into());\n        }\n",
+          "new": ""
+        }
+      ]
+    }
+  ]
+}

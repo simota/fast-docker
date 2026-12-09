@@ -1,0 +1,36 @@
+{
+  "id": "F-01",
+  "commits": [
+    "63dd5bc"
+  ],
+  "source": "commit 63dd5bc and docs/store-consistency.md",
+  "title": "docker update read-modify-wrote the whole record without a lock, losing concurrent renames/updates",
+  "contract": "Every independently successful metadata update persists; read-modify-write happens under the container lock used by all writers and removal (acceptance condition 1)",
+  "status": "pbt",
+  "tests": [
+    "ops::bug_pbt_store::f01_prop_update_and_rename_keep_every_successful_change"
+  ],
+  "examples": [
+    "ops::bug_pbt_store::f01_example_update_racing_rename"
+  ],
+  "mutants": [
+    {
+      "name": "f01_update_unlocked_whole_record",
+      "kind": "revert",
+      "test": "ops::bug_pbt_store::f01_prop_update_and_rename_keep_every_successful_change",
+      "edits": [
+        {
+          "file": "src/ops.rs",
+          "old": "    let cur = c.update_config(|cur| {\n        let s = &mut cur.spec;",
+          "new": "    let mut cur = Container::load(&c.id)?;\n    (|| -> Result<()> {\n        let cur = &mut cur;\n        let s = &mut cur.spec;"
+        },
+        {
+          "file": "src/ops.rs",
+          "old": "        if cur.running() {\n            cgroup::apply(&cgroup::path_for(&cur.id), &cur.spec)?;\n        }\n        Ok(())\n    })?;\n    crate::events::container(\"update\", &cur, &[]);",
+          "new": "        if cur.running() {\n            cgroup::apply(&cgroup::path_for(&cur.id), &cur.spec)?;\n        }\n        Ok(())\n    })()?;\n    std::fs::create_dir_all(cur.dir())?;\n    container::index::add(&container::containers_root(), &cur.name, &cur.id)?;\n    util::write_json(&cur.dir().join(\"config.json\"), &cur)?;\n    crate::events::container(\"update\", &cur, &[]);"
+        }
+      ],
+      "note": "pre-fix ops::update: Container::load, mutate, save; `save` (removed at HEAD) is spelled out as create_dir_all + index::add + write config.json, its body before 63dd5bc"
+    }
+  ]
+}

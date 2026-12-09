@@ -683,3 +683,7 @@ mod tests {
         assert_eq!(human_duration(7200), "2 hours");
     }
 }
+
+#[cfg(test)]
+#[path = "bug_pbt/util_atomic.rs"]
+mod bug_pbt_atomic;
