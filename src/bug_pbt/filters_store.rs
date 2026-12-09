@@ -411,9 +411,14 @@ fn d14_prop_cli_image_rows_follow_filters() {
         for (id, (l, t, _)) in ids.iter().zip(&imgs) {
             let tags = stored_tags(id);
             let created = 1000 + t;
-            let image_ok = model::eval(&pairs, l, |k, v| match k {
+            // D-34: every before/since reference must hold (not any one of them).
+            let times_ok = pairs.iter().all(|(k, v)| match k.as_str() {
                 "before" => created < at(v),
                 "since" => created > at(v),
+                _ => true,
+            });
+            let image_ok = times_ok && model::eval(&pairs, l, |k, v| match k {
+                "before" | "since" => true,
                 "until" => created < v.parse::<i128>().unwrap(),
                 "dangling" => tags.is_empty(),
                 "reference" => tags.iter().any(|x| model::reference(v, x)),
