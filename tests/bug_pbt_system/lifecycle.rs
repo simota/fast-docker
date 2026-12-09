@@ -49,6 +49,16 @@ fn exists(s: &Sys, id: &str) -> bool {
     s.ids().iter().any(|x| x == id)
 }
 
+/// Waits until the container's program printed "ready" `n` times (it prints it
+/// after installing its signal traps, once per start). A signal sent earlier would
+/// reach PID 1 without a handler and be dropped by the kernel.
+fn wait_ready(s: &Sys, id: &str, n: usize) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while s.fdock(&["logs", id]).stdout.lines().filter(|l| *l == "ready").count() < n && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 /// Waits until no shim process for `id` is left (its command line names the ID).
 fn wait_shim_gone(id: &str) {
     let deadline = Instant::now() + Duration::from_secs(20);
@@ -102,7 +112,7 @@ struct Prog {
 impl Prog {
     fn script(&self) -> String {
         let term = if self.obeys_term { format!("exit {}", self.term_code) } else { String::new() };
-        format!("trap '{}' TERM; trap 'exit {}' USR1; while :; do sleep 0.05; done", term, self.usr1_code)
+        format!("trap '{}' TERM; trap 'exit {}' USR1; echo ready; while :; do sleep 0.05; done", term, self.usr1_code)
     }
 }
 
@@ -153,6 +163,8 @@ fn lifecycle_case(p: &Prog, ops: &[Op], strict: bool) -> Result<(), TestCaseErro
     let o = s.fdock(&["run", "-d", "--network", "none", common::IMAGE, "sh", "-c", &p.script()]);
     prop_assert!(o.ok(), "{:?}", o);
     let id = o.stdout.trim().to_string();
+    let mut starts = 1;
+    wait_ready(&s, &id, starts);
     let mut m = Model { running: true, code: 0, events: vec!["create".into(), "start".into()] };
     let wait = |m: &Model| {
         let w = s.fdock(&["wait", &id]);
@@ -178,6 +190,8 @@ fn lifecycle_case(p: &Prog, ops: &[Op], strict: bool) -> Result<(), TestCaseErro
                 m.events.push("start".into());
                 m.events.push("restart".into());
                 m.running = true;
+                starts += 1;
+                wait_ready(&s, &id, starts);
             }
             Op::Kill9 | Op::Finish => {
                 let sig = if matches!(op, Op::Kill9) { "KILL" } else { "USR1" };
@@ -198,6 +212,8 @@ fn lifecycle_case(p: &Prog, ops: &[Op], strict: bool) -> Result<(), TestCaseErro
                 if !m.running {
                     m.events.push("start".into());
                     m.running = true;
+                    starts += 1;
+                    wait_ready(&s, &id, starts);
                 }
             }
             Op::Wait => {
@@ -266,8 +282,9 @@ fn b10_example_stop_escalates_kill_kill_stop_die() {
 #[ignore = "system: needs root and cgroup2 (scripts/bug_pbt_system.sh)"]
 fn b11_example_restart_emits_restart() {
     let s = Sys::new();
-    let o = s.fdock(&["run", "-d", "--network", "none", common::IMAGE, "sh", "-c", "trap 'exit 3' TERM; while :; do sleep 0.05; done"]);
+    let o = s.fdock(&["run", "-d", "--network", "none", common::IMAGE, "sh", "-c", "trap 'exit 3' TERM; echo ready; while :; do sleep 0.05; done"]);
     let id = o.stdout.trim().to_string();
+    wait_ready(&s, &id, 1);
     assert!(s.fdock(&["restart", &id]).ok());
     // start/restart order: see b11_prop_restart_reported_after_start (a race at HEAD).
     let got = canon(&settled_events(&s, &id, 7), false);
@@ -336,7 +353,7 @@ proptest! {
         prop_assume!(before + running + after > 0);
         let mut s = Sys::new();
         s.api_start();
-        let script = format!("echo hi; trap 'exit {}' USR1; while :; do sleep 0.05; done", code);
+        let script = format!("trap 'exit {}' USR1; echo hi; echo ready; while :; do sleep 0.05; done", code);
         let o = s.fdock(&["create", "--network", "none", common::IMAGE, "sh", "-c", &script]);
         prop_assert!(o.ok(), "{:?}", o);
         let id = o.stdout.trim().to_string();
@@ -358,6 +375,7 @@ proptest! {
         while events(&s, &id).iter().filter(|e| *e == "attach").count() < before + running && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
+        wait_ready(&s, &id, 1);
         prop_assert!(s.fdock(&["kill", "-s", "USR1", &id]).ok());
         let w = s.fdock(&["wait", &id]);
         prop_assert_eq!(w.stdout.trim(), code.to_string());
@@ -497,8 +515,10 @@ proptest! {
             if let Start::Good(_) = k {
                 prop_assert!(o.ok(), "{:?}", o);
                 let id = o.stdout.trim().to_string();
+                // The program exits at once, so `wait` may run after the auto-remove
+                // and then fails like Docker's with "No such container".
                 let w = s.fdock(&["wait", &id]);
-                prop_assert!(w.ok(), "{:?}", w);
+                prop_assert!(w.ok() || w.stderr.contains("No such container"), "{:?}", w);
                 wait_shim_gone(&id);
             } else {
                 prop_assert!(!o.ok(), "{:?}", o);
@@ -580,7 +600,7 @@ proptest! {
         let s = Sys::new();
         let mut pinned = Pinned(BTreeSet::new());
         for (fault, code) in &cases {
-            let script = format!("trap 'exit {}' USR1; while :; do sleep 0.05; done", code);
+            let script = format!("trap 'exit {}' USR1; echo ready; while :; do sleep 0.05; done", code);
             let o = s.fdock(&["run", "-d", "--rm", "--network", "none", common::IMAGE, "sh", "-c", &script]);
             prop_assert!(o.ok(), "{:?}", o);
             let id = o.stdout.trim().to_string();
@@ -589,6 +609,7 @@ proptest! {
                 prop_assert!(std::process::Command::new("chattr").arg("+i").arg(&config).status().unwrap().success());
                 pinned.0.insert(config.clone());
             }
+            wait_ready(&s, &id, 1);
             prop_assert!(s.fdock(&["kill", "-s", "USR1", &id]).ok());
             let deadline = Instant::now() + Duration::from_secs(15);
             while !events(&s, &id).iter().any(|e| e.starts_with("die:")) && Instant::now() < deadline {
