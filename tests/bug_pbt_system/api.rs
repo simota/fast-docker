@@ -398,7 +398,7 @@ fn small_tar(name: &str) -> Vec<u8> {
 /// "not a directory"), and answers a missing destination 404 "Could not find
 /// the file <path> in container <name>". `states`: which container states to
 /// generate (false: created, never started; true: running).
-fn a17_put_archive_destination_kinds(states: Vec<bool>) {
+fn a17_put_archive_destination_kinds(states: Vec<bool>, cases: u32) {
     let s = RefCell::new(Sys::new());
     {
         let s = s.borrow();
@@ -411,7 +411,7 @@ fn a17_put_archive_destination_kinds(states: Vec<bool>) {
         "[a-z]{3,8}".prop_map(|n| (format!("/nope-{}", n), 2)),
         "[a-z]{3,8}".prop_map(|n| (format!("/data/{}/x", n), 2)),
     ];
-    check(16, (dest, prop::sample::select(states), "[a-z]{3,8}"), |((path, kind), running, file)| {
+    check(cases, (dest, prop::sample::select(states), "[a-z]{3,8}"), |((path, kind), running, file)| {
         let mut s = s.borrow_mut();
         let name = if running { "a17-running" } else { "a17-created" };
         let file = format!("f-{}", file);
@@ -440,7 +440,7 @@ fn a17_put_archive_destination_kinds(states: Vec<bool>) {
 #[test]
 #[ignore = "system: needs root and cgroup2 (scripts/bug_pbt_system.sh)"]
 fn a17_prop_put_archive_destination_kinds() {
-    a17_put_archive_destination_kinds(vec![false]);
+    a17_put_archive_destination_kinds(vec![false], 16);
 }
 
 /// A-17 for running containers too. Fails at HEAD: extracting into a running
@@ -452,7 +452,9 @@ fn a17_prop_put_archive_destination_kinds() {
 #[test]
 #[ignore = "fails at HEAD: PUT archive into a running container's directory that does not exist on the host"]
 fn a17_prop_running_put_archive_destination_kinds() {
-    a17_put_archive_destination_kinds(vec![false, true]);
+    // The failing region (running, /data) is ~5% of the space: 128 cases
+    // make detection ~99.9% per run rather than ~56% with 16.
+    a17_put_archive_destination_kinds(vec![false, true], 128);
 }
 
 // ---------------------------------------------------------------- A-18
