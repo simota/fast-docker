@@ -1331,10 +1331,10 @@ const PS_HEADERS: [(&str, &str); 14] = [
 #[allow(clippy::too_many_arguments)]
 fn cmd_ps(all: bool, quiet: bool, no_trunc: bool, latest: bool, last: Option<usize>, size: bool, filter: Vec<String>, fmt: Option<String>) -> Result<i32> {
     let filter = filters::ContainerFilter::compile(filters::Filters::from_cli(&filter)?)?;
-    let mut list: Vec<Container> = container::list_all()?
+    let every = all || latest || last.is_some();
+    let mut list: Vec<Container> = if every { container::list_all()? } else { container::list_live()? }
         .into_iter()
         .filter(|c| !crate::managed::is_internal(c))
-        .filter(|c| all || latest || last.is_some() || c.running() || c.state.status == "restarting")
         .filter(|c| filter.matches(c))
         .collect();
     if latest {

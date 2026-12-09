@@ -84,7 +84,7 @@ fn own_networks(self_id: &str, initial: &[String]) -> Vec<String> {
 
 fn peers(networks: &[String]) -> Vec<Peer> {
     let mut out = Vec::new();
-    for c in container::list_all().unwrap_or_default() {
+    for c in container::list_live().unwrap_or_default() {
         if !c.running() {
             continue;
         }
