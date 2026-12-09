@@ -1,0 +1,30 @@
+{
+ "id": "B-27",
+ "commits": [
+  "6288bf4"
+ ],
+ "source": "commit 6288bf4 (network driver errors) src/network.rs create_local",
+ "title": "network create with an unknown driver gave the raw plugin lookup error",
+ "contract": "network create -d <driver> for a driver that is not installed fails with exactly `plugin \"<driver>\" not found` and stores nothing",
+ "status": "pbt",
+ "tests": [
+  "network::bug_pbt::b27_prop_unknown_driver_error_text"
+ ],
+ "examples": [
+  "network::bug_pbt::b27_example_foo_driver"
+ ],
+ "mutants": [
+  {
+   "name": "b27_raw_plugin_error",
+   "kind": "revert",
+   "test": "network::bug_pbt::b27_prop_unknown_driver_error_text",
+   "edits": [
+    {
+     "file": "src/network.rs",
+     "old": "let plugin = crate::plugins::get(&driver, \"NetworkDriver\").map_err(|e| if e.to_string().contains(\"not found\") { anyhow!(\"plugin \\\"{}\\\" not found\", driver) } else { e })?;",
+     "new": "let plugin = crate::plugins::get(&driver, \"NetworkDriver\")?;"
+    }
+   ]
+  }
+ ]
+}

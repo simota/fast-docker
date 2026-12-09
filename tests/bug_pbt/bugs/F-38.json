@@ -1,0 +1,30 @@
+{
+ "id": "F-38",
+ "commits": [
+  "63dd5bc"
+ ],
+ "source": "commit 63dd5bc src/dns.rs peers -> peers_with_cache",
+ "title": "The DNS peer cache published an empty peer set on a failed refresh",
+ "contract": "Caches never memoize failures: a failed refresh errs and leaves the old cache (generation, age, peers) so the next query retries",
+ "status": "pbt",
+ "tests": [
+  "dns::bug_pbt::f38_prop_failed_peer_refresh_keeps_the_old_cache"
+ ],
+ "examples": [
+  "dns::bug_pbt::f38_example_refresh_over_corrupt_peer"
+ ],
+ "mutants": [
+  {
+   "name": "f38_cache_empty_on_failure",
+   "kind": "revert",
+   "test": "dns::bug_pbt::f38_prop_failed_peer_refresh_keeps_the_old_cache",
+   "edits": [
+    {
+     "file": "src/dns.rs",
+     "old": "let running = container::list_live_in(root)?.into_iter()",
+     "new": "let running = container::list_live_in(root).unwrap_or_default().into_iter()"
+    }
+   ]
+  }
+ ]
+}

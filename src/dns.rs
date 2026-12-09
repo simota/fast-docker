@@ -506,3 +506,7 @@ mod tests {
         assert_eq!(upstreams_from("nameserver 127.0.0.53\nnameserver 8.8.8.8\n").len(), 1);
     }
 }
+
+#[cfg(test)]
+#[path = "bug_pbt/dns.rs"]
+mod bug_pbt;

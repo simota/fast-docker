@@ -1,0 +1,45 @@
+{
+ "id": "A-59",
+ "commits": [
+  "08a175a"
+ ],
+ "source": "commit 08a175a src/network.rs bind_ports, src/container.rs host_ips/bracket_ip/ports_string, src/inspect.rs port_map; inventory marks it uncertain",
+ "title": "Ports published without a host IP were not bound or reported on IPv6, and IPv6 host addresses were printed unbracketed",
+ "contract": "A published port is reported once per bound host address (0.0.0.0 and :: when the IPv6 wildcard is bound); ip:port text brackets IPv6, JSON HostIp does not",
+ "status": "pbt",
+ "tests": [
+  "inspect::bug_pbt_net::a59_prop_ports_reported_per_bound_host_address"
+ ],
+ "examples": [
+  "inspect::bug_pbt_net::a59_example_publish_without_host_ip"
+ ],
+ "mutants": [
+  {
+   "name": "a59_report_v4_wildcard_only",
+   "kind": "revert",
+   "test": "inspect::bug_pbt_net::a59_prop_ports_reported_per_bound_host_address",
+   "edits": [
+    {
+     "file": "src/container.rs",
+     "old": "            \"\" if self.ipv6 => vec![\"0.0.0.0\", \"::\"],\n",
+     "new": ""
+    }
+   ],
+   "note": "Reporting half: pre-fix every reporter printed 0.0.0.0 for an empty host IP."
+  },
+  {
+   "name": "a59_no_brackets",
+   "kind": "revert",
+   "test": "inspect::bug_pbt_net::a59_prop_ports_reported_per_bound_host_address",
+   "edits": [
+    {
+     "file": "src/container.rs",
+     "old": "    if ip.contains(':') {\n        format!(\"[{}]\", ip)",
+     "new": "    if false {\n        format!(\"[{}]\", ip)"
+    }
+   ],
+   "note": "Pre-fix ps/port printed host_ip:port verbatim (\"::1:8080\")."
+  }
+ ],
+ "note": "The binding half (bind_v6only in bind_ports) needs a kernel with IPv6; this host has none (/proc/net/if_inet6 is absent, so binding [::] fails and fdock correctly reports 0.0.0.0 only). A revert of bind_ports cannot be observed here, so it has no mutant; the reporting half is covered above."
+}

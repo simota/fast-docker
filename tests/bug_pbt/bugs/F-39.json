@@ -1,0 +1,44 @@
+{
+ "id": "F-39",
+ "commits": [
+  "63dd5bc"
+ ],
+ "source": "commit 63dd5bc src/dns.rs own_networks, local_answer, answer -> answer_with",
+ "title": "DNS store failures forwarded the query upstream or answered from the wrong networks instead of SERVFAIL",
+ "contract": "Inability to read local records is SERVFAIL, never forwarded; the caller's networks come from its readable record (an unreadable or missing record is an error, not the initial networks)",
+ "status": "pbt",
+ "tests": [
+  "dns::bug_pbt::f39_prop_store_failure_is_servfail_and_never_forwarded",
+  "dns::bug_pbt::f39_prop_own_networks_fail_closed"
+ ],
+ "examples": [
+  "dns::bug_pbt::f39_example_failure_not_forwarded"
+ ],
+ "mutants": [
+  {
+   "name": "f39_failure_forwarded",
+   "kind": "revert",
+   "test": "dns::bug_pbt::f39_prop_store_failure_is_servfail_and_never_forwarded",
+   "edits": [
+    {
+     "file": "src/dns.rs",
+     "old": "        Err(_) => reply(query, &q, 2, &[]),",
+     "new": "        Err(_) => forward().unwrap_or_else(|| reply(query, &q, 2, &[])),"
+    }
+   ],
+   "note": "Pre-fix local_answer returned Option: a failure was None and went to forward_udp/forward_tcp."
+  },
+  {
+   "name": "f39_own_networks_fallback",
+   "kind": "revert",
+   "test": "dns::bug_pbt::f39_prop_own_networks_fail_closed",
+   "edits": [
+    {
+     "file": "src/dns.rs",
+     "old": "    let c = container::Container::load_in(root, self_id)?;\n    let current: Vec<String> = c.state.endpoints.iter().map(|e| e.network.clone()).collect();",
+     "new": "    let current: Vec<String> = container::Container::load_in(root, self_id).map(|c| c.state.endpoints.iter().map(|e| e.network.clone()).collect()).unwrap_or_default();"
+    }
+   ]
+  }
+ ]
+}

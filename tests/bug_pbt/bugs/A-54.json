@@ -1,0 +1,40 @@
+{
+ "id": "A-54",
+ "commits": [
+  "08a175a"
+ ],
+ "source": "commit 08a175a src/network.rs remove_network / ensure_bridge_local",
+ "title": "Network removal raced with bridge creation: a concurrent start recreated the bridge of a network being removed",
+ "contract": "No resource leak: once `network rm` has removed a network, no concurrent container start leaves its bridge interface behind",
+ "status": "pbt",
+ "tests": [
+  "network::a54_prop_network_rm_racing_starts_leaves_no_bridge"
+ ],
+ "examples": [],
+ "mutants": [
+  {
+   "name": "a54_bridge_first_no_recheck",
+   "kind": "revert",
+   "test": "network::a54_prop_network_rm_racing_starts_leaves_no_bridge",
+   "system": true,
+   "edits": [
+    {
+     "file": "src/network.rs",
+     "old": "    let _l = net_lock()?;\n    fs::remove_file(net_root().join(format!(\"{}.json\", n.name)))?;\n    let _ = crate::rootless::in_bridge_netns(|| {",
+     "new": "    let _ = crate::rootless::in_bridge_netns(|| {"
+    },
+    {
+     "file": "src/network.rs",
+     "old": "        let _ = iptables_nat(&n, false);\n        Ok(())\n    });\n",
+     "new": "        let _ = iptables_nat(&n, false);\n        Ok(())\n    });\n    fs::remove_file(net_root().join(format!(\"{}.json\", n.name)))?;\n"
+    },
+    {
+     "file": "src/network.rs",
+     "old": "    if !find(&n.name).map(|cur| cur.id == n.id).unwrap_or(false) {\n        bail!(\"network {} not found\", n.name);\n    }\n",
+     "new": ""
+    }
+   ],
+   "note": "Pre-fix order: bridge and iptables torn down first (no lock), metadata removed last; bridge creation did not re-check that the network still exists."
+  }
+ ]
+}

@@ -1,0 +1,29 @@
+{
+ "id": "A-57",
+ "commits": [
+  "08a175a"
+ ],
+ "source": "commit 08a175a src/swarm.rs leave (reference diff against dockerd 29.10.1)",
+ "title": "`swarm leave` deleted docker_gwbridge",
+ "contract": "swarm leave removes only swarm-scoped networks; local networks, docker_gwbridge and its interface stay",
+ "status": "pbt",
+ "tests": [
+  "network::a57_prop_swarm_leave_keeps_local_networks"
+ ],
+ "examples": [],
+ "mutants": [
+  {
+   "name": "a57_leave_removes_gwbridge",
+   "kind": "revert",
+   "test": "network::a57_prop_swarm_leave_keeps_local_networks",
+   "system": true,
+   "edits": [
+    {
+     "file": "src/swarm.rs",
+     "old": "    remove_overlays();\n    Ok(())\n}",
+     "new": "    remove_overlays();\n    let _ = network::remove(\"docker_gwbridge\");\n    Ok(())\n}"
+    }
+   ]
+  }
+ ]
+}
