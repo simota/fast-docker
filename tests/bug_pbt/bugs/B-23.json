@@ -8,7 +8,8 @@
   "contract": "--rm never leaves a container behind: when the start fails (bad command, missing device, host port in use) the container is removed, as after a normal exit",
   "status": "pbt",
   "tests": [
-    "lifecycle::b23_prop_detached_rm_container_never_left_behind"
+    "lifecycle::b23_prop_detached_rm_container_never_left_behind",
+    "lifecycle::b23_prop_attached_rm_container_never_left_behind"
   ],
   "examples": [
     "lifecycle::b23_example_port_conflict_rm"
@@ -27,5 +28,6 @@
         }
       ]
     }
-  ]
+  ],
+  "note": "CURRENT BUG AT HEAD: lifecycle::b23_prop_attached_rm_container_never_left_behind (#[ignore] fails at HEAD): `run --rm -p <busy port>` without -d exits 125 and leaves the container (created); the shim does not remove on the port error and cli::run_attached has no auto-remove on start failure (the 6288bf4 fix only covered ops::start_with_clients, i.e. -d and the API)."
 }

@@ -8,7 +8,8 @@
   "contract": "Each restart emits exactly one restart event, after the start event",
   "status": "pbt",
   "tests": [
-    "lifecycle::b10_prop_lifecycle_event_order_and_wait_codes"
+    "lifecycle::b10_prop_lifecycle_event_order_and_wait_codes",
+    "lifecycle::b11_prop_restart_reported_after_start"
   ],
   "examples": [
     "lifecycle::b11_example_restart_emits_restart"
@@ -27,5 +28,6 @@
         }
       ]
     }
-  ]
+  ],
+  "note": "CURRENT BUG AT HEAD: lifecycle::b11_prop_restart_reported_after_start (strict order, #[ignore] fails at HEAD): the CLI emits restart as soon as the shim reports the start, while the shim emits start only after reporting, so restart can precede start (counterexample [Restart(0), Wait, Start]). The mutant's property compares a restart's start/restart pair in either order."
 }

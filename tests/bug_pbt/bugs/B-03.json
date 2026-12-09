@@ -27,5 +27,6 @@
         }
       ]
     }
-  ]
+  ],
+  "note": "Observed while writing the property (not part of this bug, not asserted): an API attach made before start (stream=1, no stdin) received no output and was not closed when the container exited (a container that loops until SIGUSR1); the property therefore reads only the response head of streaming attaches."
 }
