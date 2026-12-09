@@ -180,6 +180,7 @@ check "rebuild recreated container" "v2" "$(cexec cat /VERSION)"
 check_not "rebuild new container id" "$old_id" "$($F inspect -f '{{.Id}}' fwatch-web-1)"
 check "rebuild pruned previous image" "No such" "$($F image inspect "$old_img" 2>&1)"
 check "rebuilt container keeps synced state source" "hello-2" "$(cexec cat /app/msg.txt)"
+check "rebuild reapplies initial sync" "hook1" "$(cexec cat /hooks/a)"
 
 # A failed build keeps the running container; fixing it recovers.
 id=$($F inspect -f '{{.Id}}' fwatch-web-1)

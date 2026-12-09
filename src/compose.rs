@@ -2513,7 +2513,7 @@ impl WatchSession<'_> {
 
     fn run(&self) -> Result<()> {
         let mut w = crate::watch::Watcher::new(&self.triggers)?;
-        self.initial_sync();
+        self.initial_sync(None);
         self.say(&format!("Watch enabled{}", if w.mode == "poll" { " (polling for changes)" } else { "" }));
         let mut retry: BTreeMap<(usize, PathBuf), u32> = BTreeMap::new();
         loop {
@@ -2540,10 +2540,12 @@ impl WatchSession<'_> {
     }
 
     /// `initial_sync: true` rules: brings running containers up to date with
-    /// the host before watching (only files that differ are written).
-    fn initial_sync(&self) {
+    /// the host (only files that differ are written). Runs before watching,
+    /// for every service, and after a rebuild for the rebuilt `services`:
+    /// the new containers hold only what the image copies.
+    fn initial_sync(&self, services: Option<&[String]>) {
         for (i, t) in self.triggers.iter().enumerate() {
-            if !t.initial_sync || !t.action.syncs() {
+            if !t.initial_sync || !t.action.syncs() || services.is_some_and(|s| !s.contains(&t.service)) {
                 continue;
             }
             let ctrs = match self.c.service_containers(&t.service, false) {
@@ -2743,7 +2745,10 @@ impl WatchSession<'_> {
             Ok(())
         })();
         match res {
-            Ok(()) => self.say(&format!("service(s) {:?} successfully built", names)),
+            Ok(()) => {
+                self.say(&format!("service(s) {:?} successfully built", names));
+                self.initial_sync(Some(&names));
+            }
             Err(e) => {
                 self.say(&format!("WARN failed to recreate service(s) {:?}: {:#}", names, e));
                 return;

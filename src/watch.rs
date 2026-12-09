@@ -221,8 +221,10 @@ impl Trigger {
             }
             if let Some(inc) = &self.include {
                 // An `include` list keeps only matching files; directories
-                // stay so their contents can still be reached.
-                if !p.is_dir() && !inc.excluded(&rel_s) {
+                // stay so their contents can still be reached, and so do
+                // paths that no longer exist (a deleted or moved-away
+                // directory): `sync_into` removes only included files.
+                if fs::symlink_metadata(p).map(|m| !m.is_dir()).unwrap_or(false) && !inc.excluded(&rel_s) {
                     return false;
                 }
             }
@@ -260,7 +262,11 @@ impl Trigger {
         let md = match fs::symlink_metadata(p) {
             Ok(md) => md,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return remove_any(&dest_path).map(|removed| removed as usize).with_context(|| format!("remove {}", dest));
+                let removed = match &self.include {
+                    Some(inc) => remove_included(&dest_path, &rel_str(p.strip_prefix(&self.path).unwrap_or(Path::new("")))?, inc),
+                    None => remove_any(&dest_path).map(|removed| removed as usize),
+                };
+                return removed.with_context(|| format!("remove {}", dest));
             }
             Err(e) => return Err(e).with_context(|| format!("read {}", p.display())),
         };
@@ -424,6 +430,30 @@ fn copy_entry(src: &Path, md: &fs::Metadata, dest: &Path) -> Result<()> {
         return Err(e.into());
     }
     Ok(())
+}
+
+/// Removes what an `include`-filtered rule synced at `dest` (`rel` below
+/// the rule's target): a file only when it is included, a directory's
+/// included files (and directories left empty by that).
+fn remove_included(dest: &Path, rel: &str, inc: &Ignore) -> Result<usize> {
+    let md = match fs::symlink_metadata(dest) {
+        Ok(md) => md,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(e.into()),
+    };
+    if !md.is_dir() {
+        return Ok(if inc.excluded(rel) { remove_any(dest)? as usize } else { 0 });
+    }
+    let mut n = 0;
+    for e in fs::read_dir(dest)? {
+        let e = e?;
+        let child = if rel.is_empty() { e.file_name().to_string_lossy().to_string() } else { format!("{}/{}", rel, e.file_name().to_string_lossy()) };
+        n += remove_included(&e.path(), &child, inc)?;
+    }
+    if fs::read_dir(dest)?.next().is_none() {
+        fs::remove_dir(dest)?;
+    }
+    Ok(n)
 }
 
 fn remove_any(p: &Path) -> Result<bool> {
@@ -599,8 +629,7 @@ impl Watcher {
         if r == 0 {
             return Ok(false);
         }
-        let before = changed.len();
-        let overflow = ino.read_events(triggers, changed)?;
+        let (overflow, events) = ino.read_events(triggers, changed)?;
         if overflow {
             // The kernel dropped events: treat every watched path as changed
             // so the next sync brings the container up to date.
@@ -609,7 +638,9 @@ impl Watcher {
                 changed.insert(r.clone());
             }
         }
-        Ok(changed.len() > before || overflow)
+        // Any event restarts the quiet period, also repeated writes to a
+        // path already in the batch: the file may still be being written.
+        Ok(events > 0 || overflow)
     }
 }
 
@@ -659,9 +690,11 @@ impl Inotify {
         Ok(())
     }
 
-    /// Reads pending events into `changed`; true on queue overflow.
-    fn read_events(&mut self, triggers: &[Trigger], changed: &mut BTreeSet<PathBuf>) -> Result<bool> {
+    /// Reads pending events into `changed`. Returns whether the queue
+    /// overflowed and how many events were read.
+    fn read_events(&mut self, triggers: &[Trigger], changed: &mut BTreeSet<PathBuf>) -> Result<(bool, usize)> {
         let mut overflow = false;
+        let mut events = 0usize;
         let mut buf = vec![0u8; 64 * 1024];
         loop {
             let n = unsafe { libc::read(self.fd, buf.as_mut_ptr() as *mut libc::c_void, buf.len()) };
@@ -683,6 +716,7 @@ impl Inotify {
                 let name_end = name_bytes.iter().position(|b| *b == 0).unwrap_or(name_bytes.len());
                 let name = std::ffi::OsStr::from_bytes(&name_bytes[..name_end]);
                 off += hdr + ev.len as usize;
+                events += 1;
                 if ev.mask & libc::IN_Q_OVERFLOW != 0 {
                     overflow = true;
                     continue;
@@ -707,7 +741,7 @@ impl Inotify {
                 changed.insert(p);
             }
         }
-        Ok(overflow)
+        Ok((overflow, events))
     }
 }
 
@@ -831,6 +865,8 @@ mod tests {
         assert!(!t[0].matches(&src.join(".git/HEAD")));
         assert!(!t[0].matches(&src.join("4913")));
         assert!(!t[0].matches(&d.join("other.js")), "outside the rule's path");
+        fs::write(src.join("a.py"), "").unwrap();
+        fs::write(src.join("a.js"), "").unwrap();
         assert!(t[1].matches(&src.join("a.py")));
         assert!(!t[1].matches(&src.join("a.js")));
         assert_eq!(t[0].container_path(&src.join("lib/a.js")).unwrap(), "/app/lib/a.js");
@@ -935,6 +971,50 @@ mod tests {
         fs::remove_file(d.join("src/a.js")).unwrap();
         let got = w.next_batch(&t, Some(Duration::from_secs(5))).unwrap();
         assert!(route(&t, &got)[&0].contains(&d.join("src/a.js")), "{:?}", got);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn repeated_writes_to_one_file_keep_the_batch_open() {
+        let d = tmpdir("debounce");
+        fs::create_dir_all(d.join("src")).unwrap();
+        let t = parse(&d, json!({"develop": {"watch": [{"action": "sync", "path": "./src", "target": "/app"}]}})).unwrap();
+        let mut w = Watcher::new(&t).unwrap();
+        assert_eq!(w.mode, "inotify");
+        let f = d.join("src/a.txt");
+        let writer = std::thread::spawn(move || {
+            for i in 0..6 {
+                fs::write(&f, format!("part {}", i)).unwrap();
+                std::thread::sleep(Duration::from_millis(150));
+            }
+            Instant::now()
+        });
+        let got = w.next_batch(&t, Some(Duration::from_secs(5))).unwrap();
+        let returned = Instant::now();
+        let last_write = writer.join().unwrap();
+        assert!(got.contains(&d.join("src/a.txt")));
+        assert!(returned >= last_write, "batch ended while the file was still being written");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn include_rule_removes_included_files_of_a_moved_away_directory() {
+        let d = tmpdir("incmove");
+        let host = d.join("host");
+        let root = d.join("root");
+        fs::create_dir_all(host.join("src/sub")).unwrap();
+        fs::write(host.join("src/sub/b.py"), "b").unwrap();
+        let t = parse(&host, json!({"develop": {"watch": [{"action": "sync", "path": "./src", "target": "/app", "include": ["**/*.py"]}]}})).unwrap();
+        let t = &t[0];
+        t.sync_into(&root, &host.join("src/sub/b.py")).unwrap();
+        // A file the image put there, which the rule never synced.
+        fs::write(root.join("app/sub/keep.txt"), "image").unwrap();
+        fs::rename(host.join("src/sub"), d.join("moved")).unwrap();
+        let changed: BTreeSet<PathBuf> = [host.join("src/sub")].into_iter().collect();
+        assert!(route(std::slice::from_ref(t), &changed).contains_key(&0), "the deletion must not be filtered out");
+        assert_eq!(t.sync_into(&root, &host.join("src/sub")).unwrap(), 1);
+        assert!(!root.join("app/sub/b.py").exists());
+        assert_eq!(fs::read_to_string(root.join("app/sub/keep.txt")).unwrap(), "image");
         fs::remove_dir_all(&d).unwrap();
     }
 
