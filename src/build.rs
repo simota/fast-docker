@@ -520,7 +520,11 @@ pub fn apply_config_instruction(cfg: &mut ImageConfig, cmd: &str, args: &str, va
     Ok(true)
 }
 
-struct Ignore {
+/// `.dockerignore` rules: patterns in order, later ones (and `!` negations)
+/// overriding earlier ones. Shared with `compose watch`, which applies a
+/// service's build-context rules and its own `ignore` lists the same way.
+#[derive(Clone)]
+pub(crate) struct Ignore {
     patterns: Vec<(bool, String)>,
 }
 
@@ -588,11 +592,14 @@ pub fn glob_match(pattern: &str, path: &str) -> bool {
 }
 
 impl Ignore {
-    fn load(ctx: &Path, dockerfile_name: &str) -> Ignore {
+    pub(crate) fn load(ctx: &Path, dockerfile_name: &str) -> Ignore {
         let specific = ctx.join(format!("{}.dockerignore", dockerfile_name));
         let content = fs::read_to_string(&specific).or_else(|_| fs::read_to_string(ctx.join(".dockerignore"))).unwrap_or_default();
-        let patterns = content
-            .lines()
+        Ignore::parse(content.lines())
+    }
+
+    pub(crate) fn parse<'a>(lines: impl Iterator<Item = &'a str>) -> Ignore {
+        let patterns = lines
             .map(|l| l.trim())
             .filter(|l| !l.is_empty() && !l.starts_with('#'))
             .map(|l| {
@@ -607,7 +614,11 @@ impl Ignore {
         Ignore { patterns }
     }
 
-    fn excluded(&self, rel: &str) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.patterns.is_empty()
+    }
+
+    pub(crate) fn excluded(&self, rel: &str) -> bool {
         let mut ex = false;
         for (neg, p) in &self.patterns {
             let mut hit = glob_match(p, rel);

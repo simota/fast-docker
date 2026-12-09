@@ -91,6 +91,8 @@ mod term;
 mod transfer;
 #[cfg(target_os = "linux")]
 mod util;
+#[cfg(target_os = "linux")]
+mod watch;
 
 #[cfg(target_os = "macos")]
 mod machine;
