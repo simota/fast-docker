@@ -670,3 +670,7 @@ mod tests {
         });
     }
 }
+
+#[cfg(test)]
+#[path = "bug_pbt/managed_g8.rs"]
+mod bug_pbt_g8;

@@ -2551,10 +2551,8 @@ fn cmd_volume(cmd: VolumeCmd) -> Result<i32> {
         }
         VolumeCmd::Ls { quiet, format: fmt, filter } => {
             let filter = filters::VolumeFilter::compile(filters::Filters::from_cli(&filter)?)?;
-            let used = if filter.needs_used() { ops::volumes_in_use()? } else { Default::default() };
-            let rows: Vec<Value> = ops::list_volumes()
+            let rows: Vec<Value> = ops::filtered_volumes(&filter)?
                 .into_iter()
-                .filter(|v| filter.matches(v, |n| used.contains(n)))
                 .map(|v| json!({"Driver": v.driver, "Name": v.name, "Mountpoint": ops::volume_mountpoint(&v), "Scope": "local", "Labels": v.labels.iter().map(|(k, x)| format!("{}={}", k, x)).collect::<Vec<_>>().join(",")}))
                 .collect();
             if quiet {
@@ -3007,3 +3005,7 @@ mod tests {
         assert_eq!(empty[3]["TotalCount"], "0");
     }
 }
+
+#[cfg(test)]
+#[path = "bug_pbt/cli_g8.rs"]
+mod bug_pbt_g8;
