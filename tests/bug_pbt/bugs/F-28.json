@@ -1,0 +1,36 @@
+{
+  "id": "F-28",
+  "commits": [
+    "63dd5bc"
+  ],
+  "source": "docs/store-consistency.md (acceptance condition 5: read failures cannot authorize destructive decisions); hunks of 63dd5bc in src/image.rs (untag/delete used load_repos = read_json(..).unwrap_or_default())",
+  "title": "image untag/delete rebuilt repositories.json from an empty map when it was unreadable, losing every tag",
+  "contract": "With a corrupt or unreadable repositories.json, untag/delete fail with no event and the store unchanged; on an intact store they remove exactly the images no tag, variant or container references",
+  "status": "pbt",
+  "tests": [
+    "image::bug_pbt_g8::f28_prop_untag_and_delete_never_rebuild_repositories_from_a_failed_read"
+  ],
+  "examples": [
+    "image::tests::unreadable_repositories_cannot_authorize_image_removal"
+  ],
+  "note": "image::load_repos (used by resolve/load/list) still swallows read errors at HEAD; only untag/delete were fixed, as the inventory says.",
+  "mutants": [
+    {
+      "name": "f28_unreadable_repositories_read_as_empty",
+      "kind": "revert",
+      "test": "image::bug_pbt_g8::f28_prop_untag_and_delete_never_rebuild_repositories_from_a_failed_read",
+      "edits": [
+        {
+          "file": "src/image.rs",
+          "old": "fn untag_in(root: &Path, key: &str, mut emit: impl FnMut(&str, &str, &[(&str, &str)])) -> Result<bool> {\n    let image_dir = root.join(\"image\");\n    let _l = util::lock_file(&image_dir.join(\".lock\"))?;\n    let repos_path = image_dir.join(\"repositories.json\");\n    let mut repos: Repositories = util::read_json_optional(&repos_path)?.unwrap_or_default();",
+          "new": "fn untag_in(root: &Path, key: &str, mut emit: impl FnMut(&str, &str, &[(&str, &str)])) -> Result<bool> {\n    let image_dir = root.join(\"image\");\n    let _l = util::lock_file(&image_dir.join(\".lock\"))?;\n    let repos_path = image_dir.join(\"repositories.json\");\n    let mut repos: Repositories = util::read_json(&repos_path).unwrap_or_default();"
+        },
+        {
+          "file": "src/image.rs",
+          "old": "fn delete_in(root: &Path, id: &str, mut emit: impl FnMut(&str, &str, &[(&str, &str)])) -> Result<()> {\n    let image_dir = root.join(\"image\");\n    let _l = util::lock_file(&image_dir.join(\".lock\"))?;\n    let repos_path = image_dir.join(\"repositories.json\");\n    let mut repos: Repositories = util::read_json_optional(&repos_path)?.unwrap_or_default();",
+          "new": "fn delete_in(root: &Path, id: &str, mut emit: impl FnMut(&str, &str, &[(&str, &str)])) -> Result<()> {\n    let image_dir = root.join(\"image\");\n    let _l = util::lock_file(&image_dir.join(\".lock\"))?;\n    let repos_path = image_dir.join(\"repositories.json\");\n    let mut repos: Repositories = util::read_json(&repos_path).unwrap_or_default();"
+        }
+      ]
+    }
+  ]
+}

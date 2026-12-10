@@ -1,0 +1,21 @@
+{
+  "id": "D-34",
+  "commits": ["9e56adc"],
+  "introduced": "4eee383",
+  "source": "PR #1 review comment on src/filters.rs; commit message",
+  "title": "before/since kept only the last value, so the result depended on value order",
+  "contract": "Every before/since reference constrains container and image lists (before: created < each; since: created > each); value order is irrelevant",
+  "status": "pbt",
+  "tests": ["filters::bug_pbt::d34_prop_every_time_reference_applies_in_any_order"],
+  "examples": ["filters::bug_pbt::d34_example_pr1_review_before_older_and_newer"],
+  "mutants": [
+    {
+      "name": "d34_last_value_wins",
+      "kind": "revert",
+      "test": "filters::bug_pbt::d34_prop_every_time_reference_applies_in_any_order",
+      "edits": [{"file": "src/filters.rs",
+                 "old": "    Ok((times(\"before\")?.into_iter().min(), times(\"since\")?.into_iter().max()))",
+                 "new": "    Ok((times(\"before\")?.into_iter().last(), times(\"since\")?.into_iter().last()))"}]
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+{
+ "id": "A-04",
+ "commits": [
+  "08a175a"
+ ],
+ "source": "commit message of 08a175a (differences found against dockerd 29.10.1 by tests/compat/diff.py); docs/bug-pbt/inventory/A.md",
+ "title": "HEAD requests that failed got a JSON body, desynchronizing keep-alive connections",
+ "contract": "A HEAD response carries no body (RFC 9110 9.3.2); pipelined responses after a failed HEAD stay in sync",
+ "status": "pbt",
+ "tests": [
+  "api::bug_pbt::a04_prop_failed_head_requests_have_no_body_on_the_wire",
+  "api::bug_pbt::a04_prop_every_head_response_has_no_body_on_the_wire"
+ ],
+ "examples": [
+  "api::bug_pbt::a04_example_head_archive_of_missing_container"
+ ],
+ "mutants": [
+  {
+   "name": "a04_error_body_on_head",
+   "kind": "revert",
+   "test": "api::bug_pbt::a04_prop_failed_head_requests_have_no_body_on_the_wire",
+   "edits": [
+    {
+     "file": "src/api.rs",
+     "old": "                if req.method == \"HEAD\" {\n                    conn.send(code, \"\", b\"\", &[])?;\n                } else {\n                    conn.error(code, &msg)?;\n                }",
+     "new": "                conn.error(code, &msg)?;"
+    }
+   ]
+  }
+ ],
+ "note": "FAILS AT HEAD (ignored property api::bug_pbt::a04_prop_every_head_response_has_no_body_on_the_wire): HEAD requests answered outside the error branch still get a body, e.g. `HEAD /zork` (route's 404 default arm writes {\"message\":\"page not found\"}) and `HEAD /v1.12/_ping` (version check writes a text body). Minimal counterexample: [\"/zork\"]."
+}

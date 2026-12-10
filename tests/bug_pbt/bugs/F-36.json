@@ -1,0 +1,32 @@
+{
+  "id": "F-36",
+  "commits": [
+    "63dd5bc"
+  ],
+  "source": "commit 63dd5bc; src/shim.rs restart_wanted and supervise",
+  "title": "The shim decided restart from a state read whose errors were hidden (stop request lost -> restart)",
+  "contract": "The restart decision is a function of the committed state the shim holds: stopping never restarts; otherwise Docker's policy rule (always/unless-stopped; on-failure with non-zero exit within the retry budget); a failed read must not become a decision",
+  "status": "pbt",
+  "tests": [
+    "shim::bug_pbt_g4b::f36_prop_restart_decision_uses_committed_state"
+  ],
+  "examples": [
+    "shim::bug_pbt_g4b::f36_example_stop_request_wins_over_always"
+  ],
+  "mutants": [
+    {
+      "name": "f36_reread_state_default_on_error",
+      "kind": "revert",
+      "test": "shim::bug_pbt_g4b::f36_prop_restart_decision_uses_committed_state",
+      "edits": [
+        {
+          "file": "src/shim.rs",
+          "old": "    if c.state.stopping {\n        return false;\n    }\n    match c.spec.restart_policy",
+          "new": "    let st: crate::container::State = util::read_json(&c.dir().join(\"state.json\")).unwrap_or_default();\n    if st.stopping {\n        return false;\n    }\n    match c.spec.restart_policy"
+        }
+      ],
+      "note": "pre-fix code verbatim: the test record has no readable state.json, as on a failed read"
+    }
+  ],
+  "note": "The other hidden reads in supervise (checkpointed exit code, die suppression, plugin-volume snapshot) are not modelled; they need fault injection into a running shim's state reads."
+}

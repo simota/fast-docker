@@ -169,6 +169,22 @@ fn free_bridge_subnet(used: &[String]) -> Option<String> {
     (88..=254).map(|i| format!("10.{}.0.0/16", i)).find(|s| !used.iter().any(|u| subnets_overlap(u, s)))
 }
 
+/// The default bridge's subnet for a host whose `/proc/net/route` reads `routes`.
+fn pick_default_bridge_subnet(routes: &str) -> String {
+    free_bridge_subnet(&route_subnets(routes, DEFAULT_BRIDGE)).unwrap_or_else(|| "10.88.0.0/16".into())
+}
+
+/// The subnet `network create` picks when none is given: overlay networks take a
+/// /24 outside the existing networks, bridge networks a /16 outside the existing
+/// networks and the host's routes.
+fn auto_subnet(driver: &str, used: &[String], routes: &[String]) -> Option<String> {
+    if driver == "overlay" {
+        return (0..=255).map(|i| format!("10.0.{}.0/24", i)).find(|s| !used.iter().any(|u| subnets_overlap(u, s)));
+    }
+    let used_or_routed: Vec<String> = used.iter().chain(routes).cloned().collect();
+    free_bridge_subnet(&used_or_routed)
+}
+
 fn default_bridge_subnet() -> (String, String) {
     if let Ok(subnet) = std::env::var("FDOCK_BRIDGE_SUBNET") {
         let gateway = std::env::var("FDOCK_BRIDGE_GATEWAY").unwrap_or_else(|_| "10.88.0.1".into());
@@ -178,7 +194,7 @@ fn default_bridge_subnet() -> (String, String) {
     let subnet = match fs::read_to_string(&saved) {
         Ok(s) if !s.trim().is_empty() => s.trim().to_string(),
         _ => {
-            let s = free_bridge_subnet(&host_route_subnets(DEFAULT_BRIDGE)).unwrap_or_else(|| "10.88.0.0/16".into());
+            let s = pick_default_bridge_subnet(&fs::read_to_string("/proc/net/route").unwrap_or_default());
             if fs::create_dir_all(net_root()).is_ok() {
                 let _ = util::write_atomic(&saved, s.as_bytes());
             }
@@ -307,8 +323,7 @@ fn create_local(name: &str, opts: CreateNet) -> Result<Network> {
         None
     };
     let used: Vec<String> = all.iter().filter(|n| !n.subnet.is_empty()).map(|n| n.subnet.clone()).collect();
-    let mut used_or_routed = used.clone();
-    used_or_routed.extend(host_route_subnets(DEFAULT_BRIDGE));
+    let routes = host_route_subnets(DEFAULT_BRIDGE);
     let subnet_auto = ipam_pick.is_none() && pick(false).is_none();
     let (subnet, gw4) = match ipam_pick.or_else(|| pick(false)) {
         Some(x) => {
@@ -318,12 +333,7 @@ fn create_local(name: &str, opts: CreateNet) -> Result<Network> {
             x
         }
         None => {
-            let s = if driver == "overlay" {
-                (0..=255).map(|i| format!("10.0.{}.0/24", i)).find(|s| !used.iter().any(|u| subnets_overlap(u, s)))
-            } else {
-                free_bridge_subnet(&used_or_routed)
-            }
-            .ok_or_else(|| anyhow!("no free subnet"))?;
+            let s = auto_subnet(&driver, &used, &routes).ok_or_else(|| anyhow!("no free subnet"))?;
             (s, None)
         }
     };
@@ -1153,14 +1163,22 @@ pub fn host_resolv(dns: &[String], search: &[String], options: &[String]) -> Str
         out.push_str(&options_line);
         return out;
     }
-    if !search.is_empty() {
-        out.push_str(&format!("search {}\n", search.join(" ")));
-    }
     let host = ["/run/systemd/resolve/resolv.conf", "/etc/resolv.conf"]
         .iter()
         .filter_map(|p| fs::read_to_string(p).ok())
         .find(|s| s.lines().any(|l| l.starts_with("nameserver") && !l.contains(" 127.")))
         .unwrap_or_default();
+    resolv_from_host(&host, search, options)
+}
+
+/// `host_resolv` without `--dns`: the host's resolv.conf `host` with its
+/// loopback nameservers dropped and `search`/`options` overriding the host's.
+fn resolv_from_host(host: &str, search: &[String], options: &[String]) -> String {
+    let mut out = String::new();
+    let options_line = if options.is_empty() { String::new() } else { format!("options {}\n", options.join(" ")) };
+    if !search.is_empty() {
+        out.push_str(&format!("search {}\n", search.join(" ")));
+    }
     let mut has_ns = false;
     for line in host.lines() {
         let t = line.trim();
@@ -1272,3 +1290,15 @@ eth1\t0041A8C0\t00000000\t0001\t0\t0\t0\t00FFFFFF\n";
         assert_eq!(mac_string(mac_for(Ipv4Addr::new(10, 88, 0, 2))), "02:42:0a:58:00:02");
     }
 }
+
+#[cfg(test)]
+#[path = "bug_pbt/network_store.rs"]
+mod bug_pbt_store;
+
+#[cfg(test)]
+#[path = "bug_pbt/network.rs"]
+mod bug_pbt;
+
+#[cfg(test)]
+#[path = "bug_pbt/network_g4b.rs"]
+mod bug_pbt_g4b;

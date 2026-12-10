@@ -1,0 +1,31 @@
+{
+ "id": "D-20",
+ "commits": [
+  "4eee383"
+ ],
+ "source": "docs/bug-pbt/inventory/D.md; commit message 4eee383",
+ "title": "API image prune left out Untagged entries in its report",
+ "contract": "The image prune report has, per removed image, one Untagged entry per tag followed by its Deleted entry",
+ "status": "pbt",
+ "tests": [
+  "filters::bug_pbt::store::d20_prop_image_prune_reports_untagged_then_deleted"
+ ],
+ "examples": [
+  "filters::bug_pbt::store::d20_example_untagged_entries"
+ ],
+ "mutants": [
+  {
+   "name": "d20_api_deleted_only",
+   "kind": "revert",
+   "test": "filters::bug_pbt::store::d20_prop_image_prune_reports_untagged_then_deleted",
+   "edits": [
+    {
+     "file": "src/api.rs",
+     "old": "                .map(|e| match e {",
+     "new": "                .filter(|e| matches!(e, ops::ImagePruned::Deleted(_)))\n                .map(|e| match e {"
+    }
+   ],
+   "note": "the old API loop pushed only {\"Deleted\": id}; at HEAD the report comes from ops::prune_images and the mutant makes the API mapping drop the Untagged entries"
+  }
+ ]
+}

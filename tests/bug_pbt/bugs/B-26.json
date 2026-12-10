@@ -1,0 +1,30 @@
+{
+ "id": "B-26",
+ "commits": [
+  "6288bf4"
+ ],
+ "source": "commit 6288bf4 (IPAM ordering) src/inspect.rs network",
+ "title": "Network inspect IPAM.Config always listed IPv4 first instead of explicit configs before auto-assigned ones",
+ "contract": "IPAM.Config lists explicitly configured subnets before auto-assigned ones, IPv4 before IPv6 among equals",
+ "status": "pbt",
+ "tests": [
+  "inspect::bug_pbt_net::b26_prop_ipam_config_lists_explicit_before_auto"
+ ],
+ "examples": [
+  "inspect::bug_pbt_net::b26_example_explicit_v6_auto_v4"
+ ],
+ "mutants": [
+  {
+   "name": "b26_v4_always_first",
+   "kind": "revert",
+   "test": "inspect::bug_pbt_net::b26_prop_ipam_config_lists_explicit_before_auto",
+   "edits": [
+    {
+     "file": "src/inspect.rs",
+     "old": "    ipam_config.sort_by_key(|(auto, _)| *auto);\n",
+     "new": ""
+    }
+   ]
+  }
+ ]
+}

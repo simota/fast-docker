@@ -1,0 +1,30 @@
+{
+  "id": "C-12",
+  "commits": [
+    "58c8163"
+  ],
+  "source": "commit message and diff; docs/bug-pbt/inventory (verified against the commit's hunks)",
+  "title": "healthcheck to_json emitted zero durations",
+  "contract": "Config.Healthcheck has Test plus exactly the non-zero duration/retry fields (Docker omitempty), each with its value",
+  "status": "pbt",
+  "tests": [
+    "health::bug_pbt_g3::c12_prop_to_json_omits_exactly_the_zero_durations"
+  ],
+  "examples": [
+    "health::bug_pbt_g3::c12_example_no_zero_durations"
+  ],
+  "mutants": [
+    {
+      "name": "c12_zero_durations_emitted",
+      "kind": "revert",
+      "test": "health::bug_pbt_g3::c12_prop_to_json_omits_exactly_the_zero_durations",
+      "edits": [
+        {
+          "file": "src/health.rs",
+          "old": "        let mut v = json!({\"Test\": self.test});\n        for (k, n) in",
+          "new": "        let v = json!({\"Test\": self.test, \"Interval\": self.interval, \"Timeout\": self.timeout, \"Retries\": self.retries, \"StartPeriod\": self.start_period});\n        #[allow(unreachable_code)]\n        return v;\n        let mut v = json!({\"Test\": self.test});\n        for (k, n) in"
+        }
+      ]
+    }
+  ]
+}

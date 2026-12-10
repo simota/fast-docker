@@ -1,0 +1,30 @@
+{
+  "id": "A-33",
+  "commits": [
+    "08a175a"
+  ],
+  "source": "commit message and diff; docs/bug-pbt/inventory (verified against the commit's hunks)",
+  "title": "volume inspect emitted Labels: {} instead of null",
+  "contract": "Volume inspect Labels is null exactly when the volume has no labels, else the label map",
+  "status": "pbt",
+  "tests": [
+    "inspect::bug_pbt_g3::a33_prop_volume_labels_null_iff_empty"
+  ],
+  "examples": [
+    "inspect::bug_pbt_g3::a33_example_no_labels_is_null"
+  ],
+  "mutants": [
+    {
+      "name": "a33_empty_labels_object",
+      "kind": "revert",
+      "test": "inspect::bug_pbt_g3::a33_prop_volume_labels_null_iff_empty",
+      "edits": [
+        {
+          "file": "src/inspect.rs",
+          "old": "        \"Labels\": if v.labels.is_empty() { Value::Null } else { json!(v.labels) },",
+          "new": "        \"Labels\": v.labels,"
+        }
+      ]
+    }
+  ]
+}

@@ -384,3 +384,7 @@ mod tests {
         assert_eq!(p[2].1, "repository:library/alpine:pull");
     }
 }
+
+#[cfg(test)]
+#[path = "bug_pbt/registry_g6b.rs"]
+mod bug_pbt_g6b;

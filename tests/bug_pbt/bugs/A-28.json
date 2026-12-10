@@ -1,0 +1,36 @@
+{
+  "id": "A-28",
+  "commits": [
+    "08a175a"
+  ],
+  "source": "commit message and diff; docs/bug-pbt/inventory (verified against the commit's hunks)",
+  "title": "container inspect HostConfig lacked keys Docker always emits",
+  "contract": "Container inspect HostConfig always contains every HostConfig/Resources key dockerd serialises without omitempty (ConsoleSize, CpuCount, CpuPercent, CpuRealtime*, DeviceCgroupRules, DeviceRequests, IOMaximum*, MemorySwappiness, OomKillDisable, Blkio* ...)",
+  "status": "pbt",
+  "tests": [
+    "api::bug_pbt_g3::a28_prop_host_config_has_docker_always_present_keys"
+  ],
+  "examples": [
+    "api::bug_pbt_g3::a28_example_cpu_count_zero"
+  ],
+  "mutants": [
+    {
+      "name": "a28_missing_host_config_keys",
+      "kind": "revert",
+      "test": "api::bug_pbt_g3::a28_prop_host_config_has_docker_always_present_keys",
+      "edits": [
+        {
+          "file": "src/inspect.rs",
+          "old": "            \"ConsoleSize\": [0, 0],\n            \"CpuCount\": 0,\n            \"CpuPercent\": 0,\n            \"CpuRealtimePeriod\": 0,\n            \"CpuRealtimeRuntime\": 0,\n            \"DeviceCgroupRules\": if c.spec.device_cgroup_rules.is_empty() { Value::Null } else { json!(c.spec.device_cgroup_rules) },\n            \"DeviceRequests\": if c.spec.device_requests.is_empty() { Value::Null } else { json!(c.spec.device_requests) },\n            \"IOMaximumBandwidth\": 0,\n            \"IOMaximumIOps\": 0,\n            \"MemorySwappiness\": null,\n",
+          "new": ""
+        },
+        {
+          "file": "src/inspect.rs",
+          "old": "            \"OomKillDisable\": c.spec.oom_kill_disable,\n",
+          "new": ""
+        }
+      ],
+      "note": "removes the keys 08a175a added (the Blkio* keys, also added there, were later filled from the spec and are kept)"
+    }
+  ]
+}

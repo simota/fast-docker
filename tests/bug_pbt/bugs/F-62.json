@@ -1,0 +1,33 @@
+{
+  "id": "F-62",
+  "commits": [
+    "6d56ba9"
+  ],
+  "introduced": "087c167",
+  "source": "6d56ba9 commit message; docs/compose-watch.md (initial_sync keeps containers in step with the host); hunk of 6d56ba9 in src/compose.rs (WatchSession::rebuild)",
+  "title": "after a rebuild recreated containers, initial_sync rules were not reapplied",
+  "contract": "After any sequence of host edits and watch rebuilds, every replica's initial_sync target holds exactly the host tree",
+  "status": "pbt",
+  "tests": [
+    "compose_g8::f62_prop_rebuild_converges_to_the_host_tree"
+  ],
+  "examples": [
+    "compose_g8::f62_example_rebuild_reapplies_initial_sync"
+  ],
+  "note": "System test: real compose watch (inotify) with a sync+initial_sync rule and a rebuild rule over an offline build (FROM pbt:latest); generated initial trees, writes/deletes and 1-2 rebuilds with 1-2 replicas; convergence is polled with a 30 s bound. Integration coverage: tests/e2e_compose_watch.sh \"rebuild reapplies initial sync\".",
+  "mutants": [
+    {
+      "name": "f62_no_initial_sync_after_rebuild",
+      "kind": "revert",
+      "system": true,
+      "test": "compose_g8::f62_prop_rebuild_converges_to_the_host_tree",
+      "edits": [
+        {
+          "file": "src/compose.rs",
+          "old": "                self.initial_sync(Some(&names));\n",
+          "new": ""
+        }
+      ]
+    }
+  ]
+}

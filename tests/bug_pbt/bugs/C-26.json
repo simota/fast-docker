@@ -1,0 +1,40 @@
+{
+  "id": "C-26",
+  "commits": [
+    "e9ee864"
+  ],
+  "source": "commit message and diff; docs/bug-pbt/inventory (verified against the commit's hunks)",
+  "title": "df usage summaries emitted zero Reclaimable and lacked ActiveCount for containers/volumes",
+  "contract": "Each *Usage of GET /system/df (API >= 1.52) is {} without items, else Items, TotalCount, TotalSize, with ActiveCount (running/paused/restarting containers, volumes with RefCount > 0, images with containers) and Reclaimable present exactly when non-zero",
+  "status": "pbt",
+  "tests": [
+    "api::bug_pbt_g3::c26_prop_usage_counts_present_only_when_nonzero"
+  ],
+  "examples": [
+    "api::bug_pbt_g3::c26_example_no_zero_reclaimable"
+  ],
+  "mutants": [
+    {
+      "name": "c26_old_usage",
+      "kind": "revert",
+      "test": "api::bug_pbt_g3::c26_prop_usage_counts_present_only_when_nonzero",
+      "edits": [
+        {
+          "file": "src/api.rs",
+          "old": "        if reclaimable > 0 {\n            u[\"Reclaimable\"] = json!(reclaimable);\n        }",
+          "new": "        u[\"Reclaimable\"] = json!(reclaimable);"
+        },
+        {
+          "file": "src/api.rs",
+          "old": "        df[\"ContainerUsage\"] = usage(&containers, active, reclaim, total);",
+          "new": "        let _ = active;\n        df[\"ContainerUsage\"] = usage(&containers, 0, reclaim, total);"
+        },
+        {
+          "file": "src/api.rs",
+          "old": "        df[\"VolumeUsage\"] = usage(&volumes, active, reclaim, total);",
+          "new": "        let _ = active;\n        df[\"VolumeUsage\"] = usage(&volumes, 0, reclaim, total);"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+ "id": "F-24",
+ "commits": [
+  "63dd5bc"
+ ],
+ "source": "commit 63dd5bc src/container.rs holds_leases (bool -> Result<bool>), src/network.rs allocate",
+ "title": "IP allocation dropped leases whose owner could not be read (duplicate IPs)",
+ "contract": "A lease is released only when its owner is known gone: a read failure never authorizes releasing it (allocation fails or keeps it)",
+ "status": "pbt",
+ "tests": [
+  "network::bug_pbt::f24_prop_unreadable_owner_never_loses_its_lease"
+ ],
+ "examples": [
+  "network::bug_pbt::f24_example_corrupt_owner_state"
+ ],
+ "mutants": [
+  {
+   "name": "f24_read_error_means_gone",
+   "kind": "revert",
+   "test": "network::bug_pbt::f24_prop_unreadable_owner_never_loses_its_lease",
+   "edits": [
+    {
+     "file": "src/network.rs",
+     "old": "entry.insert(container::holds_leases(owner)? || crate::swarm::lease_owner_live(owner));",
+     "new": "entry.insert(container::holds_leases(owner).unwrap_or(false) || crate::swarm::lease_owner_live(owner));"
+    }
+   ],
+   "note": "Pre-fix holds_leases returned bool with Err(_) => false; unwrap_or(false) at the call site is the same decision."
+  }
+ ]
+}

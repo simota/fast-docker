@@ -1,0 +1,49 @@
+{
+  "id": "F-48",
+  "commits": [
+    "e03cbcf"
+  ],
+  "source": "commit message and diff; uncertain in the inventory (compat feature?) but `system df` existed and printed sizes differing from the docker CLI, so classified as a bug",
+  "title": "system df summary formatting differed from the docker CLI",
+  "contract": "Sizes print like go-units HumanSizeWithPrecision (Go %.*g, decimal units) and Reclaimable carries '(NN%)' of the total when the total is non-zero",
+  "status": "pbt",
+  "tests": [
+    "cli::bug_pbt_g3::f48_prop_human_size_matches_go_units",
+    "cli::bug_pbt_g3::f47_prop_df_summary_rows_aggregate_the_detail"
+  ],
+  "examples": [
+    "cli::bug_pbt_g3::f48_example_go_precision"
+  ],
+  "mutants": [
+    {
+      "name": "f48_old_human_size",
+      "kind": "revert",
+      "test": "cli::bug_pbt_g3::f47_prop_df_summary_rows_aggregate_the_detail",
+      "edits": [
+        {
+          "file": "src/cli.rs",
+          "old": "        format!(\"{} ({}%)\", util::human_size_prec(reclaim, 4), reclaim * 100 / total)",
+          "new": "        util::human_size(reclaim)"
+        },
+        {
+          "file": "src/cli.rs",
+          "old": "\"Size\": util::human_size_prec(size, 4), \"Reclaimable\": reclaim})",
+          "new": "\"Size\": util::human_size(size), \"Reclaimable\": reclaim})"
+        }
+      ]
+    },
+    {
+      "name": "f48_go_g_no_carry",
+      "kind": "analog",
+      "test": "cli::bug_pbt_g3::f48_prop_human_size_matches_go_units",
+      "edits": [
+        {
+          "file": "src/util.rs",
+          "old": "    if exp < -4 || exp >= prec as i32 {",
+          "new": "    if exp < -4 || exp > prec as i32 {"
+        }
+      ],
+      "note": "human_size_prec did not exist before the fix (the old code used human_size); the analog breaks Go's %g exponent rule"
+    }
+  ]
+}

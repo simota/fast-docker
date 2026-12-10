@@ -1,0 +1,42 @@
+{
+  "id": "A-32",
+  "commits": [
+    "08a175a"
+  ],
+  "source": "commit message and diff; docs/bug-pbt/inventory (verified against the commit's hunks)",
+  "title": "network inspect showed bridge.name on every bridge network and IPAM.Options null",
+  "contract": "Network inspect Options are the options the network was created with (the default bridge additionally shows com.docker.network.bridge.name), and IPAM.Options is {}",
+  "status": "pbt",
+  "tests": [
+    "api::bug_pbt_g3::a32_prop_network_options_round_trip"
+  ],
+  "examples": [
+    "api::bug_pbt_g3::a32_example_user_network_has_no_bridge_name"
+  ],
+  "mutants": [
+    {
+      "name": "a32_bridge_name_on_every_bridge",
+      "kind": "revert",
+      "test": "api::bug_pbt_g3::a32_prop_network_options_round_trip",
+      "edits": [
+        {
+          "file": "src/inspect.rs",
+          "old": "    if n.name == network::DEFAULT_NETWORK {\n        options[\"com.docker.network.bridge.name\"]",
+          "new": "    if n.driver == \"bridge\" {\n        options[\"com.docker.network.bridge.name\"]"
+        }
+      ]
+    },
+    {
+      "name": "a32_ipam_options_null",
+      "kind": "revert",
+      "test": "api::bug_pbt_g3::a32_prop_network_options_round_trip",
+      "edits": [
+        {
+          "file": "src/inspect.rs",
+          "old": "\"Options\": {}, \"Config\": ipam_config}",
+          "new": "\"Options\": null, \"Config\": ipam_config}"
+        }
+      ]
+    }
+  ]
+}

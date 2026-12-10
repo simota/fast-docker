@@ -1,0 +1,36 @@
+{
+  "id": "F-14",
+  "commits": [
+    "63dd5bc"
+  ],
+  "source": "commit 63dd5bc and docs/store-consistency.md",
+  "title": "write_atomic used one temporary path per process and stem (`<stem>.tmp<pid>`, truncated on open): concurrent writers shared it",
+  "contract": "Concurrent atomic replacements in one process never share a temporary file or publish partial content (acceptance condition 4)",
+  "status": "pbt",
+  "tests": [
+    "util::bug_pbt_atomic::f14_prop_concurrent_replacements_are_isolated"
+  ],
+  "examples": [
+    "util::bug_pbt_atomic::f14_example_equal_stems_in_one_process"
+  ],
+  "mutants": [
+    {
+      "name": "f14_shared_temp_path",
+      "kind": "revert",
+      "test": "util::bug_pbt_atomic::f14_prop_concurrent_replacements_are_isolated",
+      "edits": [
+        {
+          "file": "src/util.rs",
+          "old": "        let tmp = path.with_file_name(format!(\".fdock-tmp-{}-{:016x}\", std::process::id(), sequence));",
+          "new": "        let tmp = path.with_extension(format!(\"tmp{}\", std::process::id()));\n        let _ = sequence;"
+        },
+        {
+          "file": "src/util.rs",
+          "old": "        match fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {",
+          "new": "        match fs::OpenOptions::new().write(true).create(true).truncate(true).open(&tmp) {"
+        }
+      ],
+      "note": "pre-fix naming and File::create (truncate) restored; HEAD's cleanup kept"
+    }
+  ]
+}

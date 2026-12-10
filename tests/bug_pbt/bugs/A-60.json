@@ -1,0 +1,50 @@
+{
+ "id": "A-60",
+ "commits": [
+  "08a175a"
+ ],
+ "source": "commit 08a175a src/network.rs host_resolv / embedded_resolv (diffed cat /etc/resolv.conf against dockerd 29)",
+ "title": "resolv.conf had `search` before `nameserver`",
+ "contract": "Docker writes resolv.conf as nameserver lines, then search, then options",
+ "status": "pbt",
+ "tests": [
+  "network::bug_pbt::a60_prop_resolv_lists_nameservers_then_search_then_options",
+  "network::bug_pbt::a60_prop_host_derived_resolv_keeps_the_same_layout"
+ ],
+ "examples": [
+  "network::bug_pbt::a60_example_dns_and_search"
+ ],
+ "refactor": "network::resolv_from_host extracted from host_resolv (the branch without --dns, after the host file is read); identical output",
+ "mutants": [
+  {
+   "name": "a60_search_first_with_dns",
+   "kind": "revert",
+   "test": "network::bug_pbt::a60_prop_resolv_lists_nameservers_then_search_then_options",
+   "edits": [
+    {
+     "file": "src/network.rs",
+     "old": "        for d in dns {\n            out.push_str(&format!(\"nameserver {}\\n\", d));\n        }\n        if !search.is_empty() {\n            out.push_str(&format!(\"search {}\\n\", search.join(\" \")));\n        }\n",
+     "new": "        if !search.is_empty() {\n            out.push_str(&format!(\"search {}\\n\", search.join(\" \")));\n        }\n        for d in dns {\n            out.push_str(&format!(\"nameserver {}\\n\", d));\n        }\n"
+    }
+   ]
+  },
+  {
+   "name": "a60_search_first_embedded",
+   "kind": "revert",
+   "test": "network::bug_pbt::a60_prop_resolv_lists_nameservers_then_search_then_options",
+   "edits": [
+    {
+     "file": "src/network.rs",
+     "old": "    let mut out = format!(\"nameserver {}\\n\", crate::dns::RESOLVER);\n    let host_search",
+     "new": "    let mut out = String::new();\n    let host_search"
+    },
+    {
+     "file": "src/network.rs",
+     "old": "    if options.is_empty() {\n        out.push_str(\"options ndots:0\\n\");",
+     "new": "    out.push_str(&format!(\"nameserver {}\\n\", crate::dns::RESOLVER));\n    if options.is_empty() {\n        out.push_str(\"options ndots:0\\n\");"
+    }
+   ]
+  }
+ ],
+ "note": "CURRENT BUG at HEAD: without --dns (host-derived resolv.conf), --dns-search still puts the search line before the host's nameservers; a60_prop_host_derived_resolv_keeps_the_same_layout is #[ignore]d with the counterexample."
+}

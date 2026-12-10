@@ -1,0 +1,210 @@
+{
+ "head": "a6201e4f60fabf557312f0fdfa0dd6b9dbeeccc2",
+ "dirty": false,
+ "seed": 1,
+ "summary": {
+  "KILLED": 21,
+  "INVALID": 1
+ },
+ "results": [
+  {
+   "bug": "D-24",
+   "mutant": "d24_publish_checked_only_by_api",
+   "kind": "revert",
+   "test": "cli::bug_pbt::d24_prop_publish_with_container_network_checked_like_the_api",
+   "system": false,
+   "verdict": "KILLED",
+   "seconds": 85.0
+  },
+  {
+   "bug": "D-25",
+   "mutant": "d25_untyped_conflict",
+   "kind": "revert",
+   "test": "api::bug_pbt::d25_prop_create_validation_failures_are_400",
+   "system": false,
+   "verdict": "KILLED",
+   "seconds": 84.9
+  },
+  {
+   "bug": "D-26",
+   "mutant": "d26_old_message",
+   "kind": "revert",
+   "test": "cli::bug_pbt::d26_prop_rm_with_restart_is_a_client_error",
+   "system": false,
+   "verdict": "KILLED",
+   "seconds": 84.0
+  },
+  {
+   "bug": "D-27",
+   "mutant": "d27_old_framing",
+   "kind": "revert",
+   "test": "api::d27_prop_run_and_create_frame_errors_like_docker",
+   "system": true,
+   "verdict": "KILLED",
+   "seconds": 64.8
+  },
+  {
+   "bug": "D-28",
+   "mutant": "d28_raw_name",
+   "kind": "revert",
+   "test": "api::bug_pbt::d28_prop_missing_image_named_alike_by_cli_and_api",
+   "system": false,
+   "verdict": "KILLED",
+   "seconds": 13.5
+  },
+  {
+   "bug": "D-29",
+   "mutant": "d29_image_first",
+   "kind": "revert",
+   "test": "api::bug_pbt::d29_prop_invalid_settings_win_over_missing_image",
+   "system": false,
+   "verdict": "KILLED",
+   "seconds": 10.9
+  },
+  {
+   "bug": "D-30",
+   "mutant": "d30_oom_flag_dropped",
+   "kind": "revert",
+   "test": "cli::bug_pbt::d30_prop_oom_kill_disable_like_the_api",
+   "system": false,
+   "verdict": "KILLED",
+   "seconds": 25.0
+  },
+  {
+   "bug": "D-31",
+   "mutant": "d31_caps_as_typed",
+   "kind": "revert",
+   "test": "cli::bug_pbt::d31_prop_capabilities_normalized_like_the_docker_cli",
+   "system": false,
+   "verdict": "KILLED",
+   "seconds": 14.9
+  },
+  {
+   "bug": "D-32",
+   "mutant": "d32_cli_prints_no_warnings",
+   "kind": "revert",
+   "test": "create_g4a::d32_prop_cli_prints_the_create_warnings_the_api_returns",
+   "system": true,
+   "verdict": "KILLED",
+   "seconds": 66.4
+  },
+  {
+   "bug": "D-33",
+   "mutant": "d33_no_blkio_weight_device_flag",
+   "kind": "revert",
+   "test": "cli::bug_pbt::d33_prop_api_only_options_parse_like_the_docker_cli",
+   "system": false,
+   "verdict": "KILLED",
+   "seconds": 11.8
+  },
+  {
+   "bug": "D-33",
+   "mutant": "d33_no_cpuset_mems_flag",
+   "kind": "revert",
+   "test": "cli::bug_pbt::d33_prop_api_only_options_parse_like_the_docker_cli",
+   "system": false,
+   "verdict": "KILLED",
+   "seconds": 13.9
+  },
+  {
+   "bug": "D-33",
+   "mutant": "d33_no_memory_swappiness_flag",
+   "kind": "revert",
+   "test": "cli::bug_pbt::d33_prop_api_only_options_parse_like_the_docker_cli",
+   "system": false,
+   "verdict": "KILLED",
+   "seconds": 8.8
+  },
+  {
+   "bug": "D-34",
+   "mutant": "d34_last_value_wins",
+   "kind": "revert",
+   "test": "filters::bug_pbt::d34_prop_every_time_reference_applies_in_any_order",
+   "system": false,
+   "verdict": "KILLED",
+   "seconds": 21.4
+  },
+  {
+   "bug": "D-35",
+   "mutant": "d35_record_stat_inode",
+   "kind": "revert",
+   "test": "logs::bug_pbt_g8::d35_prop_follower_never_repeats_or_reorders_records",
+   "system": false,
+   "verdict": "KILLED",
+   "seconds": 30.4
+  },
+  {
+   "bug": "D-36",
+   "mutant": "d36_truncate_in_place",
+   "kind": "revert",
+   "test": "logs::bug_pbt_g8::d36_prop_follower_reads_every_record_of_the_live_file",
+   "system": false,
+   "verdict": "KILLED",
+   "seconds": 23.1
+  },
+  {
+   "bug": "E-01",
+   "mutant": "e01_label_path_ignores_all",
+   "kind": "revert",
+   "test": "filters::bug_pbt::e01_prop_label_candidates_respect_all",
+   "system": false,
+   "verdict": "KILLED",
+   "seconds": 17.3
+  },
+  {
+   "bug": "E-02",
+   "mutant": "e02_unlocked_remove_and_save",
+   "kind": "revert",
+   "test": "container::bug_pbt_store::f06_prop_store_ops_are_serializable_per_incarnation",
+   "system": false,
+   "verdict": "KILLED",
+   "seconds": 19.0
+  },
+  {
+   "bug": "E-03",
+   "mutant": "e03_first_seen_wins",
+   "kind": "revert",
+   "test": "container::bug_pbt_store::f23_prop_ties_order_index_like_scan",
+   "system": false,
+   "verdict": "KILLED",
+   "seconds": 17.0
+  },
+  {
+   "bug": "F-01",
+   "mutant": "f01_update_unlocked_whole_record",
+   "kind": "revert",
+   "test": "ops::bug_pbt_store::f01_prop_update_and_rename_keep_every_successful_change",
+   "system": false,
+   "verdict": "INVALID",
+   "seconds": 0.0,
+   "detail": "anchor found 0 times in src/ops.rs: '    let cur = c.update_config(|cur| {\\n        let s = &mut cur.spec;'"
+  },
+  {
+   "bug": "F-02",
+   "mutant": "f02_rename_saves_stale_snapshot",
+   "kind": "revert",
+   "test": "ops::bug_pbt_store::f01_prop_update_and_rename_keep_every_successful_change",
+   "system": false,
+   "verdict": "KILLED",
+   "seconds": 17.3
+  },
+  {
+   "bug": "F-03",
+   "mutant": "f03_connect_unlocked_no_recheck",
+   "kind": "revert",
+   "test": "network::bug_pbt_store::f03_prop_connect_disconnect_are_linearizable",
+   "system": false,
+   "verdict": "KILLED",
+   "seconds": 12.7
+  },
+  {
+   "bug": "F-04",
+   "mutant": "f04_disconnect_unlocked_no_recheck",
+   "kind": "revert",
+   "test": "network::bug_pbt_store::f03_prop_connect_disconnect_are_linearizable",
+   "system": false,
+   "verdict": "KILLED",
+   "seconds": 19.3
+  }
+ ]
+}

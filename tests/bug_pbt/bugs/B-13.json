@@ -1,0 +1,29 @@
+{
+ "id": "B-13",
+ "commits": [
+  "e725be6"
+ ],
+ "source": "commit e725be6 'Match Docker on DNS options, stop events, oom score and container init files'; docs/bug-pbt/inventory/B.md",
+ "title": "A missing --device failed later with a bind-mount error instead of Docker's device error",
+ "contract": "--device src[:dst[:perms]] with a missing src fails with 'error gathering device information while adding custom device \"<src>\": no such file or directory'; an existing src works",
+ "status": "pbt",
+ "tests": [
+  "api::b13_prop_missing_device_error_names_the_host_path"
+ ],
+ "examples": [],
+ "mutants": [
+  {
+   "name": "b13_no_device_precheck",
+   "kind": "revert",
+   "test": "api::b13_prop_missing_device_error_names_the_host_path",
+   "edits": [
+    {
+     "file": "src/runtime.rs",
+     "old": "    for d in &c.spec.devices {\n        let src = d.split(':').next().unwrap_or_default();\n        if fs::metadata(src).is_err() {\n            bail!(\"error gathering device information while adding custom device \\\"{}\\\": no such file or directory\", src);\n        }\n    }\n",
+     "new": ""
+    }
+   ],
+   "system": true
+  }
+ ]
+}

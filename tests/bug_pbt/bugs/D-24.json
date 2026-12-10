@@ -1,0 +1,36 @@
+{
+  "id": "D-24",
+  "commits": [
+    "ae1e044"
+  ],
+  "source": "commit message ('-p together with --network container:X'); git show ae1e044",
+  "title": "fdock run accepted -p/-P together with --network container:X (only the API checked it)",
+  "contract": "CLI/API agreement (D-22) for publish flags and network modes",
+  "status": "pbt",
+  "tests": [
+    "cli::bug_pbt::d24_prop_publish_with_container_network_checked_like_the_api"
+  ],
+  "examples": [
+    "cli::bug_pbt::d22_example_relative_workdir_runtime_and_container_network"
+  ],
+  "mutants": [
+    {
+      "name": "d24_publish_checked_only_by_api",
+      "kind": "revert",
+      "test": "cli::bug_pbt::d24_prop_publish_with_container_network_checked_like_the_api",
+      "edits": [
+        {
+          "file": "src/ops.rs",
+          "old": "    if (!opts.publish.is_empty() || s.publish_all) && s.network.starts_with(\"container:\") {\n        return Err(invalid_parameter(\"conflicting options: port publishing and the container type network mode\"));\n    }\n",
+          "new": ""
+        },
+        {
+          "file": "src/api.rs",
+          "old": "    o.runtime = hc[\"Runtime\"].as_str().unwrap_or_default().to_string();\n",
+          "new": "    o.runtime = hc[\"Runtime\"].as_str().unwrap_or_default().to_string();\n    let publishes = hc[\"PortBindings\"].as_object().is_some_and(|p| !p.is_empty()) || hc[\"PublishAllPorts\"].as_bool().unwrap_or(false);\n    if publishes && hc[\"NetworkMode\"].as_str().is_some_and(|n| n.starts_with(\"container:\")) {\n        return Err(anyhow::Error::new(HttpError(400, \"conflicting options: port publishing and the container type network mode\".into())));\n    }\n"
+        }
+      ],
+      "note": "Restores the pre-fix split: the check in the API translation only (its code before ae1e044)."
+    }
+  ]
+}

@@ -1,0 +1,45 @@
+{
+  "id": "F-46",
+  "commits": [
+    "e03cbcf"
+  ],
+  "source": "commit message and diff; docs/bug-pbt/inventory (verified against the commit's hunks)",
+  "title": "paused and restarting containers counted as inactive/reclaimable in disk usage",
+  "contract": "In the df ContainerUsage summary and the system df CLI row, running, paused and restarting containers are active and never reclaimable; active + inactive partition the containers",
+  "status": "pbt",
+  "tests": [
+    "api::bug_pbt_g3::f46_prop_live_containers_are_active_not_reclaimable",
+    "cli::bug_pbt_g3::f47_prop_df_summary_rows_aggregate_the_detail"
+  ],
+  "examples": [
+    "api::bug_pbt_g3::f46_example_paused_not_reclaimable",
+    "cli::bug_pbt_g3::f46_example_paused_is_active"
+  ],
+  "mutants": [
+    {
+      "name": "f46_api_running_only",
+      "kind": "revert",
+      "test": "api::bug_pbt_g3::f46_prop_live_containers_are_active_not_reclaimable",
+      "edits": [
+        {
+          "file": "src/api.rs",
+          "old": "        let live = |c: &Value| matches!(c[\"State\"].as_str(), Some(\"running\" | \"paused\" | \"restarting\"));",
+          "new": "        let live = |c: &Value| c[\"State\"] == \"running\";"
+        }
+      ]
+    },
+    {
+      "name": "f46_cli_running_only",
+      "kind": "revert",
+      "test": "cli::bug_pbt_g3::f47_prop_df_summary_rows_aggregate_the_detail",
+      "edits": [
+        {
+          "file": "src/cli.rs",
+          "old": "    let active = |c: &Value| matches!(c[\"State\"].as_str(), Some(\"running\" | \"paused\" | \"restarting\"));",
+          "new": "    let active = |c: &Value| c[\"State\"] == \"running\";"
+        }
+      ],
+      "note": "the pre-fix CLI counted c.running(); at HEAD the CLI reads the df JSON State"
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+ "id": "D-04",
+ "commits": [
+  "4eee383"
+ ],
+ "source": "docs/bug-pbt/inventory/D.md; commit message 4eee383",
+ "title": "API ancestor did not resolve image references",
+ "contract": "ancestor accepts any reference to the image: every spelling resolving to the container's image selects it",
+ "status": "pbt",
+ "tests": [
+  "filters::bug_pbt::d04_prop_ancestor_matches_every_spelling_of_the_image"
+ ],
+ "examples": [
+  "filters::bug_pbt::d04_example_normalized_ancestor"
+ ],
+ "mutants": [
+  {
+   "name": "d04_no_resolution",
+   "kind": "revert",
+   "test": "filters::bug_pbt::d04_prop_ancestor_matches_every_spelling_of_the_image",
+   "edits": [
+    {
+     "file": "src/filters.rs",
+     "old": " || id.as_deref() == Some(c.spec.image_id.as_str())",
+     "new": ""
+    }
+   ],
+   "note": "pre-fix API: c.spec.image == v || c.spec.image_id.contains(v)"
+  }
+ ]
+}

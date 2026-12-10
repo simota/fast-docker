@@ -1,0 +1,30 @@
+{
+ "id": "F-41",
+ "commits": [
+  "63dd5bc"
+ ],
+ "source": "commit 63dd5bc 'Preserve container metadata across concurrent writers'; docs/store-consistency.md; docs/bug-pbt/inventory/F.md",
+ "title": "`inspect NAME` fell back to other object kinds on container store errors",
+ "contract": "inspect falls through to image/network/volume only on ContainerLookupError; an unreadable container record is an error (exit 1)",
+ "status": "pbt",
+ "tests": [
+  "cli::bug_pbt_g2::f41_prop_inspect_does_not_hide_store_errors_behind_other_kinds"
+ ],
+ "examples": [
+  "cli::bug_pbt_g2::f41_example_corrupt_container_with_same_named_volume"
+ ],
+ "mutants": [
+  {
+   "name": "f41_any_error_falls_through",
+   "kind": "revert",
+   "test": "cli::bug_pbt_g2::f41_prop_inspect_does_not_hide_store_errors_behind_other_kinds",
+   "edits": [
+    {
+     "file": "src/cli.rs",
+     "old": "                    Err(e) if e.downcast_ref::<crate::errdefs::ContainerLookupError>().is_some() => {}\n                    Err(e) => return Err(e),",
+     "new": "                    Err(_) => {}"
+    }
+   ]
+  }
+ ]
+}

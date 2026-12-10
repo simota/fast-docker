@@ -1,0 +1,30 @@
+{
+  "id": "F-21",
+  "commits": [
+    "63dd5bc"
+  ],
+  "source": "commit 63dd5bc and docs/store-consistency.md",
+  "title": "live-index migration treated unreadable state as not live and then committed its marker, leaving a running container unlisted forever",
+  "contract": "The live-index marker is written only after every committed record was examined; a state read failure aborts migration (acceptance condition 3)",
+  "status": "pbt",
+  "tests": [
+    "container::bug_pbt_store::f16_prop_reads_fail_closed_under_faults"
+  ],
+  "examples": [
+    "container::bug_pbt_store::f21_example_migration_does_not_commit_over_unreadable_state"
+  ],
+  "mutants": [
+    {
+      "name": "f21_migration_hides_state_errors",
+      "kind": "revert",
+      "test": "container::bug_pbt_store::f16_prop_reads_fail_closed_under_faults",
+      "edits": [
+        {
+          "file": "src/container.rs",
+          "old": "            let st: State = util::read_json_optional(&root.join(&id).join(\"state.json\"))?.unwrap_or_default();",
+          "new": "            let st: State = util::read_json(&root.join(&id).join(\"state.json\")).unwrap_or_default();"
+        }
+      ]
+    }
+  ]
+}

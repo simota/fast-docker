@@ -1,0 +1,32 @@
+{
+  "id": "F-27",
+  "commits": [
+    "63dd5bc"
+  ],
+  "source": "docs/store-consistency.md (acceptance condition 5: read failures cannot authorize destructive decisions); hunks of 63dd5bc in src/ops.rs (unmount_plugin_volumes: list_live().unwrap_or_default())",
+  "title": "a local volume was unmounted when the live-container read failed, although other running containers used it",
+  "contract": "A container's exit unmounts a local volume only when no other running container mounts it; under any store read failure the decision is 'keep mounted' or the fault-free decision",
+  "status": "pbt",
+  "tests": [
+    "ops::bug_pbt_g8::f27_prop_local_volume_unmount_fails_closed"
+  ],
+  "examples": [
+    "ops::bug_pbt_g8::f27_example_unreadable_running_user_keeps_mount"
+  ],
+  "refactor": "src/ops.rs may_unmount_local(live, c, name): the unmount decision of unmount_plugin_volumes (same match, same log line) extracted; unmount_plugin_volumes passes container::list_live(). The unmount itself needs real mounts, so the decision is tested on the real store read.",
+  "note": "Faults generated: corrupt or directory config.json/state.json, record ID not matching its directory, attribute/live index marker as a directory, a volume's index bucket or the live index as a file, the containers directory as a file.",
+  "mutants": [
+    {
+      "name": "f27_read_error_means_no_other_user",
+      "kind": "revert",
+      "test": "ops::bug_pbt_g8::f27_prop_local_volume_unmount_fails_closed",
+      "edits": [
+        {
+          "file": "src/ops.rs",
+          "old": "        Err(e) => {\n            eprintln!(\"cannot check users of volume {} before unmount: {:#}\", name, e);\n            false\n        }",
+          "new": "        Err(_) => true,"
+        }
+      ]
+    }
+  ]
+}

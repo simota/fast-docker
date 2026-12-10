@@ -1454,3 +1454,7 @@ mod prune_request_tests {
         assert!(prune_request(&Writer::new().str(1, "type!=regular").done()).is_err());
     }
 }
+
+#[cfg(test)]
+#[path = "bug_pbt/buildkit_g6a.rs"]
+mod bug_pbt_g6a;

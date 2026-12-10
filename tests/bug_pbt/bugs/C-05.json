@@ -1,0 +1,36 @@
+{
+  "id": "C-05",
+  "commits": [
+    "58c8163"
+  ],
+  "source": "commit message ('unavailable memory nodes fail at create'); git show 58c8163 -- src/api.rs src/util.rs",
+  "title": "HostConfig.CpusetMems was dropped and unavailable memory nodes were accepted",
+  "contract": "CpusetMems is kept; a create asking for a node not in the online set fails (400) with 'Requested memory nodes are not available - requested X, available: Y'",
+  "status": "pbt",
+  "tests": [
+    "ops::bug_pbt::c05_prop_unavailable_memory_nodes_are_rejected"
+  ],
+  "examples": [
+    "ops::bug_pbt::c05_example_unavailable_node"
+  ],
+  "mutants": [
+    {
+      "name": "c05_mems_dropped_unchecked",
+      "kind": "revert",
+      "test": "ops::bug_pbt::c05_prop_unavailable_memory_nodes_are_rejected",
+      "edits": [
+        {
+          "file": "src/api.rs",
+          "old": "    s.cpuset_mems = hc[\"CpusetMems\"].as_str().unwrap_or_default().to_string();\n",
+          "new": ""
+        },
+        {
+          "file": "src/ops.rs",
+          "old": "    if !s.cpuset_mems.is_empty() {\n        let available = cgroup::available_mems();\n        let have = util::parse_cpu_list(&available);\n        if util::parse_cpu_list(&s.cpuset_mems).iter().any(|n| !have.contains(n)) {\n            return Err(invalid_parameter(format!(\"Requested memory nodes are not available - requested {}, available: {}\", s.cpuset_mems, available)));\n        }\n    }\n",
+          "new": ""
+        }
+      ]
+    }
+  ],
+  "note": "Residual bug at HEAD, ignored test ops::bug_pbt::c05_prop_malformed_memory_node_lists_are_rejected: a malformed list ('3-1', 'a', '0,,1') parses to no nodes and is accepted; dockerd answers 'Invalid value X for cpuset mems'."
+}

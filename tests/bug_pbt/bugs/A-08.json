@@ -1,0 +1,31 @@
+{
+ "id": "A-08",
+ "commits": [
+  "08a175a"
+ ],
+ "source": "docs/bug-pbt/inventory/A.md; commit message 08a175a (differential testing against dockerd 29)",
+ "title": "GET /volumes ignored filters entirely",
+ "contract": "GET /volumes returns exactly the volumes its filters (name, driver, label, dangling) select",
+ "status": "pbt",
+ "tests": [
+  "filters::bug_pbt::store::a08_prop_volume_list_endpoint_applies_filters"
+ ],
+ "examples": [
+  "filters::bug_pbt::store::a08_example_dangling_volumes"
+ ],
+ "mutants": [
+  {
+   "name": "a08_volume_list_unfiltered",
+   "kind": "revert",
+   "test": "filters::bug_pbt::store::a08_prop_volume_list_endpoint_applies_filters",
+   "edits": [
+    {
+     "file": "src/api.rs",
+     "old": "let list: Vec<Value> = ops::filtered_volumes(&filter)?",
+     "new": "let _ = &filter;\n            let list: Vec<Value> = ops::list_volumes()"
+    }
+   ],
+   "note": "Re-anchored after the F-26 refactor moved the filtering into ops::filtered_volumes: the API route lists every volume and ignores the compiled filter, as before the fix."
+  }
+ ]
+}

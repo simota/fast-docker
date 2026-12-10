@@ -1,0 +1,31 @@
+{
+  "id": "F-19",
+  "commits": [
+    "63dd5bc"
+  ],
+  "source": "commit 63dd5bc and docs/store-consistency.md",
+  "title": "an unreadable index bucket read as an empty bucket, so lookups, name-conflict checks and volume users missed real records",
+  "contract": "Only a missing index bucket is empty; other bucket read failures propagate, so an indexed query either fails or equals the full scan (acceptance conditions 3 and 5)",
+  "status": "pbt",
+  "tests": [
+    "container::bug_pbt_store::f16_prop_reads_fail_closed_under_faults"
+  ],
+  "examples": [
+    "container::bug_pbt_store::f19_example_unreadable_bucket_is_not_empty",
+    "container::store_tests::an_indexed_record_replaced_by_a_file_is_a_read_failure"
+  ],
+  "mutants": [
+    {
+      "name": "f19_bucket_errors_empty",
+      "kind": "revert",
+      "test": "container::bug_pbt_store::f16_prop_reads_fail_closed_under_faults",
+      "edits": [
+        {
+          "file": "src/container.rs",
+          "old": "            Err(e) => return Err(e.into()),\n        };\n        rd.map(|entry| {",
+          "new": "            Err(_) => return Ok(Vec::new()),\n        };\n        rd.map(|entry| {"
+        }
+      ]
+    }
+  ]
+}

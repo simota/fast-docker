@@ -1,0 +1,30 @@
+{
+  "id": "F-37",
+  "commits": [
+    "63dd5bc"
+  ],
+  "source": "commit 63dd5bc; src/shim.rs supervise auto-remove",
+  "title": "The shim emitted destroy even when auto-remove failed",
+  "contract": "Events reflect committed outcomes: after an auto-remove container exits, destroy is reported iff its record was removed",
+  "status": "pbt",
+  "tests": [
+    "lifecycle::f37_prop_destroy_event_iff_record_removed"
+  ],
+  "examples": [],
+  "mutants": [
+    {
+      "name": "f37_destroy_unconditional",
+      "kind": "revert",
+      "test": "lifecycle::f37_prop_destroy_event_iff_record_removed",
+      "system": true,
+      "edits": [
+        {
+          "file": "src/shim.rs",
+          "old": "            match ops::remove_files(&cur) {\n                Ok(()) => crate::events::container(\"destroy\", &cur, &[]),\n                Err(error) => eprintln!(\"remove container {} after exit: {:#}\", cur.id, error),\n            }",
+          "new": "            let _ = ops::remove_files(&cur);\n            crate::events::container(\"destroy\", &cur, &[]);"
+        }
+      ]
+    }
+  ],
+  "note": "Removal is made to fail with chattr +i on the record's config.json while the container runs."
+}

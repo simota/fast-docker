@@ -1,0 +1,43 @@
+{
+  "id": "C-19",
+  "commits": [
+    "cef2b45"
+  ],
+  "source": "docs/bug-pbt/inventory (G6b)",
+  "title": "tag does not carry over the source name's descriptor",
+  "contract": "After tag SRC DST (API or CLI), DST shows the same image ID and Descriptor as SRC, and SRC is unchanged, also when the image has other names with other descriptors",
+  "status": "pbt",
+  "tests": [
+    "api::bug_pbt_g6b::c19_prop_api_tag_copies_the_source_descriptor",
+    "cli::bug_pbt_g6b::c19_prop_cli_tag_copies_the_source_descriptor"
+  ],
+  "examples": [
+    "api::bug_pbt_g6b::c19_example_tag_index_pulled_name"
+  ],
+  "mutants": [
+    {
+      "name": "c19_api_no_copy",
+      "kind": "revert",
+      "test": "api::bug_pbt_g6b::c19_prop_api_tag_copies_the_source_descriptor",
+      "edits": [
+        {
+          "file": "src/api.rs",
+          "old": "image::copy_descriptors(&name, &target)?;",
+          "new": ""
+        }
+      ]
+    },
+    {
+      "name": "c19_cli_no_copy",
+      "kind": "revert",
+      "test": "cli::bug_pbt_g6b::c19_prop_cli_tag_copies_the_source_descriptor",
+      "edits": [
+        {
+          "file": "src/cli.rs",
+          "old": "image::copy_descriptors(&source, &target)?;",
+          "new": ""
+        }
+      ]
+    }
+  ]
+}

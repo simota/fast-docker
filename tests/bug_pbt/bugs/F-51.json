@@ -1,0 +1,31 @@
+{
+ "id": "F-51",
+ "commits": [
+  "e03cbcf"
+ ],
+ "source": "commit e03cbcf; docs/bug-pbt/inventory/F.md",
+ "title": "system prune did not clear the build cache",
+ "contract": "`system prune` (with or without -a) also prunes the build cache, honouring its until filter: records last used before it are removed, the others stay",
+ "status": "pbt",
+ "tests": [
+  "build_cache::f51_prop_system_prune_clears_build_cache"
+ ],
+ "examples": [
+  "build_cache::f51_example_system_prune_clears_cache"
+ ],
+ "mutants": [
+  {
+   "name": "f51_cache_not_pruned",
+   "kind": "revert",
+   "test": "build_cache::f51_prop_system_prune_clears_build_cache",
+   "system": true,
+   "edits": [
+    {
+     "file": "src/cli.rs",
+     "old": "            let (cache, f4) = crate::build::prune_cache(&crate::build::CachePrune::from_filters(&cache_filter, 0)?)?;",
+     "new": "            let _ = &cache_filter;\n            let (cache, f4): (Vec<String>, u64) = (Vec::new(), 0);"
+    }
+   ]
+  }
+ ]
+}

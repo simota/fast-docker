@@ -1,0 +1,36 @@
+{
+  "id": "B-21",
+  "commits": [
+    "6288bf4"
+  ],
+  "source": "git show 6288bf4 -- src/shim.rs; moby local log driver defaults (20 MiB, 5 files)",
+  "title": "The local log driver had no default rotation (unbounded log growth)",
+  "contract": "local rotates at 20 MiB over 5 files unless max-size/max-file are given (given values win); other drivers' local file does not rotate unless asked",
+  "status": "pbt",
+  "tests": [
+    "ops::bug_pbt::b21_prop_local_driver_rotates_by_default"
+  ],
+  "examples": [
+    "ops::bug_pbt::b21_example_local_without_options"
+  ],
+  "mutants": [
+    {
+      "name": "b21_no_local_defaults",
+      "kind": "revert",
+      "test": "ops::bug_pbt::b21_prop_local_driver_rotates_by_default",
+      "edits": [
+        {
+          "file": "src/shim.rs",
+          "old": ".unwrap_or(if local { 20 << 20 } else { 0 }).max(0) as u64;",
+          "new": ".unwrap_or(0).max(0) as u64;"
+        },
+        {
+          "file": "src/shim.rs",
+          "old": ".unwrap_or(if local { 5 } else { 1 });",
+          "new": ".unwrap_or(1);"
+        }
+      ]
+    }
+  ],
+  "refactor": "shim::log_rotation(spec) extracted from shim::supervise (identical computation, called by supervise)"
+}

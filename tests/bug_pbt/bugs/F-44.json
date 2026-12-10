@@ -1,0 +1,32 @@
+{
+  "id": "F-44",
+  "commits": [
+    "63dd5bc"
+  ],
+  "source": "docs/store-consistency.md (read failures cannot authorize destructive decisions; cleanup keeps identity); hunk of 63dd5bc in src/managed.rs (enable)",
+  "title": "plugin enable timeout cleanup reloaded the plugin container by ID, so a read error replaced the timeout error",
+  "contract": "Whatever happens to the plugin container's record while enable waits, a timed-out enable fails with the timeout error, and its cleanup acts on the container enable created",
+  "status": "pbt",
+  "tests": [
+    "plugins_g8::f44_prop_timeout_is_reported_whatever_the_record_holds"
+  ],
+  "examples": [
+    "plugins_g8::f44_example_timeout_error_survives_a_corrupt_record"
+  ],
+  "note": "System test: a plugin created from a local context whose entrypoint never creates the socket; generated timeouts and record damage (corrupt or directory config.json/state.json) applied while the container runs. The concurrent re-creation half is not generated (no hook inside enable's wait loop). Current bug at HEAD: the cleanup passes ops::remove the handle built before start (status created, no pid), so the timed-out plugin container keeps running: ignored property plugins_g8::f44_prop_timeout_stops_the_plugin_process.",
+  "mutants": [
+    {
+      "name": "f44_reload_by_id",
+      "kind": "revert",
+      "system": true,
+      "test": "plugins_g8::f44_prop_timeout_is_reported_whatever_the_record_holds",
+      "edits": [
+        {
+          "file": "src/managed.rs",
+          "old": "            let _ = crate::ops::remove(&c, true, false);",
+          "new": "            let _ = crate::ops::remove(&Container::load(&c.id)?, true, false);"
+        }
+      ]
+    }
+  ]
+}

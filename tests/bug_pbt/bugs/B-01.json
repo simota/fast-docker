@@ -1,0 +1,31 @@
+{
+  "id": "B-01",
+  "commits": [
+    "927b644"
+  ],
+  "introduced": "08a175a",
+  "source": "commit message and diff; docs/bug-pbt/inventory (verified against the commit's hunks)",
+  "title": "image inspect dropped non-empty Author/Parent at API >= 1.52",
+  "contract": "Image inspect from API 1.52 omits Author and Parent only when empty and shows non-empty values; before 1.52 both are always present",
+  "status": "pbt",
+  "tests": [
+    "inspect::bug_pbt_g3::b01_prop_author_parent_dropped_only_when_empty"
+  ],
+  "examples": [
+    "inspect::bug_pbt_g3::b01_example_maintainer_kept"
+  ],
+  "mutants": [
+    {
+      "name": "b01_unconditional_remove",
+      "kind": "revert",
+      "test": "inspect::bug_pbt_g3::b01_prop_author_parent_dropped_only_when_empty",
+      "edits": [
+        {
+          "file": "src/inspect.rs",
+          "old": "            for k in [\"Author\", \"Parent\"] {\n                if o.get(k).and_then(|a| a.as_str()).is_some_and(str::is_empty) {\n                    o.remove(k);\n                }\n            }",
+          "new": "            o.remove(\"Author\");\n            o.remove(\"Parent\");"
+        }
+      ]
+    }
+  ]
+}

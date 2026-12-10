@@ -1,0 +1,31 @@
+{
+ "id": "C-29",
+ "commits": [
+  "2d37909"
+ ],
+ "source": "commit 2d37909 message (nested fdock on fdock's 10.88/16 lost its gateway); src/network.rs default_bridge_subnet",
+ "title": "The default bridge always used 10.88.0.0/16, even when the host already routes it",
+ "contract": "The default bridge subnet overlaps no host route (default route and fdock0 excepted); 10.88.0.0/16 only when every 10.x.0.0/16 candidate is routed",
+ "status": "pbt",
+ "tests": [
+  "network::bug_pbt::c29_prop_default_bridge_subnet_avoids_host_routes"
+ ],
+ "examples": [
+  "network::bug_pbt::c29_example_nested_fdock_on_10_88"
+ ],
+ "refactor": "network::pick_default_bridge_subnet(routes) extracted from default_bridge_subnet (choice from /proc/net/route text); identical behaviour",
+ "mutants": [
+  {
+   "name": "c29_fixed_10_88",
+   "kind": "revert",
+   "test": "network::bug_pbt::c29_prop_default_bridge_subnet_avoids_host_routes",
+   "edits": [
+    {
+     "file": "src/network.rs",
+     "old": "    free_bridge_subnet(&route_subnets(routes, DEFAULT_BRIDGE)).unwrap_or_else(|| \"10.88.0.0/16\".into())",
+     "new": "    let _ = routes;\n    \"10.88.0.0/16\".into()"
+    }
+   ]
+  }
+ ]
+}

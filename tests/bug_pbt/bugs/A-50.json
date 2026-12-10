@@ -1,0 +1,46 @@
+{
+  "id": "A-50",
+  "commits": [
+    "08a175a"
+  ],
+  "source": "commit 08a175a: transfer::init_only / write_upper_tar used by diff, commit, API changes and build RUN layers",
+  "title": "Files injected at start (hosts, resolv.conf, hostname, docker-init) were reported by diff and baked into commit/build layers",
+  "contract": "Docker's init-layer files (/etc/hosts, /etc/hostname, /etc/resolv.conf, /.dockerenv, /sbin/docker-init) and directories holding only them never appear in docker diff, commit or build layers; every other change does",
+  "status": "pbt",
+  "tests": [
+    "transfer::bug_pbt_g4b::a50_prop_upper_tar_leaves_out_exactly_init_files",
+    "container_files::b15_prop_dockerenv_present_and_diff_shows_only_user_changes"
+  ],
+  "examples": [
+    "transfer::bug_pbt_g4b::a50_example_untouched_container_layer_is_empty",
+    "container_files::a50_example_untouched_container_has_empty_diff"
+  ],
+  "mutants": [
+    {
+      "name": "a50_layer_keeps_init_files",
+      "kind": "revert",
+      "test": "transfer::bug_pbt_g4b::a50_prop_upper_tar_leaves_out_exactly_init_files",
+      "edits": [
+        {
+          "file": "src/transfer.rs",
+          "old": "    write_tar(root, out, true, true, &[], false)",
+          "new": "    write_tar(root, out, true, false, &[], false)"
+        }
+      ],
+      "note": "pre-fix commit/build captured the upper dir with write_tree_tar (no init skip)"
+    },
+    {
+      "name": "a50_diff_lists_init_files",
+      "kind": "revert",
+      "test": "container_files::b15_prop_dockerenv_present_and_diff_shows_only_user_changes",
+      "system": true,
+      "edits": [
+        {
+          "file": "src/transfer.rs",
+          "old": "            if init_only(&upper, &relp) {\n                continue;\n            }\n            let md = match fs::symlink_metadata(e.path()) {",
+          "new": "            let md = match fs::symlink_metadata(e.path()) {"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,49 @@
+{
+  "id": "C-09",
+  "commits": [
+    "58c8163"
+  ],
+  "source": "commit message; git show 58c8163 -- src/api.rs src/inspect.rs src/runtime.rs",
+  "title": "DeviceCgroupRules, DeviceRequests and Annotations were dropped; GPU requests started without a GPU",
+  "contract": "inspect echoes DeviceCgroupRules/DeviceRequests (empty -> null) and Annotations (empty -> absent) as created; a container with DeviceRequests does not start when fdock cannot provide the devices",
+  "status": "pbt",
+  "tests": [
+    "ops::bug_pbt::c09_prop_inspect_echoes_device_rules_requests_and_annotations",
+    "create_g4a::c09_prop_device_requests_fail_start"
+  ],
+  "examples": [
+    "ops::bug_pbt::c09_example_device_cgroup_rule"
+  ],
+  "mutants": [
+    {
+      "name": "c09_inspect_hardcoded_null",
+      "kind": "revert",
+      "test": "ops::bug_pbt::c09_prop_inspect_echoes_device_rules_requests_and_annotations",
+      "edits": [
+        {
+          "file": "src/inspect.rs",
+          "old": "            \"DeviceCgroupRules\": if c.spec.device_cgroup_rules.is_empty() { Value::Null } else { json!(c.spec.device_cgroup_rules) },\n            \"DeviceRequests\": if c.spec.device_requests.is_empty() { Value::Null } else { json!(c.spec.device_requests) },\n",
+          "new": "            \"DeviceCgroupRules\": null,\n            \"DeviceRequests\": null,\n"
+        },
+        {
+          "file": "src/inspect.rs",
+          "old": "    if !c.spec.annotations.is_empty() {\n        v[\"HostConfig\"][\"Annotations\"] = json!(c.spec.annotations);\n    }\n",
+          "new": ""
+        }
+      ]
+    },
+    {
+      "name": "c09_gpu_requests_ignored",
+      "kind": "revert",
+      "test": "create_g4a::c09_prop_device_requests_fail_start",
+      "edits": [
+        {
+          "file": "src/runtime.rs",
+          "old": "    if !c.spec.device_requests.is_empty() {\n        let vendor_spec = [\"/etc/cdi\", \"/var/run/cdi\"].iter().flat_map(|d| fs::read_dir(d).into_iter().flatten().flatten()).any(|e| {\n            fs::read_to_string(e.path()).is_ok_and(|t| [\"nvidia.com/gpu\", \"amd.com/gpu\", \"intel.com/gpu\"].iter().any(|k| t.contains(k)))\n        });\n        if !vendor_spec {\n            bail!(\"failed to discover GPU vendor from CDI: no known GPU vendor found\");\n        }\n        bail!(\"CDI device injection is not supported by fdock\");\n    }\n",
+          "new": ""
+        }
+      ],
+      "system": true
+    }
+  ]
+}

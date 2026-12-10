@@ -1,0 +1,31 @@
+{
+  "id": "B-20",
+  "commits": [
+    "6288bf4"
+  ],
+  "source": "git show 6288bf4 -- src/logdrivers.rs src/api.rs src/ops.rs; moby logger ValidateLogOpt per driver",
+  "title": "Create accepted unknown log drivers and unknown log options (silently logging to json-file)",
+  "contract": "Create fails iff the log driver is unknown ('error looking up logging plugin X: plugin \"X\" not found'), an option is not one the driver takes ('unknown log opt ...'), or gelf lacks gelf-address; same for CLI requests and API bodies",
+  "status": "pbt",
+  "tests": [
+    "ops::bug_pbt::b20_prop_unknown_log_drivers_and_options_are_rejected"
+  ],
+  "examples": [
+    "ops::bug_pbt::b20_example_bogus_driver_and_unknown_opt"
+  ],
+  "mutants": [
+    {
+      "name": "b20_no_log_validation",
+      "kind": "revert",
+      "test": "ops::bug_pbt::b20_prop_unknown_log_drivers_and_options_are_rejected",
+      "edits": [
+        {
+          "file": "src/ops.rs",
+          "old": "    crate::logdrivers::validate(driver, &s.log_opts).map_err(|e| invalid_parameter(format!(\"{:#}\", e)))?;\n",
+          "new": ""
+        }
+      ]
+    }
+  ],
+  "note": "Inventory marked it uncertain (arrives with the log-driver feature); kept as a bug: --log-driver/--log-opt and LogConfig were accepted before and silently ignored wrong values. Generator: drivers present at the fix (json-file, local, syslog, journald, gelf) plus near misses; option values chosen so dockerd's value checks pass."
+}

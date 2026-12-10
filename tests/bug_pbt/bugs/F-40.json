@@ -1,0 +1,44 @@
+{
+ "id": "F-40",
+ "commits": [
+  "63dd5bc"
+ ],
+ "source": "commit 63dd5bc 'Preserve container metadata across concurrent writers'; docs/store-consistency.md; docs/bug-pbt/inventory/F.md",
+ "title": "The API mapped store read failures to 404/400 instead of 500",
+ "contract": "Status is by error type: StoreReadError -> 500 whatever its text; only a lookup miss -> 404 ('No such container')",
+ "status": "pbt",
+ "tests": [
+  "api::bug_pbt::f40_prop_status_follows_the_error_type_not_its_text",
+  "api::bug_pbt::f40_prop_store_read_failures_are_500_and_misses_404"
+ ],
+ "examples": [
+  "api::bug_pbt::f40_example_corrupt_record_is_500"
+ ],
+ "mutants": [
+  {
+   "name": "f40_status_by_message",
+   "kind": "revert",
+   "test": "api::bug_pbt::f40_prop_status_follows_the_error_type_not_its_text",
+   "edits": [
+    {
+     "file": "src/api.rs",
+     "old": "    if e.downcast_ref::<crate::errdefs::StoreReadError>().is_some() {\n        return 500;\n    }\n",
+     "new": ""
+    }
+   ]
+  },
+  {
+   "name": "f40_find_container_all_404",
+   "kind": "revert",
+   "test": "api::bug_pbt::f40_prop_store_read_failures_are_500_and_misses_404",
+   "edits": [
+    {
+     "file": "src/api.rs",
+     "old": "    container::find(name).map_err(|e| {\n        if e.downcast_ref::<crate::errdefs::ContainerLookupError>().is_some() {\n            not_found(format!(\"No such container: {}\", name))\n        } else {\n            e\n        }\n    })",
+     "new": "    container::find(name).map_err(|_| not_found(format!(\"No such container: {}\", name)))"
+    }
+   ]
+  }
+ ],
+ "note": "With an unreadable record in the store, an unknown reference is 500 (the store cannot prove absence); the property only requires 404 for misses in a readable store."
+}

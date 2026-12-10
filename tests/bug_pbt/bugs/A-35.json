@@ -1,0 +1,44 @@
+{
+ "id": "A-35",
+ "commits": [
+  "08a175a"
+ ],
+ "source": "commit message of 08a175a (differences found against dockerd 29.10.1 by tests/compat/diff.py); docs/bug-pbt/inventory/A.md",
+ "title": "Invalid restart policy message was 'invalid restart policy <name[:max]>'",
+ "contract": "An unknown restart policy is rejected with \"invalid restart policy: unknown policy '<name>'; use one of 'no', 'always', 'on-failure', or 'unless-stopped'\" naming only the policy name (run/create and update)",
+ "status": "pbt",
+ "tests": [
+  "cli::bug_pbt_g2::a35_prop_cli_restart_policy_message_names_the_policy",
+  "cli::bug_pbt_g2::a35_prop_update_restart_policy_message_names_the_policy"
+ ],
+ "examples": [
+  "cli::bug_pbt_g2::a35_example_restart_sometimes_with_max"
+ ],
+ "mutants": [
+  {
+   "name": "a35_update_old_message",
+   "kind": "revert",
+   "test": "cli::bug_pbt_g2::a35_prop_update_restart_policy_message_names_the_policy",
+   "edits": [
+    {
+     "file": "src/ops.rs",
+     "old": "bail!(\"invalid restart policy: unknown policy '{}'; use one of 'no', 'always', 'on-failure', or 'unless-stopped'\", name);",
+     "new": "bail!(\"invalid restart policy {}\", r);"
+    }
+   ]
+  },
+  {
+   "name": "a35_create_old_message",
+   "kind": "revert",
+   "test": "cli::bug_pbt_g2::a35_prop_cli_restart_policy_message_names_the_policy",
+   "edits": [
+    {
+     "file": "src/ops.rs",
+     "old": "return Err(invalid_parameter(format!(\"invalid restart policy: unknown policy '{}'; use one of 'no', 'always', 'on-failure', or 'unless-stopped'\", policy)));",
+     "new": "return Err(invalid_parameter(format!(\"invalid restart policy {}\", policy)));"
+    }
+   ],
+   "note": "the create-side check moved from cli::create_opts (where r = name[:max]) to ops::validate_create, which only sees the name; old wording restored there"
+  }
+ ]
+}

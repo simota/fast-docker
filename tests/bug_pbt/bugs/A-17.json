@@ -1,0 +1,31 @@
+{
+ "id": "A-17",
+ "commits": [
+  "08a175a"
+ ],
+ "source": "commit message of 08a175a (differences found against dockerd 29.10.1 by tests/compat/diff.py); docs/bug-pbt/inventory/A.md",
+ "title": "PUT archive to a missing destination said 'not a directory' (500) instead of 404",
+ "contract": "PUT /containers/{id}/archive: dir -> 200; file -> 'not a directory' error; missing -> 404 'Could not find the file <path> in container <name>'",
+ "status": "pbt",
+ "tests": [
+  "api::a17_prop_put_archive_destination_kinds",
+  "api::a17_prop_running_put_archive_destination_kinds"
+ ],
+ "examples": [],
+ "mutants": [
+  {
+   "name": "a17_missing_is_not_a_directory",
+   "kind": "revert",
+   "test": "api::a17_prop_put_archive_destination_kinds",
+   "edits": [
+    {
+     "file": "src/api.rs",
+     "old": "                let dst = crate::mounts::secure_join(root, &path);\n                if !dst.exists() {\n                    bail!(\"Could not find the file {} in container {}\", path, cname);\n                }\n",
+     "new": "                let dst = crate::mounts::secure_join(root, &path);\n"
+    }
+   ],
+   "system": true
+  }
+ ],
+ "note": "FAILS AT HEAD (ignored property api::a17_prop_running_put_archive_destination_kinds): PUT archive into a RUNNING container's existing directory that does not also exist on the host (e.g. /data) fails 404 'unpack f-aaa: No such file or directory (os error 2) while canonicalizing /proc/<pid>/root/data' (tar's unpack canonicalizes /proc/<pid>/root/<dir> against the host root). The fix site (stopped containers) is covered by the passing property; the reproduction (missing path, stopped container) is a generated case."
+}

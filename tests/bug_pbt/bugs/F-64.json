@@ -1,0 +1,33 @@
+{
+  "id": "F-64",
+  "commits": [
+    "6d56ba9"
+  ],
+  "introduced": "087c167",
+  "source": "commit message ('removes only included files from the container'); hunk of 6d56ba9 in src/watch.rs (Trigger::sync_into NotFound branch, remove_included)",
+  "title": "syncing a deleted path under an include rule removed the whole container path, including files the rule never synced",
+  "contract": "An include rule only manages the files it selects: syncing a removed host path removes the selected files at its container path and leaves every other container file byte-identical",
+  "status": "pbt",
+  "tests": [
+    "watch::bug_pbt_g8::f64_prop_include_rule_removal_only_touches_included_files"
+  ],
+  "examples": [
+    "watch::bug_pbt_g8::f64_example_image_file_survives_directory_removal",
+    "watch::tests::include_rule_removes_included_files_of_a_moved_away_directory"
+  ],
+  "note": "Inventory marks it uncertain because before F-63 the path was reached only when a deleted directory's own name was included, or for a deleted non-included file: both are in the generated domain (the property calls sync_into directly).",
+  "mutants": [
+    {
+      "name": "f64_remove_whole_destination",
+      "kind": "revert",
+      "test": "watch::bug_pbt_g8::f64_prop_include_rule_removal_only_touches_included_files",
+      "edits": [
+        {
+          "file": "src/watch.rs",
+          "old": "                let removed = match &self.include {\n                    Some(inc) => remove_included(&dest_path, &rel_str(p.strip_prefix(&self.path).unwrap_or(Path::new(\"\")))?, inc),\n                    None => remove_any(&dest_path).map(|removed| removed as usize),\n                };\n                return removed.with_context(|| format!(\"remove {}\", dest));",
+          "new": "                return remove_any(&dest_path).map(|removed| removed as usize).with_context(|| format!(\"remove {}\", dest));"
+        }
+      ]
+    }
+  ]
+}

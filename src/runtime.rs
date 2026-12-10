@@ -1260,3 +1260,7 @@ pub fn restore(c: &mut Container, ckdir: &Path) -> Result<Launched> {
         dns_pid,
     })
 }
+
+#[cfg(test)]
+#[path = "bug_pbt/runtime_g4b.rs"]
+mod bug_pbt_g4b;

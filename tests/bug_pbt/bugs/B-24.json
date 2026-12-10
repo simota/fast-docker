@@ -1,0 +1,36 @@
+{
+  "id": "B-24",
+  "commits": [
+    "6288bf4"
+  ],
+  "source": "commit message ('mount ... error text'); git show 6288bf4 -- src/ops.rs (parse_mount)",
+  "title": "--mount errors did not match Docker (unknown type, empty target, empty bind source) nor its order of checks",
+  "contract": "Unknown type -> 'mount type unknown' first, then empty target -> 'field Target must not be empty', then (bind) empty source -> 'field Source must not be empty', then a missing bind source; independent of key order and aliases",
+  "status": "pbt",
+  "tests": [
+    "ops::bug_pbt::b24_prop_mount_errors_follow_dockers_order"
+  ],
+  "examples": [
+    "ops::bug_pbt::b24_example_unknown_type_without_target"
+  ],
+  "mutants": [
+    {
+      "name": "b24_old_parse_mount",
+      "kind": "revert",
+      "test": "ops::bug_pbt::b24_prop_mount_errors_follow_dockers_order",
+      "edits": [
+        {
+          "file": "src/ops.rs",
+          "old": "    if !matches!(m.kind.as_str(), \"bind\" | \"volume\" | \"tmpfs\") {\n        bail!(\"invalid mount config for type \\\"{}\\\": mount type unknown\", m.kind);\n    }\n    if m.destination.is_empty() {\n        bail!(\"invalid mount config for type \\\"{}\\\": field Target must not be empty\", m.kind);\n    }\n    match m.kind.as_str() {\n        \"bind\" => {\n            if m.source.is_empty() {\n                bail!(\"invalid mount config for type \\\"bind\\\": field Source must not be empty\");\n            }\n            if !std::path::Path::new(&m.source).exists() {",
+          "new": "    if m.destination.is_empty() {\n        bail!(\"target is required\");\n    }\n    match m.kind.as_str() {\n        \"bind\" => {\n            if !std::path::Path::new(&m.source).exists() {"
+        },
+        {
+          "file": "src/ops.rs",
+          "old": "            m.source = crate::runtime::volume_dir(&m.name).to_string_lossy().to_string();\n        }\n        _ => {}\n    }\n    Ok(m)",
+          "new": "            m.source = crate::runtime::volume_dir(&m.name).to_string_lossy().to_string();\n        }\n        \"tmpfs\" => {}\n        other => bail!(\"invalid mount type {}\", other),\n    }\n    Ok(m)"
+        }
+      ]
+    }
+  ],
+  "note": "Type case variants (Bind) are left out: the docker CLI may lower-case the type before the daemon sees it, which was not established."
+}

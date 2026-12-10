@@ -1,0 +1,29 @@
+{
+  "id": "C-03",
+  "commits": [
+    "58c8163"
+  ],
+  "source": "commit message (\"cgroup-parent places the container cgroup under the given parent\"); src/cgroup.rs path_for_spec, src/inspect.rs; the --cgroup-parent flag existed and was dropped",
+  "title": "--cgroup-parent / HostConfig.CgroupParent ignored",
+  "contract": "The container cgroup is <parent>/<id> under the cgroup root (leading / ignored; default fdock/<id>), and inspect reports HostConfig.CgroupParent as given",
+  "status": "pbt",
+  "tests": [
+    "container_files::c03_prop_cgroup_parent_and_namespace"
+  ],
+  "examples": [],
+  "mutants": [
+    {
+      "name": "c03_parent_ignored",
+      "kind": "revert",
+      "test": "container_files::c03_prop_cgroup_parent_and_namespace",
+      "system": true,
+      "edits": [
+        {
+          "file": "src/cgroup.rs",
+          "old": "    match spec.cgroup_parent.trim_start_matches('/') {\n        \"\" => base().join(id),\n        parent => PathBuf::from(CG_ROOT).join(parent).join(id),\n    }",
+          "new": "    let _ = spec;\n    base().join(id)"
+        }
+      ]
+    }
+  ]
+}

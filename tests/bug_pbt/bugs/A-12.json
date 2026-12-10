@@ -1,0 +1,31 @@
+{
+  "id": "A-12",
+  "commits": [
+    "08a175a"
+  ],
+  "source": "commit message and diff; docs/bug-pbt/inventory (verified against the commit's hunks)",
+  "title": "container create never returned the legacy-links warning",
+  "contract": "POST /containers/create returns Docker's links deprecation warning exactly when HostConfig.Links is non-empty and NetworkMode is '', 'default' or 'bridge'",
+  "status": "pbt",
+  "tests": [
+    "api::bug_pbt_g3::a12_prop_links_warning_iff_links_on_default_bridge"
+  ],
+  "examples": [
+    "api::bug_pbt_g3::a12_example_link_on_default_bridge"
+  ],
+  "mutants": [
+    {
+      "name": "a12_no_links_warning",
+      "kind": "revert",
+      "test": "api::bug_pbt_g3::a12_prop_links_warning_iff_links_on_default_bridge",
+      "edits": [
+        {
+          "file": "src/ops.rs",
+          "old": "    if !opts.spec.links.is_empty() && matches!(opts.spec.network.as_str(), \"\" | \"default\" | network::DEFAULT_NETWORK) {\n        w.push(",
+          "new": "    if false {\n        w.push("
+        }
+      ],
+      "note": "the pre-fix route returned Warnings: [] for any links; at HEAD the warning list is built by ops::create_warnings"
+    }
+  ]
+}

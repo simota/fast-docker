@@ -1,0 +1,32 @@
+{
+  "id": "D-35",
+  "commits": [
+    "8b4cb76"
+  ],
+  "source": "commit message; docs/performance/log-history.md ('a limited race fix'); hunk of 8b4cb76 in src/logs.rs (follow loop)",
+  "title": "logs -f could replay a file twice when a second rotation happened between the path stat and the reopen",
+  "contract": "A follower (logs -f) emits each record at most once, in write order, and only records written after it started, whatever rotations happen while it is idle or between its stat of the path and its open",
+  "status": "pbt",
+  "tests": [
+    "logs::bug_pbt_g8::d35_prop_follower_never_repeats_or_reorders_records"
+  ],
+  "examples": [
+    "logs::bug_pbt_g8::d35_example_rotation_between_stat_and_open"
+  ],
+  "refactor": "src/logs.rs: the follow loop's rotation check (identical in read and read_buffered) extracted as reopen_rotated(path, &mut ino, open); read() delegates to read_opening(.., open = File::open) so a test can run writer steps inside the reopen (the stat->open window). Behavior unchanged.",
+  "note": "The full contract (exactly the records written after the start) fails at HEAD for another reason: see logs::bug_pbt_g8::d35_prop_follower_outputs_exactly_the_records_written_after_start (ignored, counterexample in its doc comment): the follower switches to a rotated-in file without draining the old one.",
+  "mutants": [
+    {
+      "name": "d35_record_stat_inode",
+      "kind": "revert",
+      "test": "logs::bug_pbt_g8::d35_prop_follower_never_repeats_or_reorders_records",
+      "edits": [
+        {
+          "file": "src/logs.rs",
+          "old": "    let f = open(path).ok()?;\n    // Follow the opened inode without rewinding the current one.\n    let opened = f.metadata().ok()?;\n    if opened.ino() == *ino {\n        return None;\n    }\n    *ino = opened.ino();\n    Some(f)",
+          "new": "    let f = open(path).ok()?;\n    *ino = md.ino();\n    Some(f)"
+        }
+      ]
+    }
+  ]
+}

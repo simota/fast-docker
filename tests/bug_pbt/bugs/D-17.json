@@ -1,0 +1,55 @@
+{
+ "id": "D-17",
+ "commits": [
+  "4eee383"
+ ],
+ "source": "docs/bug-pbt/inventory/D.md; commit message 4eee383",
+ "title": "CLI volume ls matched labels by key only, ignored driver, treated dangling=1 as false",
+ "contract": "volume ls applies label k=v, driver, name, dangling; dangling=1 equals dangling=true and true/false partition the volumes",
+ "status": "pbt",
+ "tests": [
+  "filters::bug_pbt::d17_prop_volume_filters_follow_model"
+ ],
+ "examples": [
+  "filters::bug_pbt::d17_example_dangling_one"
+ ],
+ "mutants": [
+  {
+   "name": "d17_dangling_only_true",
+   "kind": "revert",
+   "test": "filters::bug_pbt::d17_prop_volume_filters_follow_model",
+   "edits": [
+    {
+     "file": "src/filters.rs",
+     "old": "        Ok(VolumeFilter { dangling: f.bool_value(\"dangling\")?, f })",
+     "new": "        Ok(VolumeFilter { dangling: f.values(\"dangling\").last().map(|v| v == \"true\"), f })"
+    }
+   ],
+   "note": "old CLI: (val == \"true\") == unused"
+  },
+  {
+   "name": "d17_driver_ignored",
+   "kind": "revert",
+   "test": "filters::bug_pbt::d17_prop_volume_filters_follow_model",
+   "edits": [
+    {
+     "file": "src/filters.rs",
+     "old": "f.any(\"driver\", |x| v.driver == x) && ",
+     "new": ""
+    }
+   ]
+  },
+  {
+   "name": "d17_label_key_only",
+   "kind": "revert",
+   "test": "filters::bug_pbt::d17_prop_volume_filters_follow_model",
+   "edits": [
+    {
+     "file": "src/filters.rs",
+     "old": "f.labels_match(&v.labels)",
+     "new": "f.values(\"label\").iter().all(|l| v.labels.contains_key(l.split('=').next().unwrap_or(l)))"
+    }
+   ]
+  }
+ ]
+}

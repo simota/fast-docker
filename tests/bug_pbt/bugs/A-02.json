@@ -1,0 +1,46 @@
+{
+ "id": "A-02",
+ "commits": [
+  "08a175a"
+ ],
+ "source": "commit message of 08a175a (differences found against dockerd 29.10.1 by tests/compat/diff.py); docs/bug-pbt/inventory/A.md",
+ "title": "API version prefix was parsed loosely and never range-checked; MinAPIVersion reported 1.24",
+ "contract": "A /v<major>.<minor> prefix is served iff MinAPIVersion <= version <= ApiVersion as reported by GET /version (400 'too old'/'too new' otherwise); a non-numeric prefix is not a version",
+ "status": "pbt",
+ "tests": [
+  "api::bug_pbt::a02_prop_served_versions_are_exactly_the_reported_range"
+ ],
+ "examples": [
+  "api::bug_pbt::a02_example_out_of_range_versions_rejected",
+  "api::a02_example_cli_version_minimum_matches_api"
+ ],
+ "mutants": [
+  {
+   "name": "a02_loose_v1_prefix",
+   "kind": "revert",
+   "test": "api::bug_pbt::a02_prop_served_versions_are_exactly_the_reported_range",
+   "edits": [
+    {
+     "file": "src/api.rs",
+     "old": "        let mut version = None;\n        if let Some(rest) = path.strip_prefix(\"/v\") {\n            let end = rest.find('/').unwrap_or(rest.len());\n            if let Some((major, minor)) = rest[..end].split_once('.') {\n                if let (Ok(major), Ok(minor)) = (major.parse::<u32>(), minor.parse::<u32>()) {\n                    version = Some((major, minor));\n                    path = rest[end..].to_string();\n                }\n            }\n        }",
+     "new": "        let version = None;\n        if let Some(rest) = path.strip_prefix(\"/v1.\") {\n            if let Some(i) = rest.find('/') {\n                path = rest[i..].to_string();\n            }\n        }"
+    }
+   ],
+   "note": "pre-fix: only '/v1.' stripped up to the next '/', no version recorded, so no range check"
+  },
+  {
+   "name": "a02_min_api_1_24",
+   "kind": "revert",
+   "test": "api::bug_pbt::a02_prop_served_versions_are_exactly_the_reported_range",
+   "edits": [
+    {
+     "file": "src/cli.rs",
+     "old": "\"MinAPIVersion\": \"1.40\",\n        \"GitCommit\"",
+     "new": "\"MinAPIVersion\": \"1.24\",\n        \"GitCommit\""
+    }
+   ],
+   "note": "pre-fix reported minimum"
+  }
+ ],
+ "note": "FAILS AT HEAD (ignored example api::a02_example_cli_version_minimum_matches_api): `fdock version` still prints '(minimum version 1.24)' while the API reports and enforces 1.40."
+}

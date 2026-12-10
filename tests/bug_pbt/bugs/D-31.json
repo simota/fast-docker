@@ -1,0 +1,31 @@
+{
+  "id": "D-31",
+  "commits": [
+    "94aded9"
+  ],
+  "source": "commit message ('kept capability names as typed where the docker CLI sends CAP_-prefixed, sorted names'); git show 94aded9 -- src/cli.rs",
+  "title": "fdock run did not normalize capability names",
+  "contract": "Capabilities reach the request as the docker CLI sends them: upper-cased, CAP_-prefixed unless ALL, de-duplicated, sorted (equal to the API's request for the docker CLI body)",
+  "status": "pbt",
+  "tests": [
+    "cli::bug_pbt::d31_prop_capabilities_normalized_like_the_docker_cli",
+    "cli::bug_pbt::d31_prop_effective_caps_normal_form"
+  ],
+  "examples": [
+    "cli::bug_pbt::d31_example_mixed_case_duplicates"
+  ],
+  "mutants": [
+    {
+      "name": "d31_caps_as_typed",
+      "kind": "revert",
+      "test": "cli::bug_pbt::d31_prop_capabilities_normalized_like_the_docker_cli",
+      "edits": [
+        {
+          "file": "src/cli.rs",
+          "old": "    (s.cap_add, s.cap_drop) = effective_caps(&a.cap_add, &a.cap_drop);",
+          "new": "    (s.cap_add, s.cap_drop) = (a.cap_add.clone(), a.cap_drop.clone());"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "id": "D-36",
+  "commits": [
+    "8b4cb76"
+  ],
+  "source": "commit message; test comment 'In-place truncation breaks snapshot replay and the inode-based follow protocol'; hunk of 8b4cb76 in src/logs.rs (LogWriter::rotate)",
+  "title": "max-file=1 rotation truncated the live inode in place, so a follower lost the records written after the rotation",
+  "contract": "With any max-size/max-file (including max-file=1), every record written after a follower started that is in the live log file is emitted by the follower",
+  "status": "pbt",
+  "tests": [
+    "logs::bug_pbt_g8::d36_prop_follower_reads_every_record_of_the_live_file"
+  ],
+  "examples": [
+    "logs::bug_pbt_g8::d36_example_single_file_rotation_follow"
+  ],
+  "refactor": "same as D-35 (reopen_rotated / read_opening)",
+  "note": "Records written to a file that is rotated away before the follower drained it are lost at HEAD (ignored property d35_prop_follower_outputs_exactly_the_records_written_after_start), so this property asserts the live file's records only. The stop-on-failed-reopen part (file=None) is covered by the existing example logs::tests::failed_replacement_keeps_the_old_writer_and_cleans_temporary_files.",
+  "mutants": [
+    {
+      "name": "d36_truncate_in_place",
+      "kind": "revert",
+      "test": "logs::bug_pbt_g8::d36_prop_follower_reads_every_record_of_the_live_file",
+      "edits": [
+        {
+          "file": "src/logs.rs",
+          "old": "        if self.max_file == 1 {\n            // Do not truncate an inode that a history reader is replaying.\n            // Prepare the replacement before publishing it, without a missing\n            // path window or changing the original file's mode/ownership.\n            if let Some(previous) = &self.file {\n                if let Ok(file) = replace_log_file(&self.path, previous) {\n                    self.file = Some(file);\n                    self.written = 0;\n                }\n            }\n            return;\n        }\n",
+          "new": ""
+        }
+      ]
+    }
+  ]
+}

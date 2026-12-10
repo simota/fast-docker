@@ -1,0 +1,36 @@
+{
+  "id": "F-04",
+  "commits": [
+    "63dd5bc"
+  ],
+  "source": "commit 63dd5bc and docs/store-consistency.md",
+  "title": "network disconnect: unlocked read-modify-write without rechecking the attachment (double disconnect succeeds, lost updates)",
+  "contract": "Disconnecting a network the container is not (or no longer) attached to fails; concurrent disconnects/updates are not lost",
+  "status": "pbt",
+  "tests": [
+    "network::bug_pbt_store::f03_prop_connect_disconnect_are_linearizable"
+  ],
+  "examples": [
+    "network::bug_pbt_store::f04_example_duplicate_disconnect"
+  ],
+  "mutants": [
+    {
+      "name": "f04_disconnect_unlocked_no_recheck",
+      "kind": "revert",
+      "test": "network::bug_pbt_store::f03_prop_connect_disconnect_are_linearizable",
+      "edits": [
+        {
+          "file": "src/network.rs",
+          "old": "    c.update_config(|cc| {\n        if !cc.on_network(&n.name) {\n            bail!(\"container {} is not connected to network {}\", cc.id, n.name);\n        }\n        if cc.spec.network == n.name {",
+          "new": "    let mut cc = Container::load(&c.id)?;\n    {\n        if cc.spec.network == n.name {"
+        },
+        {
+          "file": "src/network.rs",
+          "old": "        } else {\n            cc.spec.extra_networks.retain(|e| e.name != n.name);\n        }\n        Ok(())\n    })?;",
+          "new": "        } else {\n            cc.spec.extra_networks.retain(|e| e.name != n.name);\n        }\n    }\n    std::fs::create_dir_all(cc.dir())?;\n    container::index::add(&container::containers_root(), &cc.name, &cc.id)?;\n    util::write_json(&cc.dir().join(\"config.json\"), &cc)?;"
+        }
+      ],
+      "note": "pre-fix disconnect: Container::load, rewrite networks, save (save spelled out)"
+    }
+  ]
+}

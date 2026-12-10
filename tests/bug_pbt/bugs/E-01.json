@@ -1,0 +1,32 @@
+{
+ "id": "E-01",
+ "commits": [
+  "73ec823"
+ ],
+ "introduced": "dda3c6f",
+ "source": "docs/bug-pbt/inventory/E.md; commit message 73ec823",
+ "title": "ps --filter label=k=v / GET /containers/json listed stopped containers without -a / all",
+ "contract": "Without all, only running/paused/restarting containers are listed whatever label filters are given; the label index path equals the full scan",
+ "status": "pbt",
+ "tests": [
+  "filters::bug_pbt::e01_prop_label_candidates_respect_all"
+ ],
+ "examples": [
+  "filters::tests::label_filtered_candidates_respect_all"
+ ],
+ "mutants": [
+  {
+   "name": "e01_label_path_ignores_all",
+   "kind": "revert",
+   "test": "filters::bug_pbt::e01_prop_label_candidates_respect_all",
+   "edits": [
+    {
+     "file": "src/filters.rs",
+     "old": "            return Ok(if all { list } else { list.into_iter().filter(Container::live).collect() });",
+     "new": "            return Ok(list);"
+    }
+   ]
+  }
+ ],
+ "note": "The example is the regression test the fix added (filters::tests::label_filtered_candidates_respect_all)"
+}

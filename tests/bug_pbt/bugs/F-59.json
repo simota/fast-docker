@@ -1,0 +1,33 @@
+{
+  "id": "F-59",
+  "commits": [
+    "b1b2a64"
+  ],
+  "introduced": "e03cbcf",
+  "source": "PR #8 review P2 finding; e03cbcf commit message (compose cp writes reach every replica); hunk of b1b2a64 in src/compose.rs (cmd_cp spool)",
+  "title": "compose cp - SERVICE:PATH delivered the stdin archive only to the first replica",
+  "contract": "For any archive on stdin and any number of replicas, compose cp - svc:PATH leaves every replica with exactly the archived files",
+  "status": "pbt",
+  "tests": [
+    "compose_g8::f59_prop_flat_archive_reaches_every_replica"
+  ],
+  "examples": [
+    "compose_g8::f59_example_stdin_archive_reaches_every_replica"
+  ],
+  "note": "System test: real replicas (scale 1..3, network_mode none), archives made by the host tar, contents read back with exec cat. Archives with a subdirectory fail at HEAD before any fan-out (cp - into a running container canonicalizes /proc/PID/root/<dir>, which resolves against the host): ignored property compose_g8::f59_prop_any_archive_reaches_every_replica keeps the counterexample.",
+  "mutants": [
+    {
+      "name": "f59_no_spool",
+      "kind": "revert",
+      "system": true,
+      "test": "compose_g8::f59_prop_flat_archive_reaches_every_replica",
+      "edits": [
+        {
+          "file": "src/compose.rs",
+          "old": "    let spool = if !from_service && src_path == \"-\" && targets.len() > 1 {",
+          "new": "    let spool: Option<crate::transfer::tempfile_path::TempPath> = if false {"
+        }
+      ]
+    }
+  ]
+}

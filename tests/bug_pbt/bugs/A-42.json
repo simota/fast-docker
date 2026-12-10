@@ -1,0 +1,31 @@
+{
+ "id": "A-42",
+ "commits": [
+  "08a175a"
+ ],
+ "source": "commit message of 08a175a (differences found against dockerd 29.10.1 by tests/compat/diff.py); docs/bug-pbt/inventory/A.md",
+ "title": "Port-binding failure message lacked Docker 29's prefix and the endpoint ID",
+ "contract": "'failed to set up container networking: driver failed programming external connectivity on endpoint <name> (<endpoint id>): Bind for <addr> failed: port is already allocated'",
+ "status": "pbt",
+ "tests": [
+  "api::a42_prop_port_bind_failure_message",
+  "api::a42_prop_failure_names_the_real_endpoint_id"
+ ],
+ "examples": [],
+ "mutants": [
+  {
+   "name": "a42_old_message",
+   "kind": "revert",
+   "test": "api::a42_prop_port_bind_failure_message",
+   "edits": [
+    {
+     "file": "src/shim.rs",
+     "old": "let msg = format!(\"failed to set up container networking: driver failed programming external connectivity on endpoint {} ({}): {}\", c.name, util::random_id_stable(&c.id, &c.spec.network), e);",
+     "new": "let msg = format!(\"driver failed programming external connectivity on endpoint {}: {:#}\", c.name, e);"
+    }
+   ],
+   "system": true
+  }
+ ],
+ "note": "FAILS AT HEAD (ignored property api::a42_prop_failure_names_the_real_endpoint_id): the endpoint ID in the message is random_id_stable(container id, network NAME) while inspect's Networks.<net>.EndpointID is network::endpoint_id = random_id_stable(container id, network ID); observed f1362fdf... in the message vs e8a2b781... in inspect."
+}

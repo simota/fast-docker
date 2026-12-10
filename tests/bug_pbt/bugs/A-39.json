@@ -1,0 +1,30 @@
+{
+ "id": "A-39",
+ "commits": [
+  "08a175a"
+ ],
+ "source": "commit message of 08a175a (differences found against dockerd 29.10.1 by tests/compat/diff.py); docs/bug-pbt/inventory/A.md",
+ "title": "Removing a running container: message named it with a leading '/'",
+ "contract": "rm of a running container without force fails with 'cannot remove container \"<name>\": container is running: stop the container before removing or force remove'",
+ "status": "pbt",
+ "tests": [
+  "ops::bug_pbt_g2::a39_prop_remove_running_message_has_no_slash"
+ ],
+ "examples": [
+  "ops::bug_pbt_g2::a39_example_rm_running"
+ ],
+ "mutants": [
+  {
+   "name": "a39_slash_name",
+   "kind": "revert",
+   "test": "ops::bug_pbt_g2::a39_prop_remove_running_message_has_no_slash",
+   "edits": [
+    {
+     "file": "src/ops.rs",
+     "old": "        if !force {\n            bail!(\n                \"cannot remove container \\\"{}\\\": container",
+     "new": "        if !force {\n            bail!(\n                \"cannot remove container \\\"/{}\\\": container"
+    }
+   ]
+  }
+ ]
+}

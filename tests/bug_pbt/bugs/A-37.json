@@ -1,0 +1,30 @@
+{
+ "id": "A-37",
+ "commits": [
+  "08a175a"
+ ],
+ "source": "commit message of 08a175a (differences found against dockerd 29.10.1 by tests/compat/diff.py); docs/bug-pbt/inventory/A.md",
+ "title": "Rename conflict message lacked Docker's prefix and the holder's ID",
+ "contract": "Renaming to a name in use fails with 'Error when allocating new name: Conflict. The container name \"/<n>\" is already in use by container \"<holder id>\". You have to remove (or rename) that container to be able to reuse that name.'",
+ "status": "pbt",
+ "tests": [
+  "ops::bug_pbt_g2::a37_b14_prop_rename_errors_match_docker"
+ ],
+ "examples": [
+  "ops::bug_pbt_g2::a37_example_conflict_names_holder"
+ ],
+ "mutants": [
+  {
+   "name": "a37_old_conflict_message",
+   "kind": "revert",
+   "test": "ops::bug_pbt_g2::a37_b14_prop_rename_errors_match_docker",
+   "edits": [
+    {
+     "file": "src/ops.rs",
+     "old": "bail!(\"Error when allocating new name: Conflict. The container name \\\"/{}\\\" is already in use by container \\\"{}\\\". You have to remove (or rename) that container to be able to reuse that name.\", new_name, holder);",
+     "new": "bail!(\"Conflict. The container name \\\"/{}\\\" is already in use\", new_name);"
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,54 @@
+{
+  "id": "A-27",
+  "commits": [
+    "08a175a"
+  ],
+  "source": "commit message and diff; docs/bug-pbt/inventory (verified against the commit's hunks)",
+  "title": "container inspect emitted null/empty values for omitempty fields",
+  "contract": "Container inspect: Config.ExposedPorts, Config.StopSignal, Config.StopTimeout, HostConfig.Sysctls and HostConfig.Tmpfs are present exactly when set (non-empty / non-nil), HostConfig.Init only when true, and Config has no OnBuild",
+  "status": "pbt",
+  "tests": [
+    "api::bug_pbt_g3::a27_prop_omitempty_fields_present_iff_set"
+  ],
+  "examples": [
+    "api::bug_pbt_g3::a27_example_unset_fields_absent"
+  ],
+  "mutants": [
+    {
+      "name": "a27_config_nulls",
+      "kind": "revert",
+      "test": "api::bug_pbt_g3::a27_prop_omitempty_fields_present_iff_set",
+      "edits": [
+        {
+          "file": "src/inspect.rs",
+          "old": "    if !c.spec.exposed_ports.is_empty() {\n        v[\"Config\"][\"ExposedPorts\"] = exposed(c);\n    }\n    if !c.spec.stop_signal.is_empty() {\n        v[\"Config\"][\"StopSignal\"] = json!(c.spec.stop_signal);\n    }\n    if let Some(t) = c.spec.stop_timeout {\n        v[\"Config\"][\"StopTimeout\"] = json!(t);\n    }\n",
+          "new": "    v[\"Config\"][\"ExposedPorts\"] = if c.spec.exposed_ports.is_empty() { Value::Null } else { exposed(c) };\n    v[\"Config\"][\"OnBuild\"] = Value::Null;\n    v[\"Config\"][\"StopSignal\"] = if c.spec.stop_signal.is_empty() { Value::Null } else { json!(c.spec.stop_signal) };\n    v[\"Config\"][\"StopTimeout\"] = json!(c.spec.stop_timeout);\n"
+        }
+      ]
+    },
+    {
+      "name": "a27_init_false",
+      "kind": "revert",
+      "test": "api::bug_pbt_g3::a27_prop_omitempty_fields_present_iff_set",
+      "edits": [
+        {
+          "file": "src/inspect.rs",
+          "old": "    if c.spec.init {\n        v[\"HostConfig\"][\"Init\"] = json!(true);\n    }\n",
+          "new": "    v[\"HostConfig\"][\"Init\"] = json!(c.spec.init);\n"
+        }
+      ]
+    },
+    {
+      "name": "a27_empty_maps",
+      "kind": "revert",
+      "test": "api::bug_pbt_g3::a27_prop_omitempty_fields_present_iff_set",
+      "edits": [
+        {
+          "file": "src/inspect.rs",
+          "old": "        for k in [\"Sysctls\", \"Tmpfs\"] {\n            if hc.get(k)",
+          "new": "        for k in [\"Sysctls\", \"Tmpfs\"] {\n            if false && hc.get(k)"
+        }
+      ]
+    }
+  ]
+}

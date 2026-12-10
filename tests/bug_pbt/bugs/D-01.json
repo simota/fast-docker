@@ -1,0 +1,31 @@
+{
+ "id": "D-01",
+ "commits": [
+  "a98ddec"
+ ],
+ "source": "docs/bug-pbt/inventory/D.md; commit message a98ddec",
+ "title": "API container list treated several label filters as alternatives",
+ "contract": "Every label filter value must hold (moby MatchKVList); values of other keys stay alternatives",
+ "status": "pbt",
+ "tests": [
+  "filters::bug_pbt::d01_prop_every_label_filter_must_match"
+ ],
+ "examples": [
+  "filters::bug_pbt::d01_example_compose_project_and_service_labels"
+ ],
+ "mutants": [
+  {
+   "name": "d01_container_labels_any",
+   "kind": "revert",
+   "test": "filters::bug_pbt::d01_prop_every_label_filter_must_match",
+   "edits": [
+    {
+     "file": "src/filters.rs",
+     "old": "            && f.labels_match(&c.spec.labels)",
+     "new": "            && f.any(\"label\", |l| label_present(&c.spec.labels, l))"
+    }
+   ],
+   "note": "the pre-fix api::filters_match_container used any() over label values; restored in ContainerFilter::matches"
+  }
+ ]
+}

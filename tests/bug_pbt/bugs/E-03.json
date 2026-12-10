@@ -1,0 +1,32 @@
+{
+  "id": "E-03",
+  "commits": [
+    "63dd5bc"
+  ],
+  "introduced": "e19f0cd",
+  "source": "docs/bug-pbt/inventory/E.md; fixed in 63dd5bc (sort_containers/precedes)",
+  "title": "find/name_holder kept the first-seen container on a timestamp tie, so the indexed lookup could choose another container than the scan",
+  "contract": "On a timestamp tie, find_in and name_holder_in choose the same container as the full scan (I3)",
+  "status": "pbt",
+  "tests": [
+    "container::bug_pbt_store::f23_prop_ties_order_index_like_scan"
+  ],
+  "examples": [
+    "container::bug_pbt_store::f23_example_name_equal_to_tied_id"
+  ],
+  "mutants": [
+    {
+      "name": "e03_first_seen_wins",
+      "kind": "revert",
+      "test": "container::bug_pbt_store::f23_prop_ties_order_index_like_scan",
+      "edits": [
+        {
+          "file": "src/container.rs",
+          "old": "    a.created > b.created || (a.created == b.created && a.id < b.id)",
+          "new": "    a.created > b.created"
+        }
+      ]
+    }
+  ],
+  "note": "the same defect class as F-23 seen from the lookup side (the pre-fix list order was a stable sort on readdir order); this mutant reverts only the lookup tie rule"
+}

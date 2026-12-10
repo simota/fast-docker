@@ -1,0 +1,32 @@
+{
+  "id": "F-05",
+  "commits": [
+    "63dd5bc"
+  ],
+  "source": "commit 63dd5bc and docs/store-consistency.md",
+  "title": "the shim's dynamic port allocation saved its startup snapshot, reverting renames/updates made since",
+  "contract": "The shim's port publication changes only spec.ports of the latest record (acceptance condition 1: shim refresh uses the locked update)",
+  "status": "pbt",
+  "tests": [
+    "shim::bug_pbt_store::f05_prop_port_publication_keeps_concurrent_changes"
+  ],
+  "examples": [
+    "shim::bug_pbt_store::f05_example_rename_survives_port_write"
+  ],
+  "mutants": [
+    {
+      "name": "f05_ports_save_snapshot",
+      "kind": "revert",
+      "test": "shim::bug_pbt_store::f05_prop_port_publication_keeps_concurrent_changes",
+      "edits": [
+        {
+          "file": "src/shim.rs",
+          "old": "    if ports != c.spec.ports {\n        return c.update_config(|current| {\n            current.spec.ports = ports;\n            Ok(())\n        });\n    }\n    Ok(c)",
+          "new": "    let mut c = c;\n    if ports != c.spec.ports {\n        c.spec.ports = ports;\n        std::fs::create_dir_all(c.dir())?;\n        crate::container::index::add(&crate::container::containers_root(), &c.name, &c.id)?;\n        util::write_json(&c.dir().join(\"config.json\"), &c)?;\n    }\n    Ok(c)"
+        }
+      ],
+      "note": "pre-fix: `c.spec.ports = ports; c.save()?` on the startup snapshot (save spelled out)"
+    }
+  ],
+  "refactor": "src/shim.rs: the `if ports != c.spec.ports { c = c.update_config(..)? }` block of supervise moved verbatim into fn publish_allocated_ports(c, ports) -> Result<Container>, called at the same place"
+}

@@ -1,0 +1,32 @@
+{
+  "id": "D-30",
+  "commits": [
+    "94aded9"
+  ],
+  "source": "commit message ('dropped --oom-kill-disable'); git show 94aded9",
+  "title": "fdock run --oom-kill-disable was parsed and dropped (no warning, inspect null)",
+  "contract": "CLI/API agreement: for any flag set, the request, the warnings and the acceptance of `fdock run` equal the API's for the docker CLI's body",
+  "status": "pbt",
+  "tests": [
+    "cli::bug_pbt::d30_prop_oom_kill_disable_like_the_api",
+    "cli::bug_pbt::d30_prop_cli_and_api_create_agree",
+    "create_g4a::d32_prop_cli_prints_the_create_warnings_the_api_returns"
+  ],
+  "examples": [
+    "cli::bug_pbt::d30_example_oom_kill_disable_warns"
+  ],
+  "mutants": [
+    {
+      "name": "d30_oom_flag_dropped",
+      "kind": "revert",
+      "test": "cli::bug_pbt::d30_prop_oom_kill_disable_like_the_api",
+      "edits": [
+        {
+          "file": "src/cli.rs",
+          "old": "    o.oom_kill_disable = Some(a.oom_kill_disable);\n",
+          "new": ""
+        }
+      ]
+    }
+  ]
+}

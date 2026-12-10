@@ -1,0 +1,50 @@
+{
+ "id": "F-49",
+ "commits": [
+  "e03cbcf"
+ ],
+ "source": "commit e03cbcf; docs/bug-pbt/inventory/F.md",
+ "title": "POST /build/prune deleted the whole build cache, ignoring filters and keep-storage; bad filters were not rejected",
+ "contract": "Build cache pruning removes exactly the records the filters select (until, id prefix, type, description substring; inuse/shared/private/parent against the records' fields), least recently used first and only until what is left fits keep-storage; unknown keys and bad until values are rejected",
+ "status": "pbt",
+ "tests": [
+  "build_cache::f49_prop_api_build_prune_honours_filters_and_keep_storage",
+  "build::bug_pbt_g6a::f49_prop_prune_selects_filtered_lru_prefix",
+  "build::bug_pbt_g6a::f49_prop_bad_filters_rejected"
+ ],
+ "examples": [
+  "build_cache::f49_example_prune_keeps_filtered_out",
+  "build::bug_pbt_g6a::f49_example_keep_storage_keeps_recent",
+  "build::tests::cache_prune_filters"
+ ],
+ "mutants": [
+  {
+   "name": "f49_api_removes_everything",
+   "kind": "revert",
+   "test": "build_cache::f49_prop_api_build_prune_honours_filters_and_keep_storage",
+   "system": true,
+   "edits": [
+    {
+     "file": "src/api.rs",
+     "old": "            let keep = [\"reserved-space\", \"keep-storage\"].iter().find_map(|k| req.q(k).filter(|v| !v.is_empty())).map(|v| v.parse::<u64>().map_err(|_| crate::errdefs::invalid_parameter(format!(\"invalid keep-storage value {:?}\", v)))).transpose()?.unwrap_or(0);\n            let p = crate::build::CachePrune::from_filters(&Filters::from_query(req.q(\"filters\"))?, keep)?;\n            let (deleted, freed) = crate::build::prune_cache(&p)?;\n",
+     "new": "            let deleted: Vec<Value> = crate::build::cache_records().into_iter().map(|r| r[\"ID\"].clone()).collect();\n            let _ = image::remove_tree(&crate::build::cache_dir());\n            let freed = image::gc_layers()?;\n"
+    }
+   ]
+  },
+  {
+   "name": "f49_keep_storage_ignored",
+   "kind": "analog",
+   "test": "build::bug_pbt_g6a::f49_prop_prune_selects_filtered_lru_prefix",
+   "edits": [
+    {
+     "file": "src/build.rs",
+     "old": "        if p.keep_storage > 0 && total <= p.keep_storage {\n            break;\n        }\n",
+     "new": ""
+    }
+   ],
+   "note": "the pre-fix route ignored keep-storage (with the filters); this re-introduces only the keep-storage part in the shared selection, which the unit property checks with many more cases"
+  }
+ ],
+ "refactor": "build::select_entries: the sort/budget loop of build::select_cache over in-memory entries (select_cache now reads the cache dir and calls it)",
+ "note": "Multiple values for one key are not generated: moby rejects them for build-cache pruning, fdock ORs them; that difference is outside this contract."
+}

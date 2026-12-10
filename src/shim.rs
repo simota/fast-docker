@@ -155,13 +155,32 @@ fn restart_wanted(c: &Container, code: i32, restarts: i64) -> bool {
     }
 }
 
+/// Records dynamically allocated host ports on the latest committed record,
+/// without writing back any other field of the shim's startup snapshot.
+fn publish_allocated_ports(c: Container, ports: Vec<crate::container::PortBinding>) -> Result<Container> {
+    if ports != c.spec.ports {
+        return c.update_config(|current| {
+            current.spec.ports = ports;
+            Ok(())
+        });
+    }
+    Ok(c)
+}
+
+/// Rotation of the container's log file: (max bytes per file, files kept). The
+/// `local` driver rotates at 20 MiB over 5 files unless its options say otherwise.
+pub(crate) fn log_rotation(spec: &crate::container::Spec) -> (u64, u32) {
+    let local = spec.log_driver == "local";
+    let max_size = spec.log_opts.get("max-size").and_then(|v| util::parse_bytes(v).ok()).unwrap_or(if local { 20 << 20 } else { 0 }).max(0) as u64;
+    let max_file = spec.log_opts.get("max-file").and_then(|v| v.parse().ok()).unwrap_or(if local { 5 } else { 1 });
+    (max_size, max_file)
+}
+
 pub fn supervise(id: &str, attach: Option<AttachIo>, result_fd: RawFd, wait_clients: usize, restore: Option<std::path::PathBuf>) -> Result<()> {
     let mut restore = restore;
     let sfd = signalfd()?;
     let mut c = Container::load(id)?;
-    let local = c.spec.log_driver == "local";
-    let max_size = c.spec.log_opts.get("max-size").and_then(|v| util::parse_bytes(v).ok()).unwrap_or(if local { 20 << 20 } else { 0 }).max(0) as u64;
-    let max_file = c.spec.log_opts.get("max-file").and_then(|v| v.parse().ok()).unwrap_or(if local { 5 } else { 1 });
+    let (max_size, max_file) = log_rotation(&c.spec);
     let sink = match crate::logdrivers::open(&c) {
         Ok(s) => s,
         Err(e) => {
@@ -188,12 +207,7 @@ pub fn supervise(id: &str, attach: Option<AttachIo>, result_fd: RawFd, wait_clie
             return Ok(());
         }
     };
-    if ports != c.spec.ports {
-        c = c.update_config(|current| {
-            current.spec.ports = ports;
-            Ok(())
-        })?;
-    }
+    c = publish_allocated_ports(c, ports)?;
     let sock_path = attach_socket_path(&c);
     let _ = std::fs::remove_file(&sock_path);
     let listener = UnixListener::bind(&sock_path).ok();
@@ -738,3 +752,11 @@ fn monitor(c: &Container, l: &Launched, log: &mut LogWriter, attach: Option<Atta
     }
     exit_code.unwrap_or(137)
 }
+
+#[cfg(test)]
+#[path = "bug_pbt/shim_store.rs"]
+mod bug_pbt_store;
+
+#[cfg(test)]
+#[path = "bug_pbt/shim_g4b.rs"]
+mod bug_pbt_g4b;

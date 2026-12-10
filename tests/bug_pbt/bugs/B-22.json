@@ -1,0 +1,36 @@
+{
+  "id": "B-22",
+  "commits": [
+    "6288bf4"
+  ],
+  "source": "commit message ('entrypoint reset'); git show 6288bf4 -- src/ops.rs",
+  "title": "--entrypoint \"\" produced entrypoint [\"\"] and a create with no command was not rejected",
+  "contract": "An entrypoint override replaces the image entrypoint ([\"\"]/[] reset it to none, never [\"\"]) and drops the image cmd unless a cmd is given; no entrypoint and no cmd fails with 'no command specified'",
+  "status": "pbt",
+  "tests": [
+    "ops::bug_pbt::b22_prop_entrypoint_reset_and_missing_command"
+  ],
+  "examples": [
+    "ops::bug_pbt::b22_example_entrypoint_reset"
+  ],
+  "mutants": [
+    {
+      "name": "b22_no_reset_no_check",
+      "kind": "revert",
+      "test": "ops::bug_pbt::b22_prop_entrypoint_reset_and_missing_command",
+      "edits": [
+        {
+          "file": "src/ops.rs",
+          "old": "        Some(e) if e.len() == 1 && e[0].is_empty() => vec![],\n",
+          "new": ""
+        },
+        {
+          "file": "src/ops.rs",
+          "old": "    if entrypoint.is_empty() && cmd.is_empty() {\n        bail!(\"no command specified\");\n    }\n",
+          "new": ""
+        }
+      ]
+    }
+  ],
+  "refactor": "ops::resolve_command(image_ep, image_cmd, entrypoint, cmd) extracted from ops::create (identical logic, called by create)"
+}

@@ -1,0 +1,31 @@
+{
+  "id": "B-34",
+  "commits": [
+    "6288bf4"
+  ],
+  "source": "docs/bug-pbt/inventory (G6b)",
+  "title": "Loading a Docker 29 archive with attestation manifests or partial platforms failed",
+  "contract": "load accepts any Docker 29 archive (OCI indexes with attestations in any position and missing platforms) and registers exactly the present platforms of each multi-platform name",
+  "status": "pbt",
+  "tests": [
+    "transfer::bug_pbt_g6b::b34_prop_load_accepts_docker29_archives_and_registers_present_platforms"
+  ],
+  "examples": [
+    "transfer::bug_pbt_g6b::b34_example_attestation_first_and_missing_platform"
+  ],
+  "mutants": [
+    {
+      "name": "b34_no_attestation_or_missing_skip",
+      "kind": "revert",
+      "test": "transfer::bug_pbt_g6b::b34_prop_load_accepts_docker29_archives_and_registers_present_platforms",
+      "edits": [
+        {
+          "file": "src/transfer.rs",
+          "old": "            if m[\"annotations\"][\"vnd.docker.reference.type\"] == \"attestation-manifest\" || m[\"platform\"][\"os\"] == \"unknown\" {\n                continue;\n            }\n            if !dir.join(\"blobs/sha256\").join(md.trim_start_matches(\"sha256:\")).exists() {\n                continue;\n            }\n",
+          "new": ""
+        }
+      ]
+    }
+  ],
+  "note": "b34_prop_load_registers_present_platforms_of_docker_lists is ignored: fails at HEAD (Docker manifest lists in index.json are not registered as variants)"
+}

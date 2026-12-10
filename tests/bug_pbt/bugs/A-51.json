@@ -1,0 +1,31 @@
+{
+  "id": "A-51",
+  "commits": [
+    "08a175a"
+  ],
+  "source": "commit message and diff; docs/bug-pbt/inventory (verified against the commit's hunks)",
+  "title": "SizeRw counted apparent bytes, double-counted hardlinks and included init files",
+  "contract": "SizeRw is the disk usage of the container's writable layer (allocated blocks, each inode once, the root directory included, as du counts it), excluding fdock's init-layer files and the /etc that only holds them; adding a hardlink of an existing file does not change it",
+  "status": "pbt",
+  "tests": [
+    "api::bug_pbt_g3::a51_prop_size_rw_is_disk_usage_without_init_files",
+    "api::bug_pbt_g3::a09_prop_size_query_adds_rw_and_rootfs_sizes"
+  ],
+  "examples": [
+    "api::bug_pbt_g3::a51_example_hardlink_sparse_init"
+  ],
+  "mutants": [
+    {
+      "name": "a51_apparent_size",
+      "kind": "revert",
+      "test": "api::bug_pbt_g3::a51_prop_size_rw_is_disk_usage_without_init_files",
+      "edits": [
+        {
+          "file": "src/inspect.rs",
+          "old": "    let rw = crate::transfer::rw_disk_usage(&c.upper());",
+          "new": "    let rw = util::dir_size(&c.upper());"
+        }
+      ]
+    }
+  ]
+}

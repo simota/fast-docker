@@ -1,0 +1,31 @@
+{
+  "id": "F-09",
+  "commits": [
+    "63dd5bc"
+  ],
+  "source": "commit 63dd5bc and docs/store-consistency.md",
+  "title": "a re-created ID inherited leftover state and runtime files of an interrupted creation or earlier incarnation",
+  "contract": "A new incarnation starts with the default (created) state whatever an interrupted creation left in its directory",
+  "status": "pbt",
+  "tests": [
+    "container::bug_pbt_store::f06_prop_store_ops_are_serializable_per_incarnation"
+  ],
+  "examples": [
+    "container::bug_pbt_store::f09_example_recreated_id_starts_fresh"
+  ],
+  "mutants": [
+    {
+      "name": "f09_keep_leftover_dir",
+      "kind": "revert",
+      "test": "container::bug_pbt_store::f06_prop_store_ops_are_serializable_per_incarnation",
+      "edits": [
+        {
+          "file": "src/container.rs",
+          "old": "        crate::image::remove_tree(&dir)?;\n        fs::create_dir_all(&dir)?;",
+          "new": "        fs::create_dir_all(&dir)?;"
+        }
+      ],
+      "note": "pre-fix save_in: create_dir_all kept existing files"
+    }
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "id": "F-26",
+  "commits": [
+    "63dd5bc"
+  ],
+  "source": "docs/store-consistency.md (acceptance condition 5: read failures cannot authorize destructive decisions); hunks of 63dd5bc in src/api.rs and src/cli.rs (volume ls dangling filter via OnceCell::get_or_init(volumes_in_use)) and src/api.rs system_df (RefCount)",
+  "title": "volume ls --filter dangling and system df RefCount hid container read errors (in-use volumes listed as dangling, RefCount 0)",
+  "contract": "Under any store read failure, volume ls (with or without dangling) and system df volumes either fail or report exactly what the intact store reports; intact: dangling iff no container mounts the volume, RefCount 1 iff mounted",
+  "status": "pbt",
+  "tests": [
+    "ops::bug_pbt_g8::f26_prop_volume_queries_fail_closed"
+  ],
+  "examples": [
+    "ops::bug_pbt_g8::f26_example_dangling_listing_with_unreadable_user"
+  ],
+  "refactor": "src/ops.rs filtered_volumes(filter): the CLI (cmd_volume Ls) and API (GET /volumes) listing code, previously duplicated inline, now calls this one helper. Behavior unchanged.",
+  "note": "Faults generated: corrupt or directory config.json/state.json, record ID not matching its directory, attribute/live index marker as a directory, a volume's index bucket or the live index as a file, the containers directory as a file.",
+  "mutants": [
+    {
+      "name": "f26_listing_swallows_read_error",
+      "kind": "revert",
+      "test": "ops::bug_pbt_g8::f26_prop_volume_queries_fail_closed",
+      "edits": [
+        {
+          "file": "src/ops.rs",
+          "old": "    let used = if filter.needs_used() { volumes_in_use()? } else { Default::default() };",
+          "new": "    let used = if filter.needs_used() { volumes_in_use().unwrap_or_default() } else { Default::default() };"
+        }
+      ]
+    },
+    {
+      "name": "f26_df_refcount_swallows_read_error",
+      "kind": "revert",
+      "test": "ops::bug_pbt_g8::f26_prop_volume_queries_fail_closed",
+      "edits": [
+        {
+          "file": "src/api.rs",
+          "old": "        let used = ops::volumes_in_use()?;",
+          "new": "        let used = ops::volumes_in_use().unwrap_or_default();"
+        }
+      ]
+    }
+  ]
+}

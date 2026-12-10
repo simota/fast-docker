@@ -1,0 +1,31 @@
+{
+ "id": "D-29",
+ "commits": [
+  "ae1e044"
+ ],
+ "source": "commit ae1e044 'Validate create requests the same way for run/create and the API'; docs/bug-pbt/inventory/D.md",
+ "title": "API create checked image existence before the settings checks (404 instead of 400)",
+ "contract": "A create request with an invalid setting is 400 with the same message whether or not its image exists (moby verifyContainerSettings runs before image lookup)",
+ "status": "pbt",
+ "tests": [
+  "api::bug_pbt::d29_prop_invalid_settings_win_over_missing_image"
+ ],
+ "examples": [
+  "api::bug_pbt::d29_example_relative_workdir_and_missing_image"
+ ],
+ "mutants": [
+  {
+   "name": "d29_image_first",
+   "kind": "revert",
+   "test": "api::bug_pbt::d29_prop_invalid_settings_win_over_missing_image",
+   "edits": [
+    {
+     "file": "src/ops.rs",
+     "old": "    validate_create(&opts)?;\n    let image_id = ensure_image(&opts.spec.image, &opts.pull, opts.platform.as_deref(), err)?;",
+     "new": "    let image_id = ensure_image(&opts.spec.image, &opts.pull, opts.platform.as_deref(), err)?;\n    validate_create(&opts)?;"
+    }
+   ],
+   "note": "pre-fix order (image lookup, then settings) restored in ops::create"
+  }
+ ]
+}

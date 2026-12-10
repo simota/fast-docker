@@ -1,0 +1,42 @@
+{
+  "id": "B-17",
+  "commits": [
+    "6288bf4"
+  ],
+  "source": "git show 6288bf4 -- src/api.rs src/cgroup.rs src/inspect.rs; Engine API: PidsLimit '0 or -1 for unlimited'",
+  "title": "update --pids-limit -1/0 did not remove a PIDs limit",
+  "contract": "After any sequence of updates, pids.max is 'max' when the last PidsLimit was <= 0 and n when it was n > 0; inspect no longer shows a lifted limit",
+  "status": "pbt",
+  "tests": [
+    "ops::bug_pbt::b17_prop_update_pids_limit_zero_or_negative_lifts_the_limit",
+    "create_g4a::b17_prop_update_pids_limit_zero_or_negative_lifts_the_limit"
+  ],
+  "examples": [
+    "ops::bug_pbt::b17_example_api_minus_one_then_zero"
+  ],
+  "mutants": [
+    {
+      "name": "b17_unlimited_not_written",
+      "kind": "revert",
+      "test": "ops::bug_pbt::b17_prop_update_pids_limit_zero_or_negative_lifts_the_limit",
+      "edits": [
+        {
+          "file": "src/api.rs",
+          "old": "pids_limit: b[\"PidsLimit\"].as_i64().map(|v| if v <= 0 { -1 } else { v }),",
+          "new": "pids_limit: pos(\"PidsLimit\"),"
+        },
+        {
+          "file": "src/cgroup.rs",
+          "old": "        write(dir, \"pids.max\", &spec.pids_limit.to_string())?;\n    } else if spec.pids_limit < 0 {\n        write(dir, \"pids.max\", \"max\")?;\n    }",
+          "new": "        write(dir, \"pids.max\", &spec.pids_limit.to_string())?;\n    }"
+        },
+        {
+          "file": "src/inspect.rs",
+          "old": "\"PidsLimit\": match c.spec.pids_limit { 0 => Value::Null, n if n < 0 => json!(0), n => json!(n) },",
+          "new": "\"PidsLimit\": if c.spec.pids_limit > 0 { json!(c.spec.pids_limit) } else { Value::Null },"
+        }
+      ]
+    }
+  ],
+  "note": "Residual bug at HEAD, ignored test ops::bug_pbt::b17_prop_cli_update_pids_limit_zero_lifts_the_limit: `fdock update --pids-limit 0` stores 0, which cgroup::apply skips, so the old limit stays (the docker CLI sends 0 and dockerd lifts the limit). The CLI case of the adopted property therefore draws only negative values for 0-or-less. The system test (real cgroup, CLI and API, inspect) skips where cgroup2 has no pids controller (hybrid hosts, as on the machine used here), so the mutant runs against the unit property; refactor: ops::update_spec and api::update_from_api extracted (identical logic)."
+}

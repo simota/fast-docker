@@ -1,0 +1,33 @@
+{
+  "id": "F-65",
+  "commits": [
+    "8307fcd"
+  ],
+  "introduced": "087c167",
+  "source": "commit message; hunk of 8307fcd in src/watch.rs (Watcher::start_inotify)",
+  "title": "a watch root directory that was deleted and created again was no longer watched (inotify)",
+  "contract": "compose watch keeps containers in step with the host files its rules select, also after the watched root is removed and created again",
+  "status": "pbt",
+  "tests": [
+    "watch::bug_pbt_g8::f65_prop_inotify_watch_keeps_the_container_in_step"
+  ],
+  "examples": [
+    "watch::bug_pbt_g8::f65_example_recreated_root_is_synced",
+    "watch::tests::recreated_root_directory_is_watched_again"
+  ],
+  "note": "Generated steps of writes, repeated writes, deletes, directory removals and moves away, root removal and re-creation in a later step, under include/ignore variants, through real inotify, route and sync_into, compared with a model of the container. Removal and re-creation of the same path within ONE batch fails at HEAD (stale files stay in the container): ignored property watch::bug_pbt_g8::f65_prop_watch_handles_removal_and_recreation_in_one_batch.",
+  "mutants": [
+    {
+      "name": "f65_root_parent_not_watched",
+      "kind": "revert",
+      "test": "watch::bug_pbt_g8::f65_prop_inotify_watch_keeps_the_container_in_step",
+      "edits": [
+        {
+          "file": "src/watch.rs",
+          "old": "                ino.add_tree(&r, triggers)?;\n                // And its parent, so a root that is deleted and created again\n                // (a checkout, `rm -rf src && cp -r ...`) is seen and watched.\n                if let Some(parent) = r.parent() {\n                    ino.add(parent)?;\n                }\n",
+          "new": "                ino.add_tree(&r, triggers)?;\n"
+        }
+      ]
+    }
+  ]
+}

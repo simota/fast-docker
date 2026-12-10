@@ -1,0 +1,37 @@
+{
+  "id": "F-23",
+  "commits": [
+    "63dd5bc"
+  ],
+  "source": "commit 63dd5bc and docs/store-consistency.md",
+  "title": "equal creation timestamps were ordered by directory iteration, differently in indexes and in the full scan",
+  "contract": "With timestamp ties, indexed lookups/listings equal the full scan and do not depend on write order (acceptance condition 3)",
+  "status": "pbt",
+  "tests": [
+    "container::bug_pbt_store::f23_prop_ties_order_index_like_scan"
+  ],
+  "examples": [
+    "container::bug_pbt_store::f23_example_name_equal_to_tied_id",
+    "container::store_tests::timestamp_ties_have_the_same_order_in_all_indexes"
+  ],
+  "mutants": [
+    {
+      "name": "f23_unstable_tie_order",
+      "kind": "revert",
+      "test": "container::bug_pbt_store::f23_prop_ties_order_index_like_scan",
+      "edits": [
+        {
+          "file": "src/container.rs",
+          "old": "    containers.sort_by(|a, b| b.created.cmp(&a.created).then_with(|| a.id.cmp(&b.id)));",
+          "new": "    containers.sort_by_key(|c| std::cmp::Reverse(c.created));"
+        },
+        {
+          "file": "src/container.rs",
+          "old": "    a.created > b.created || (a.created == b.created && a.id < b.id)",
+          "new": "    a.created > b.created"
+        }
+      ],
+      "note": "pre-fix: sort_by_key(Reverse(created)) and first-seen wins (`c.created > e.created`)"
+    }
+  ]
+}

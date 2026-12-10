@@ -1,0 +1,37 @@
+{
+  "id": "C-24",
+  "commits": [
+    "e9ee864"
+  ],
+  "source": "commit message and diff; docs/bug-pbt/inventory (verified against the commit's hunks)",
+  "title": "one-shot stats JSON shape differed from Docker",
+  "contract": "A non-streamed stats response has os_type, num_procs and storage_stats; cpu_usage has total/kernel/user usage and throttling_data in both cpu blocks; precpu_stats has system_cpu_usage and online_cpus only when a previous sample was taken (absent for one-shot)",
+  "status": "pbt",
+  "tests": [
+    "api::bug_pbt_g3::c24_prop_stats_shape_matches_docker"
+  ],
+  "examples": [
+    "api::bug_pbt_g3::c24_example_one_shot_precpu"
+  ],
+  "mutants": [
+    {
+      "name": "c24_old_stats_shape",
+      "kind": "revert",
+      "test": "api::bug_pbt_g3::c24_prop_stats_shape_matches_docker",
+      "edits": [
+        {
+          "file": "src/api.rs",
+          "old": "        \"precpu_stats\": precpu,",
+          "new": "        \"precpu_stats\": {\"cpu_usage\": {\"total_usage\": pre_total}, \"system_cpu_usage\": pre_sys, \"online_cpus\": ncpu},"
+        },
+        {
+          "file": "src/api.rs",
+          "old": "        \"os_type\": \"linux\",\n        \"num_procs\": 0,\n        \"storage_stats\": {},\n",
+          "new": "        \"_unused\": precpu,\n"
+        }
+      ],
+      "note": "'_unused' only keeps the HEAD precpu binding used; the property checks top-level keys as a superset"
+    }
+  ],
+  "note": "sampling real cgroup numbers is system-level and not covered; the shape is checked on a created (not running) container"
+}

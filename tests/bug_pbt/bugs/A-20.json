@@ -1,0 +1,30 @@
+{
+ "id": "A-20",
+ "commits": [
+  "08a175a"
+ ],
+ "source": "commit message of 08a175a (differences found against dockerd 29.10.1 by tests/compat/diff.py); docs/bug-pbt/inventory/A.md",
+ "title": "Exec inspect always emitted ProcessConfig.user (null/empty)",
+ "contract": "ProcessConfig.user is present iff the exec has a non-empty user (moby omitempty)",
+ "status": "pbt",
+ "tests": [
+  "api::bug_pbt::a20_prop_exec_inspect_user_is_omitempty"
+ ],
+ "examples": [
+  "api::bug_pbt::a20_example_no_user_key"
+ ],
+ "mutants": [
+  {
+   "name": "a20_user_always_present",
+   "kind": "revert",
+   "test": "api::bug_pbt::a20_prop_exec_inspect_user_is_omitempty",
+   "edits": [
+    {
+     "file": "src/api.rs",
+     "old": "\"privileged\": e.opts.privileged},\n            });\n            if let Some(u) = e.opts.user.as_ref().filter(|u| !u.is_empty()) {\n                v[\"ProcessConfig\"][\"user\"] = json!(u);\n            }",
+     "new": "\"privileged\": e.opts.privileged, \"user\": e.opts.user},\n            });"
+    }
+   ]
+  }
+ ]
+}

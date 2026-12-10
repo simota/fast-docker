@@ -1,0 +1,31 @@
+{
+  "id": "C-10",
+  "commits": [
+    "58c8163"
+  ],
+  "source": "commit message (\"link-local IPs are added to the container interface\"); src/api.rs create_from_api read IPAMConfig but dropped LinkLocalIPs",
+  "title": "IPAMConfig.LinkLocalIPs dropped",
+  "contract": "The link-local addresses requested in EndpointsConfig.IPAMConfig.LinkLocalIPs are configured on the container interface; an invalid one fails the start naming it",
+  "status": "pbt",
+  "tests": [
+    "container_files::c10_prop_api_link_local_ips_are_configured"
+  ],
+  "examples": [],
+  "mutants": [
+    {
+      "name": "c10_api_drops_link_local",
+      "kind": "revert",
+      "test": "container_files::c10_prop_api_link_local_ips_are_configured",
+      "system": true,
+      "edits": [
+        {
+          "file": "src/api.rs",
+          "old": "                link_local: strs(&cfg[\"IPAMConfig\"][\"LinkLocalIPs\"]),",
+          "new": "                link_local: Vec::new(),"
+        }
+      ],
+      "note": "pre-fix create_from_api built the attachment from IPv4Address/IPv6Address only"
+    }
+  ],
+  "note": "The CLI --link-local-ip flag did not exist at 58c8163 (added later), so the bug is the API field; the property drives the API."
+}

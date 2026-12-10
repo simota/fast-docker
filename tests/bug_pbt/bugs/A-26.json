@@ -1,0 +1,66 @@
+{
+  "id": "A-26",
+  "commits": [
+    "08a175a"
+  ],
+  "source": "commit message and diff; docs/bug-pbt/inventory (verified against the commit's hunks)",
+  "title": "fields Docker removed in API 1.44 were still emitted",
+  "contract": "From API 1.44: no VirtualSize in image list, image inspect or df Images; no HairpinMode, LinkLocalIPv6Address, LinkLocalIPv6PrefixLen, SecondaryIPAddresses, SecondaryIPv6Addresses in container NetworkSettings; no top-level Arch in /info",
+  "status": "pbt",
+  "tests": [
+    "api::bug_pbt_g3::a26_prop_fields_removed_in_1_44_are_absent"
+  ],
+  "examples": [
+    "api::bug_pbt_g3::a26_example_no_virtual_size"
+  ],
+  "mutants": [
+    {
+      "name": "a26_image_list_virtual_size",
+      "kind": "revert",
+      "test": "api::bug_pbt_g3::a26_prop_fields_removed_in_1_44_are_absent",
+      "edits": [
+        {
+          "file": "src/api.rs",
+          "old": "        \"SharedSize\": -1,\n",
+          "new": "        \"SharedSize\": -1,\n        \"VirtualSize\": i.meta.size,\n"
+        }
+      ]
+    },
+    {
+      "name": "a26_image_inspect_virtual_size",
+      "kind": "revert",
+      "test": "api::bug_pbt_g3::a26_prop_fields_removed_in_1_44_are_absent",
+      "edits": [
+        {
+          "file": "src/inspect.rs",
+          "old": "        \"Size\": size,\n",
+          "new": "        \"Size\": size,\n        \"VirtualSize\": size,\n"
+        }
+      ]
+    },
+    {
+      "name": "a26_hairpin_mode",
+      "kind": "revert",
+      "test": "api::bug_pbt_g3::a26_prop_fields_removed_in_1_44_are_absent",
+      "edits": [
+        {
+          "file": "src/inspect.rs",
+          "old": "            \"Ports\": port_map(c),\n",
+          "new": "            \"Ports\": port_map(c),\n            \"HairpinMode\": false,\n            \"LinkLocalIPv6Address\": \"\",\n            \"LinkLocalIPv6PrefixLen\": 0,\n            \"SecondaryIPAddresses\": null,\n            \"SecondaryIPv6Addresses\": null,\n"
+        }
+      ]
+    },
+    {
+      "name": "a26_info_arch",
+      "kind": "revert",
+      "test": "api::bug_pbt_g3::a26_prop_fields_removed_in_1_44_are_absent",
+      "edits": [
+        {
+          "file": "src/cli.rs",
+          "old": "        \"Warnings\": [],\n        \"CDISpecDirs\": [],",
+          "new": "        \"Warnings\": [],\n        \"Arch\": std::env::consts::ARCH,\n        \"CDISpecDirs\": [],"
+        }
+      ]
+    }
+  ]
+}

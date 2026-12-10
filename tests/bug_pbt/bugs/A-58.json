@@ -1,0 +1,29 @@
+{
+ "id": "A-58",
+ "commits": [
+  "08a175a"
+ ],
+ "source": "commit 08a175a src/network.rs create; inventory marks it uncertain (listed as a feature, but it changes existing `network create` behaviour)",
+ "title": "Bridge networks were created lazily at first container start; network create neither created the bridge nor reported driver errors",
+ "contract": "network create succeeds exactly when the bridge interface exists afterwards; a failed create leaves no network metadata",
+ "status": "pbt",
+ "tests": [
+  "network::a58_prop_create_succeeds_iff_bridge_exists"
+ ],
+ "examples": [],
+ "mutants": [
+  {
+   "name": "a58_lazy_bridge",
+   "kind": "revert",
+   "test": "network::a58_prop_create_succeeds_iff_bridge_exists",
+   "system": true,
+   "edits": [
+    {
+     "file": "src/network.rs",
+     "old": "    let n = create_local(name, opts)?;\n    if n.driver == \"bridge\" {\n        if let Err(e) = ensure_bridge(&n) {\n            let _ = remove(&n.name);\n            return Err(e);\n        }\n    }\n    Ok(n)\n",
+     "new": "    create_local(name, opts)\n"
+    }
+   ]
+  }
+ ]
+}

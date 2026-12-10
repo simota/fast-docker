@@ -1,0 +1,32 @@
+{
+  "id": "F-13",
+  "commits": [
+    "63dd5bc"
+  ],
+  "source": "commit 63dd5bc and docs/store-consistency.md",
+  "title": "docker rm decided on the caller's snapshot: a container that became running was removed with its anonymous volume",
+  "contract": "A non-forced removal validates the latest running state under the lock before releasing any resource or volume (Docker refuses to rm a running container without -f)",
+  "status": "pbt",
+  "tests": [
+    "ops::bug_pbt_store::f13_prop_remove_rechecks_latest_state"
+  ],
+  "examples": [
+    "ops::bug_pbt_store::f13_example_became_running",
+    "ops::tests::removal_rechecks_latest_running_state_before_cleanup"
+  ],
+  "mutants": [
+    {
+      "name": "f13_no_recheck_under_lock",
+      "kind": "revert",
+      "test": "ops::bug_pbt_store::f13_prop_remove_rechecks_latest_state",
+      "edits": [
+        {
+          "file": "src/ops.rs",
+          "old": "        if current.running() || current.state.status == \"restarting\" {\n            bail!(\n                \"cannot remove container \\\"{}\\\": container is running: stop the container before removing or force remove\",\n                current.name\n            );\n        }\n",
+          "new": ""
+        }
+      ],
+      "note": "pre-fix remove_files had no check; ops::remove checked only the caller's handle"
+    }
+  ]
+}

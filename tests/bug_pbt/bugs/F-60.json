@@ -1,0 +1,33 @@
+{
+ "id": "F-60",
+ "commits": [
+  "b1b2a64"
+ ],
+ "introduced": "e03cbcf",
+ "source": "PR #8 review (P2); commit b1b2a64; docs/bug-pbt/inventory/F.md",
+ "title": "Conditions within one BuildKit prune filter expression were OR'ed instead of AND'ed",
+ "contract": "All conditions of one filter expression must hold (id prefix, type equality, description substring), also several on the same key",
+ "status": "pbt",
+ "tests": [
+  "buildkit::bug_pbt_g6a::f60_prop_conditions_in_one_expression_all_hold"
+ ],
+ "examples": [
+  "buildkit::bug_pbt_g6a::f60_example_two_descriptions",
+  "buildkit::prune_request_tests::conditions_in_one_expression_all_hold"
+ ],
+ "mutants": [
+  {
+   "name": "f60_conditions_ored",
+   "kind": "revert",
+   "test": "buildkit::bug_pbt_g6a::f60_prop_conditions_in_one_expression_all_hold",
+   "edits": [
+    {
+     "file": "src/buildkit.rs",
+     "old": "                    let k = k.trim();\n                    match k {\n                        \"until\" => {}\n                        // Conditions in one expression all hold: keep them\n                        // apart from `Filters`, whose values of a key are\n                        // alternatives.\n                        \"id\" | \"type\" | \"description\" => all_of.push((k.to_string(), val.trim().to_string())),\n                        _ => f.add(k, val.trim()),\n                    }\n",
+     "new": "                    if k != \"until\" {\n                        f.add(k.trim(), val.trim());\n                    }\n"
+    }
+   ]
+  }
+ ],
+ "note": "Only one expression per request is generated. Several `filter` strings in one PruneRequest are AND'ed by fdock; containerd's filters.ParseAll ORs them, which may be a residual difference, but buildx/moby send one comma-joined expression, so it is not asserted here."
+}

@@ -1,0 +1,30 @@
+{
+ "id": "A-46",
+ "commits": [
+  "08a175a"
+ ],
+ "source": "docs/bug-pbt/inventory/A.md; commit message 08a175a (differential testing against dockerd 29)",
+ "title": "volume rm -f of a missing volume failed",
+ "contract": "Removing a volume with force succeeds for a name that does not exist (ops and DELETE /volumes/{name}?force=1); without force it is `no such volume`",
+ "status": "pbt",
+ "tests": [
+  "filters::bug_pbt::store::a46_prop_force_remove_of_missing_volume_succeeds"
+ ],
+ "examples": [
+  "filters::bug_pbt::store::a46_example_force_remove_missing"
+ ],
+ "mutants": [
+  {
+   "name": "a46_force_missing_fails",
+   "kind": "revert",
+   "test": "filters::bug_pbt::store::a46_prop_force_remove_of_missing_volume_succeeds",
+   "edits": [
+    {
+     "file": "src/ops.rs",
+     "old": "            None if force => return Ok(()),\n",
+     "new": ""
+    }
+   ]
+  }
+ ]
+}
