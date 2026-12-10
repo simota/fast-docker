@@ -32,7 +32,7 @@ property-based test, and each test is shown to *detect* that bug.
 | `not-pbt` (reason in the record) | 1: F-43, see below |
 | Properties / example tests | 262 / 212 |
 | Mutants | 307 in total: 300 revert and 7 analog. 252 are unprivileged and 55 are system. |
-| Mutant verdicts on the final tree | see [`mutants-results.json`](mutants-results.json) and the summary below |
+| Mutant verdicts on the final tree | see [`mutants/`](mutants/) and the summary below |
 | `cargo test` (debug, all targets) | 543 passed, 0 failed, 20 ignored. The 20 are 18 "fails at HEAD" properties and 2 that were already ignored. |
 | System tests (`scripts/bug_pbt_system.sh`) | 75 in total. All pass except the "fails at HEAD" ones below. |
 | `cargo clippy --all-targets -- -D warnings` | clean |
