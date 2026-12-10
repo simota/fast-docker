@@ -3,7 +3,7 @@
  "commits": [
   "08a175a"
  ],
- "source": "commit 08a175a (differential testing against dockerd 29.10.1, tests/compat/diff.py); docs/bug-pbt/inventory/A.md",
+ "source": "commit 08a175a (differential testing against dockerd 29.10.1, tests/compat/diff.py)",
  "title": "BuildKit-session step labels were numbered per instruction instead of per filesystem step",
  "contract": "With a BuildKit session, step names are numbered per stage over filesystem steps only (RUN/COPY/ADD/WORKDIR, plus FROM of an image), labelled `[<stage> n/total]` when there are several stages (stage name or stage-<index>), the counter right-aligned to the width of total, with ARG/ENV references expanded",
  "status": "pbt",

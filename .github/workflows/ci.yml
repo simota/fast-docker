@@ -13,6 +13,8 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
+      - run: python3 scripts/check_refs.py
+      - run: python3 tests/bug_pbt/ledger.py
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
 

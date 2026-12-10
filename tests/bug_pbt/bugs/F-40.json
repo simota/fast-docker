@@ -3,7 +3,7 @@
  "commits": [
   "63dd5bc"
  ],
- "source": "commit 63dd5bc 'Preserve container metadata across concurrent writers'; docs/store-consistency.md; docs/bug-pbt/inventory/F.md",
+ "source": "commit 63dd5bc 'Preserve container metadata across concurrent writers'",
  "title": "The API mapped store read failures to 404/400 instead of 500",
  "contract": "Status is by error type: StoreReadError -> 500 whatever its text; only a lookup miss -> 404 ('No such container')",
  "status": "pbt",

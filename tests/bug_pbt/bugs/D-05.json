@@ -3,7 +3,7 @@
  "commits": [
   "4eee383"
  ],
- "source": "docs/bug-pbt/inventory/D.md; commit message 4eee383",
+ "source": "commit message 4eee383",
  "title": "Container filter keys health, publish, expose, is-task (and isolation) were silently ignored",
  "contract": "Each documented container filter key restricts the result by its predicate",
  "status": "pbt",

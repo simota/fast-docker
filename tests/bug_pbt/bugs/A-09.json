@@ -3,7 +3,7 @@
   "commits": [
     "08a175a"
   ],
-  "source": "commit message and diff; docs/bug-pbt/inventory (verified against the commit's hunks)",
+  "source": "commit message and diff",
   "title": "containers/json ignored size=1, and system df containers had no SizeRw/SizeRootFs",
   "contract": "GET /containers/json?size=1|true|True adds integer SizeRw and SizeRootFs (= SizeRw + image size) to every item, neither key otherwise; /system/df container entries always carry both",
   "status": "pbt",

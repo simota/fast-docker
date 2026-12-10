@@ -3,9 +3,9 @@
   "commits": [
     "63dd5bc"
   ],
-  "source": "commit 63dd5bc and docs/store-consistency.md",
+  "source": "commit 63dd5bc",
   "title": "an unreadable index bucket read as an empty bucket, so lookups, name-conflict checks and volume users missed real records",
-  "contract": "Only a missing index bucket is empty; other bucket read failures propagate, so an indexed query either fails or equals the full scan (acceptance conditions 3 and 5)",
+  "contract": "Only a missing index bucket is empty; other bucket read failures propagate, so an indexed query either fails or equals the full scan (store contract S3, S5)",
   "status": "pbt",
   "tests": [
     "container::bug_pbt_store::f16_prop_reads_fail_closed_under_faults"

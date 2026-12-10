@@ -3,7 +3,7 @@
  "commits": [
   "4eee383"
  ],
- "source": "docs/bug-pbt/inventory/D.md; commit message 4eee383",
+ "source": "commit message 4eee383",
  "title": "CLI filter keys and values were not normalized",
  "contract": "Like opts.ParseFlag: the key is trimmed and lowercased, the value trimmed",
  "status": "pbt",

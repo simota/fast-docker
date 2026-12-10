@@ -4,7 +4,7 @@
   "cef2b45"
  ],
  "introduced": "c5f901c",
- "source": "commit cef2b45 (regression of c5f901c); docs/bug-pbt/inventory/C.md",
+ "source": "commit cef2b45 (regression of c5f901c)",
  "title": "Provenance attestation attached unconditionally, ignoring --provenance",
  "contract": "A built image carries a provenance attestation iff provenance was requested (otherwise a plain OCI manifest); with mode=max the attestation's request.args records build args and labels when there are any, and never with mode=min",
  "status": "pbt",

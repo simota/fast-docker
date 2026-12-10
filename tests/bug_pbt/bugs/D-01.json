@@ -3,7 +3,7 @@
  "commits": [
   "a98ddec"
  ],
- "source": "docs/bug-pbt/inventory/D.md; commit message a98ddec",
+ "source": "commit message a98ddec",
  "title": "API container list treated several label filters as alternatives",
  "contract": "Every label filter value must hold (moby MatchKVList); values of other keys stay alternatives",
  "status": "pbt",

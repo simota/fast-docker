@@ -3,7 +3,7 @@
   "commits": [
     "63dd5bc"
   ],
-  "source": "docs/store-consistency.md (acceptance condition 5: read failures cannot authorize destructive decisions); hunks of 63dd5bc in src/cli.rs info_json, src/api.rs manifest_summaries, src/inspect.rs network (list_all/list_live().unwrap_or_default())",
+  "source": "store contract S5 in src/container.rs: read failures cannot authorize destructive decisions); hunks of 63dd5bc in src/cli.rs info_json, src/api.rs manifest_summaries, src/inspect.rs network (list_all/list_live().unwrap_or_default())",
   "title": "reporting paths hid container read errors (info counts, image manifest users, network inspect endpoints)",
   "contract": "Under any store read failure, docker info container counts, network inspect Containers and images --tree manifest users either fail or report exactly what the intact store reports, which matches the containers",
   "status": "pbt",

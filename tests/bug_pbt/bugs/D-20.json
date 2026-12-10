@@ -3,7 +3,7 @@
  "commits": [
   "4eee383"
  ],
- "source": "docs/bug-pbt/inventory/D.md; commit message 4eee383",
+ "source": "commit message 4eee383",
  "title": "API image prune left out Untagged entries in its report",
  "contract": "The image prune report has, per removed image, one Untagged entry per tag followed by its Deleted entry",
  "status": "pbt",

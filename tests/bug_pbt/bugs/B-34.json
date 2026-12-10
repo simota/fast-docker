@@ -3,7 +3,7 @@
   "commits": [
     "6288bf4"
   ],
-  "source": "docs/bug-pbt/inventory (G6b)",
+  "source": "fix commit(s) 6288bf4",
   "title": "Loading a Docker 29 archive with attestation manifests or partial platforms failed",
   "contract": "load accepts any Docker 29 archive (OCI indexes with attestations in any position and missing platforms) and registers exactly the present platforms of each multi-platform name",
   "status": "pbt",

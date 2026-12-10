@@ -3,7 +3,7 @@
   "commits": [
     "cef2b45"
   ],
-  "source": "docs/bug-pbt/inventory (G6b)",
+  "source": "fix commit(s) cef2b45",
   "title": "Push with no tag pushes only :latest instead of every local tag",
   "contract": "POST /images/{name}/push without a tag pushes every local tag of that repository and nothing of other repositories; with a tag, only that tag",
   "status": "pbt",

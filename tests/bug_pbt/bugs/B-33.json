@@ -3,7 +3,7 @@
   "commits": [
     "6288bf4"
   ],
-  "source": "docs/bug-pbt/inventory (G6b)",
+  "source": "fix commit(s) 6288bf4",
   "title": "push and save regenerated manifests, so digests differed from the source",
   "contract": "After a pull, push sends the original manifest (or index) bytes and save writes them, so digests equal the registry's",
   "status": "pbt",

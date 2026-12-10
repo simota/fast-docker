@@ -1,3 +1,21 @@
+//! Container store: `<root>/containers/<id>/{config.json,state.json}` plus the
+//! lookup indexes in [`index`]. CLI processes, Engine API threads and shims
+//! write it concurrently, without a daemon. Store contract (S1-S5), checked by
+//! `container::store_tests`, `container::lookup_tests`, `container::live_tests`
+//! and `bug_pbt::container_store`:
+//! - S1: concurrent independent config updates all survive; read-modify-write
+//!   happens under the container's stable lock, the one removal takes.
+//! - S2: a completed removal is final; an old handle cannot update or remove a
+//!   new incarnation of a reused ID; creating an existing ID fails.
+//! - S3: once writers quiesce, every indexed query equals a full scan.
+//! - S4: atomic file replacements never share a temporary file or publish
+//!   partial content; a failed one leaves the old file in place.
+//! - S5: only a missing record or index bucket means "absent"; any other read
+//!   or parse failure reaches the caller and never authorizes a destructive
+//!   decision (rm, prune, volume removal).
+//!
+//! This is process-level atomicity, not power-loss durability (no fsync).
+
 use crate::util;
 use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
@@ -824,15 +842,11 @@ fn crash_point(_: u32) -> Result<()> {
 ///   `a/<attr_key(..)>/<id>` every container by each of its labels k=v and
 ///                          by the name of each volume it mounts
 ///   `r/<id>`               every container whose state.json status is
-///                          "running" or "restarting"
-///   `v1`                   marker: all containers present when it was
-///                          written were indexed
-///   `r/<id>`               every container whose state.json status is
 ///                          `running` or `restarting`
+///   `v1`                   marker: all containers present when it was
+///                          written were indexed in `n` and `p`
 ///   `r1`                   marker: every such container present when it
 ///                          was written was indexed in `r`
-///   `a/<h>/<id>`           every container with label k=v or a mount of
-///                          named volume v (h = hash of kind, key, value)
 ///   `a1`                   marker: every container present when it was
 ///                          written was indexed in `a`
 ///

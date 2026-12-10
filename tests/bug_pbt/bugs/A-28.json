@@ -3,7 +3,7 @@
   "commits": [
     "08a175a"
   ],
-  "source": "commit message and diff; docs/bug-pbt/inventory (verified against the commit's hunks)",
+  "source": "commit message and diff",
   "title": "container inspect HostConfig lacked keys Docker always emits",
   "contract": "Container inspect HostConfig always contains every HostConfig/Resources key dockerd serialises without omitempty (ConsoleSize, CpuCount, CpuPercent, CpuRealtime*, DeviceCgroupRules, DeviceRequests, IOMaximum*, MemorySwappiness, OomKillDisable, Blkio* ...)",
   "status": "pbt",

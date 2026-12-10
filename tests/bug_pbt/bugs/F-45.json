@@ -3,7 +3,7 @@
   "commits": [
     "e03cbcf"
   ],
-  "source": "commit message and diff; docs/bug-pbt/inventory (verified against the commit's hunks)",
+  "source": "commit message and diff",
   "title": "ImageUsage.TotalSize counted shared layers once per image",
   "contract": "ImageUsage.TotalSize == LayersSize (each layer once) <= the sum of image sizes, and ImageUsage.Reclaimable <= TotalSize",
   "status": "pbt",

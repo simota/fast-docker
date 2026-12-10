@@ -3,7 +3,7 @@
   "commits": [
     "08a175a"
   ],
-  "source": "commit message and diff; docs/bug-pbt/inventory (verified against the commit's hunks)",
+  "source": "commit message and diff",
   "title": "endpoint Aliases included the short container ID and DNSNames omitted user aliases",
   "contract": "On a user-defined network Aliases is the user aliases (null when none) and DNSNames is [name] ++ aliases ++ [short id]; on the default bridge both are null",
   "status": "pbt",

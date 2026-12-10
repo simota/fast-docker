@@ -3,7 +3,7 @@
  "commits": [
   "08a175a"
  ],
- "source": "docs/bug-pbt/inventory/A.md; commit message 08a175a (differential testing against dockerd 29)",
+ "source": "commit message 08a175a (differential testing against dockerd 29)",
  "title": "GET /volumes ignored filters entirely",
  "contract": "GET /volumes returns exactly the volumes its filters (name, driver, label, dangling) select",
  "status": "pbt",

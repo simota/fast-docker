@@ -3,7 +3,7 @@
  "commits": [
   "4eee383"
  ],
- "source": "docs/bug-pbt/inventory/D.md; commit message 4eee383",
+ "source": "commit message 4eee383",
  "title": "Name filter had no exact-match fallback",
  "contract": "A name filter always matches the identical name (moby Args.Match tries ExactMatch first), also when the name is not a regexp of itself",
  "status": "pbt",

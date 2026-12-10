@@ -3,7 +3,7 @@
   "commits": [
     "e03cbcf"
   ],
-  "source": "docs/bug-pbt/inventory (G6b)",
+  "source": "fix commit(s) e03cbcf",
   "title": "docker export -o relative resolved inside the rootfs",
   "contract": "export -o REL of a stopped container writes the container's tar at cwd/REL",
   "status": "pbt",

@@ -3,7 +3,7 @@
   "commits": [
     "6288bf4"
   ],
-  "source": "docs/bug-pbt/inventory (G6b)",
+  "source": "fix commit(s) 6288bf4",
   "title": "Registry login to a refused port gave ureq's message instead of Docker's",
   "contract": "login to a closed port fails with exactly 'Get \"http(s)://HOST/v2/\": dial tcp HOST: connect: connection refused'",
   "status": "pbt",

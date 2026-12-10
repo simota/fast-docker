@@ -1,6 +1,6 @@
 //! Property test for the shim's dynamic port publication (tests/bug_pbt/bugs/F-05.json).
 //! Runs in a child process with its own FDOCK_ROOT. Contract
-//! (docs/store-consistency.md, acceptance condition 1): the shim's port
+//! (S1 in src/container.rs): the shim's port
 //! write, made from the snapshot it loaded at startup, must not revert any
 //! rename or update committed in the meantime.
 

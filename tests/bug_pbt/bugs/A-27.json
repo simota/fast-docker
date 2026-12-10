@@ -3,7 +3,7 @@
   "commits": [
     "08a175a"
   ],
-  "source": "commit message and diff; docs/bug-pbt/inventory (verified against the commit's hunks)",
+  "source": "commit message and diff",
   "title": "container inspect emitted null/empty values for omitempty fields",
   "contract": "Container inspect: Config.ExposedPorts, Config.StopSignal, Config.StopTimeout, HostConfig.Sysctls and HostConfig.Tmpfs are present exactly when set (non-empty / non-nil), HostConfig.Init only when true, and Config has no OnBuild",
   "status": "pbt",

@@ -1,8 +1,8 @@
 //! Property tests for past container-store consistency bugs
 //! (tests/bug_pbt/bugs/F-06..F-10, F-16..F-23, E-02, E-03).
 //!
-//! Expected values come from small reference models of the store contract in
-//! docs/store-consistency.md (acceptance conditions 1-5: every successful
+//! Expected values come from small reference models of the store contract
+//! (S1-S5 in src/container.rs: every successful
 //! update survives, removal is final per incarnation, duplicate create is
 //! rejected, indexes agree with a full scan, read failures are never
 //! answered as absence or defaults), or from metamorphic relations (indexed

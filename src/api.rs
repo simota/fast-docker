@@ -2511,7 +2511,7 @@ fn df_usage(df: &mut Value) {
 }
 
 // This driver keeps the benchmark on the production HTTP/logging path in
-// environments where main's rootless/container setup cannot be run. It is never
+// environments where the rootless/container setup cannot be run. It is never
 // compiled into the fdock binary and never starts without an explicit socket.
 #[cfg(test)]
 mod log_benchmark {

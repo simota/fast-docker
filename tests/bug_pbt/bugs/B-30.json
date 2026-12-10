@@ -3,7 +3,7 @@
   "commits": [
     "6288bf4"
   ],
-  "source": "docs/bug-pbt/inventory (G6b)",
+  "source": "fix commit(s) 6288bf4",
   "title": "Image ID shown was the config digest instead of Docker 29's top descriptor digest",
   "contract": "For any container, ps ImageID, container inspect Image and the images list Id of its image agree; for pulled images it is the registry top descriptor digest",
   "status": "pbt",

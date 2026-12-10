@@ -3,9 +3,9 @@
   "commits": [
     "63dd5bc"
   ],
-  "source": "commit 63dd5bc and docs/store-consistency.md",
+  "source": "commit 63dd5bc",
   "title": "creating an existing ID silently replaced the committed record",
-  "contract": "Explicit creation is exclusive: create on an ID with a committed config fails and leaves its bytes unchanged; of concurrent creates exactly one succeeds (acceptance condition 2)",
+  "contract": "Explicit creation is exclusive: create on an ID with a committed config fails and leaves its bytes unchanged; of concurrent creates exactly one succeeds (store contract S2)",
   "status": "pbt",
   "tests": [
     "container::bug_pbt_store::f06_prop_store_ops_are_serializable_per_incarnation"

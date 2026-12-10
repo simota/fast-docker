@@ -3,7 +3,7 @@
   "commits": [
     "58c8163"
   ],
-  "source": "commit message and diff; docs/bug-pbt/inventory (verified against the commit's hunks)",
+  "source": "commit message and diff",
   "title": "healthcheck StartInterval was dropped on create, merge and inspect",
   "contract": "HealthConfig JSON round-trips every field including StartInterval, and the user-over-image merge keeps the user's positive value else the image's, for all five durations",
   "status": "pbt",

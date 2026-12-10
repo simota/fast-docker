@@ -3,7 +3,7 @@
   "commits": [
     "63dd5bc"
   ],
-  "source": "commit 63dd5bc and docs/store-consistency.md",
+  "source": "commit 63dd5bc",
   "title": "a record whose config ID differed from its directory was accepted by the scan and dropped by indexed queries (volume looked unused)",
   "contract": "A container directory is named after its ID; a mismatching record is a read failure in every query, never a silent answer",
   "status": "pbt",

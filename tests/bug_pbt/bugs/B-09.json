@@ -3,7 +3,7 @@
   "commits": [
     "e725be6"
   ],
-  "source": "commit message and diff; docs/bug-pbt/inventory (verified against the commit's hunks)",
+  "source": "commit message and diff",
   "title": "HostConfig.OomScoreAdj was ignored on create and inspect always reported 0",
   "contract": "HostConfig.OomScoreAdj accepted by POST /containers/create (any value in [-1000, 1000]; 0 when absent) is what container inspect reports",
   "status": "pbt",

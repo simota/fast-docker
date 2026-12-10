@@ -3,7 +3,7 @@
  "commits": [
   "4eee383"
  ],
- "source": "docs/bug-pbt/inventory/D.md; commit message 4eee383",
+ "source": "commit message 4eee383",
  "title": "Events: several label filters were treated as alternatives (CLI and API)",
  "contract": "Event filters need every label value; other keys' values stay alternatives",
  "status": "pbt",

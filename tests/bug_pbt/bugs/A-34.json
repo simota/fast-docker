@@ -3,7 +3,7 @@
   "commits": [
     "08a175a"
   ],
-  "source": "commit message and diff; docs/bug-pbt/inventory (verified against the commit's hunks)",
+  "source": "commit message and diff",
   "title": "info lacked keys Docker always reports",
   "contract": "GET /info contains Docker's non-omitempty system.Info keys (CDISpecDirs, GenericResources, HttpProxy, HttpsProxy, NoProxy, ContainerdCommit, RuncCommit, InitCommit, ...) at every supported API version",
   "status": "pbt",

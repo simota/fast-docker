@@ -3,9 +3,9 @@
   "commits": [
     "63dd5bc"
   ],
-  "source": "commit 63dd5bc and docs/store-consistency.md",
+  "source": "commit 63dd5bc",
   "title": "a corrupt or unreadable state.json loaded as the default (created) state",
-  "contract": "Only a missing optional state file means absence; malformed or unreadable state is reported, never answered as 'created' (acceptance condition 5)",
+  "contract": "Only a missing optional state file means absence; malformed or unreadable state is reported, never answered as 'created' (store contract S5)",
   "status": "pbt",
   "tests": [
     "container::bug_pbt_store::f16_prop_reads_fail_closed_under_faults"

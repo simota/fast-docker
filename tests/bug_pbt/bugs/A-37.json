@@ -3,7 +3,7 @@
  "commits": [
   "08a175a"
  ],
- "source": "commit message of 08a175a (differences found against dockerd 29.10.1 by tests/compat/diff.py); docs/bug-pbt/inventory/A.md",
+ "source": "commit message of 08a175a (differences found against dockerd 29.10.1 by tests/compat/diff.py)",
  "title": "Rename conflict message lacked Docker's prefix and the holder's ID",
  "contract": "Renaming to a name in use fails with 'Error when allocating new name: Conflict. The container name \"/<n>\" is already in use by container \"<holder id>\". You have to remove (or rename) that container to be able to reuse that name.'",
  "status": "pbt",

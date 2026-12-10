@@ -3,7 +3,7 @@
  "commits": [
   "ae1e044"
  ],
- "source": "commit ae1e044 'Validate create requests the same way for run/create and the API'; docs/bug-pbt/inventory/D.md",
+ "source": "commit ae1e044 'Validate create requests the same way for run/create and the API'",
  "title": "API create checked image existence before the settings checks (404 instead of 400)",
  "contract": "A create request with an invalid setting is 400 with the same message whether or not its image exists (moby verifyContainerSettings runs before image lookup)",
  "status": "pbt",

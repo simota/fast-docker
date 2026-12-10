@@ -4,7 +4,7 @@
   "b1b2a64"
  ],
  "introduced": "e03cbcf",
- "source": "PR #8 review (P2, build.rs:789); commit b1b2a64; docs/bug-pbt/inventory/F.md",
+ "source": "PR #8 review (P2, build.rs:789); commit b1b2a64",
  "title": "A build cache hit did not refresh LastUsedAt, so age and keep-storage pruning evicted hot records",
  "contract": "Every cache hit makes the record's LastUsedAt recent: after any build, exactly that build's step records are recent and pruning until the build's start keeps all of them",
  "status": "pbt",

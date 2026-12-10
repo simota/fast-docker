@@ -3,7 +3,7 @@
  "commits": [
   "08a175a"
  ],
- "source": "commit 08a175a (differential testing against dockerd 29.10.1, tests/compat/diff.py); docs/bug-pbt/inventory/A.md",
+ "source": "commit 08a175a (differential testing against dockerd 29.10.1, tests/compat/diff.py)",
  "title": "Message for a missing COPY source was not BuildKit's",
  "contract": "A missing or .dockerignore'd non-wildcard COPY source fails with `failed to compute cache key: failed to calculate checksum of ref R::R: \"/<path>\": not found` (path cleaned of ./, leading and trailing /); present sources build",
  "status": "pbt",

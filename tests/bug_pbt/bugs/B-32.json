@@ -3,7 +3,7 @@
   "commits": [
     "6288bf4"
   ],
-  "source": "docs/bug-pbt/inventory (G6b)",
+  "source": "fix commit(s) 6288bf4",
   "title": "Image Descriptor carried synthesized annotations",
   "contract": "An image's Descriptor has annotations only when the stored descriptor does: pulled images show exactly {mediaType, digest, size} in inspect and list; loaded names show exactly their index.json entry",
   "status": "pbt",

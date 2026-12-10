@@ -3,7 +3,7 @@
  "commits": [
   "4eee383"
  ],
- "source": "docs/bug-pbt/inventory/D.md; commit message 4eee383",
+ "source": "commit message 4eee383",
  "title": "A malformed filters query parameter was treated as no filters",
  "contract": "from_query is Ok exactly for a JSON object of string lists (or legacy {v:true} maps); invalid JSON and non-list values fail with InvalidParameter",
  "status": "pbt",

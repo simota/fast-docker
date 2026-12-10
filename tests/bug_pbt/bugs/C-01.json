@@ -3,7 +3,7 @@
  "commits": [
   "c5f901c"
  ],
- "source": "commit c5f901c; docs/bug-pbt/inventory/C.md",
+ "source": "commit c5f901c",
  "title": "FROM step never reported CACHED and had no resolve line in BuildKit progress",
  "contract": "After the FROM vertex of an image base comes `resolve <ref>@<digest>` iff the image has a repo digest, then CACHED unless the stage's first filesystem step is WORKDIR",
  "status": "pbt",

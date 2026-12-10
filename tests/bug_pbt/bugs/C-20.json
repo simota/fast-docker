@@ -3,7 +3,7 @@
   "commits": [
     "cef2b45"
   ],
-  "source": "docs/bug-pbt/inventory (G6b)",
+  "source": "fix commit(s) cef2b45",
   "title": "Partly-present multi-platform index pushed as a regenerated full index; no fallback notice",
   "contract": "Pushing a name loaded from an index of which only some platforms are local pushes the host platform's manifest (not an index) with a manifestPushedInsteadOfIndex notice naming the original index and the selected manifest",
   "status": "pbt",

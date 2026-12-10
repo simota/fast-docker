@@ -3,7 +3,7 @@
  "commits": [
   "6288bf4"
  ],
- "source": "docs/bug-pbt/inventory/B.md; commit 6288bf4",
+ "source": "commit 6288bf4",
  "title": "Container list filters before/since were silently ignored (CLI ps and API)",
  "contract": "before=r selects containers created strictly before r, since=r strictly after; with those created at r's time they partition the list",
  "status": "pbt",

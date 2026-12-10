@@ -3,7 +3,7 @@
  "commits": [
   "08a175a"
  ],
- "source": "commit message of 08a175a (differences found against dockerd 29.10.1 by tests/compat/diff.py); docs/bug-pbt/inventory/A.md",
+ "source": "commit message of 08a175a (differences found against dockerd 29.10.1 by tests/compat/diff.py)",
  "title": "Connections were closed without announcing Connection: close (EPIPE for pooling clients)",
  "contract": "A response after which the server closes carries Connection: close (RFC 9112 9.6); any other response leaves the connection usable for the next request",
  "status": "pbt",

@@ -3,7 +3,7 @@
  "commits": [
   "4eee383"
  ],
- "source": "docs/bug-pbt/inventory/D.md; commit message 4eee383",
+ "source": "commit message 4eee383",
  "title": "Invalid filter values were silently accepted instead of rejected",
  "contract": "Values of enumerated/boolean keys (status, health, exited, is-task, dangling, network type) are validated; compile succeeds exactly for domain members",
  "status": "pbt",

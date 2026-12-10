@@ -3,7 +3,7 @@
   "commits": [
     "08a175a"
   ],
-  "source": "commit message and diff; docs/bug-pbt/inventory (verified against the commit's hunks)",
+  "source": "commit message and diff",
   "title": "storage driver reported as overlay2 with host paths",
   "contract": "(none violated) Driver/GraphDriver naming is a property of the daemon's storage configuration",
   "status": "not-a-bug",

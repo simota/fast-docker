@@ -3,9 +3,9 @@
   "commits": [
     "63dd5bc"
   ],
-  "source": "commit 63dd5bc and docs/store-consistency.md",
+  "source": "commit 63dd5bc",
   "title": "a removed container was resurrected by a late config writer; removal was not serialized with writers",
-  "contract": "Completed deletion is not undone by an old config writer: once removal returned Ok, the record, its directory and index entries never reappear (acceptance condition 2)",
+  "contract": "Completed deletion is not undone by an old config writer: once removal returned Ok, the record, its directory and index entries never reappear (store contract S2)",
   "status": "pbt",
   "tests": [
     "container::bug_pbt_store::f06_prop_store_ops_are_serializable_per_incarnation"

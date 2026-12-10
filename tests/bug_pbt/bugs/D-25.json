@@ -3,7 +3,7 @@
  "commits": [
   "ae1e044"
  ],
- "source": "commit ae1e044 'Validate create requests the same way for run/create and the API'; docs/bug-pbt/inventory/D.md",
+ "source": "commit ae1e044 'Validate create requests the same way for run/create and the API'",
  "title": "API AutoRemove with a restart policy returned 409 (inferred from the word 'conflict') instead of 400",
  "contract": "Every daemon-side create validation failure is InvalidParameter -> 400, whatever its wording",
  "status": "pbt",

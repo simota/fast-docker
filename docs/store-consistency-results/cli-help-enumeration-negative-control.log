@@ -1,1 +1,0 @@
-Cannot enumerate help for fdock: exit 1: Error: rootless mode needs newuidmap (package uidmap): No such file or directory (os error 2)

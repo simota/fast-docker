@@ -3,7 +3,7 @@
  "commits": [
   "4eee383"
  ],
- "source": "docs/bug-pbt/inventory/D.md; commit message 4eee383",
+ "source": "commit message 4eee383",
  "title": "CLI ps combined several values of one key with AND",
  "contract": "Values of one filter key are alternatives (moby filters.Args), for the CLI form as for the API form",
  "status": "pbt",

@@ -598,8 +598,8 @@ pub fn commit(name: &str, repo: Option<&str>, author: Option<String>, message: O
     apply_changes(&mut cfg, changes)?;
     // Best effort, as in moby: a container that cannot be frozen (rootless
     // mode without a delegated cgroup subtree, or one whose tasks do not stop
-    // in time) is copied while it runs, with a warning, as before pausing
-    // existed; the size-checked archive still keeps the layer well-formed.
+    // in time) is copied while it runs, with a warning; the size-checked
+    // archive still keeps the layer well-formed.
     let mut paused_here = false;
     if pause && c.running() && !c.state.paused {
         match crate::ops::pause(&c, true) {

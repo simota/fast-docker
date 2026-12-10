@@ -3,7 +3,7 @@
   "commits": [
     "c5f901c"
   ],
-  "source": "docs/bug-pbt/inventory (G6b)",
+  "source": "fix commit(s) c5f901c",
   "title": "Loading a nested-index archive does not store the nested index and selected manifest blobs",
   "contract": "After load, every descriptor recorded for a loaded name (image meta and repositories.json descriptors/indexes) points at a blob present in the store",
   "status": "pbt",

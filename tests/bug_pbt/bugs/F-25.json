@@ -3,7 +3,7 @@
   "commits": [
     "63dd5bc"
   ],
-  "source": "docs/store-consistency.md (acceptance condition 5: read failures cannot authorize destructive decisions); hunks of 63dd5bc in src/ops.rs (volumes_in_use, volume_in_use, remove_volume, prune_volumes)",
+  "source": "store contract S5 in src/container.rs: read failures cannot authorize destructive decisions); hunks of 63dd5bc in src/ops.rs (volumes_in_use, volume_in_use, remove_volume, prune_volumes)",
   "title": "volume rm (no force) and volume prune treated a failed container read as 'volume unused' and deleted in-use volumes",
   "contract": "Under any store read failure, volume rm either fails leaving the store unchanged or behaves as without the fault; volume prune never removes a volume the fault-free store keeps; fault-free: a volume is in use iff a container mounts it",
   "status": "pbt",

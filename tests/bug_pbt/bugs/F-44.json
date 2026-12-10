@@ -3,7 +3,7 @@
   "commits": [
     "63dd5bc"
   ],
-  "source": "docs/store-consistency.md (read failures cannot authorize destructive decisions; cleanup keeps identity); hunk of 63dd5bc in src/managed.rs (enable)",
+  "source": "(read failures cannot authorize destructive decisions; cleanup keeps identity); hunk of 63dd5bc in src/managed.rs (enable)",
   "title": "plugin enable timeout cleanup reloaded the plugin container by ID, so a read error replaced the timeout error",
   "contract": "Whatever happens to the plugin container's record while enable waits, a timed-out enable fails with the timeout error, and its cleanup acts on the container enable created",
   "status": "pbt",

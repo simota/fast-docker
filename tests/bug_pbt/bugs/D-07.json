@@ -3,7 +3,7 @@
  "commits": [
   "4eee383"
  ],
- "source": "docs/bug-pbt/inventory/D.md; commit message 4eee383",
+ "source": "commit message 4eee383",
  "title": "API prune endpoints ignored unknown filter keys, so prunes were broader than requested",
  "contract": "Prune filters accept label, label!, until (+dangling for images) and reject every other key before anything is listed",
  "status": "pbt",

@@ -3,7 +3,7 @@
   "commits": [
     "08a175a"
   ],
-  "source": "commit message and diff; docs/bug-pbt/inventory (verified against the commit's hunks)",
+  "source": "commit message and diff",
   "title": "SizeRw counted apparent bytes, double-counted hardlinks and included init files",
   "contract": "SizeRw is the disk usage of the container's writable layer (allocated blocks, each inode once, the root directory included, as du counts it), excluding fdock's init-layer files and the /etc that only holds them; adding a hardlink of an existing file does not change it",
   "status": "pbt",

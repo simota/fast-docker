@@ -3,7 +3,7 @@
   "commits": [
     "63dd5bc"
   ],
-  "source": "commit 63dd5bc and docs/store-consistency.md",
+  "source": "commit 63dd5bc",
   "title": "a failed start with auto-remove reloaded the record by ID and removed a replacement container and its anonymous volume",
   "contract": "Cleanup after a failed start acts only on the incarnation that was started; another incarnation's record and volume data are untouched",
   "status": "pbt",

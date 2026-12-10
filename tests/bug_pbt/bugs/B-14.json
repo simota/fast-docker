@@ -3,7 +3,7 @@
  "commits": [
   "e725be6"
  ],
- "source": "commit e725be6 'Match Docker on DNS options, stop events, oom score and container init files'; docs/bug-pbt/inventory/B.md",
+ "source": "commit e725be6 'Match Docker on DNS options, stop events, oom score and container init files'",
  "title": "rename to the current name or to an invalid name returned the wrong errors",
  "contract": "rename to the own name (with or without '/') -> 'Renaming a container with the same name as its current name'; invalid name -> 'Error when allocating new name: invalid container name (...)'",
  "status": "pbt",

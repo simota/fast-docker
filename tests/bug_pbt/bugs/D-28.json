@@ -3,7 +3,7 @@
  "commits": [
   "ae1e044"
  ],
- "source": "commit ae1e044 'Validate create requests the same way for run/create and the API'; docs/bug-pbt/inventory/D.md",
+ "source": "commit ae1e044 'Validate create requests the same way for run/create and the API'",
  "title": "`--pull never` with a missing image named it raw ('nosuch') while the API said 'nosuch:latest'",
  "contract": "CLI (ensure_image, pull never) and API create name a missing image identically, in Docker's familiar form",
  "status": "pbt",

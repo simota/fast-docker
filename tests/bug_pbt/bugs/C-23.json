@@ -3,7 +3,7 @@
   "commits": [
     "65b7267"
   ],
-  "source": "docs/bug-pbt/inventory (G6b)",
+  "source": "fix commit(s) 65b7267",
   "title": "containerd.io/distribution.source.* annotation ignored on load (RepoDigests lost)",
   "contract": "After load, each loaded image's RepoDigests are exactly familiar(registry/repo)@entry-digest for every distribution.source annotation of its index.json entries",
   "status": "pbt",

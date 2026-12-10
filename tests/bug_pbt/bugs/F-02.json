@@ -3,9 +3,9 @@
   "commits": [
     "63dd5bc"
   ],
-  "source": "commit 63dd5bc and docs/store-consistency.md",
+  "source": "commit 63dd5bc",
   "title": "docker rename wrote back the caller's stale snapshot, reverting concurrent changes",
-  "contract": "A rename changes only the name of the latest record; it never reverts independent fields (acceptance condition 1)",
+  "contract": "A rename changes only the name of the latest record; it never reverts independent fields (store contract S1)",
   "status": "pbt",
   "tests": [
     "ops::bug_pbt_store::f01_prop_update_and_rename_keep_every_successful_change"

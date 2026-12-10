@@ -3,7 +3,7 @@
  "commits": [
   "4eee383"
  ],
- "source": "docs/bug-pbt/inventory/D.md; commit message 4eee383",
+ "source": "commit message 4eee383",
  "title": "API /volumes treated several label filters as alternatives; an empty value list excluded everything",
  "contract": "GET /volumes needs every label value; a key with an empty value list adds no constraint",
  "status": "pbt",

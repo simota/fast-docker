@@ -3,7 +3,7 @@
  "commits": [
   "08a175a"
  ],
- "source": "commit 08a175a (differential testing against dockerd 29.10.1, tests/compat/diff.py); docs/bug-pbt/inventory/A.md",
+ "source": "commit 08a175a (differential testing against dockerd 29.10.1, tests/compat/diff.py)",
  "title": "COPY --parents and --exclude were accepted by the flag parser but silently ignored",
  "contract": "COPY --parents keeps each source's context path below the destination; --exclude drops every path below a directory source that a pattern matches (the path or a parent, relative to the source)",
  "status": "pbt",

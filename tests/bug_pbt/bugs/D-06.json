@@ -3,7 +3,7 @@
  "commits": [
   "4eee383"
  ],
- "source": "docs/bug-pbt/inventory/D.md; commit message 4eee383",
+ "source": "commit message 4eee383",
  "title": "Unknown filter keys were silently ignored on every list command and endpoint",
  "contract": "A key a resource does not support fails with `invalid filter '<key>'` (InvalidParameter, 400); documented keys are accepted",
  "status": "pbt",

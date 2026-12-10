@@ -3,7 +3,7 @@
  "commits": [
   "4eee383"
  ],
- "source": "docs/bug-pbt/inventory/D.md; commit message 4eee383",
+ "source": "commit message 4eee383",
  "title": "API exited=N matched containers that had not exited",
  "contract": "exited=N selects only containers in status exited whose exit code is N",
  "status": "pbt",

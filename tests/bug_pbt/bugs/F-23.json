@@ -3,9 +3,9 @@
   "commits": [
     "63dd5bc"
   ],
-  "source": "commit 63dd5bc and docs/store-consistency.md",
+  "source": "commit 63dd5bc",
   "title": "equal creation timestamps were ordered by directory iteration, differently in indexes and in the full scan",
-  "contract": "With timestamp ties, indexed lookups/listings equal the full scan and do not depend on write order (acceptance condition 3)",
+  "contract": "With timestamp ties, indexed lookups/listings equal the full scan and do not depend on write order (store contract S3)",
   "status": "pbt",
   "tests": [
     "container::bug_pbt_store::f23_prop_ties_order_index_like_scan"

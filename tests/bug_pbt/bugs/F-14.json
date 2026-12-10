@@ -3,9 +3,9 @@
   "commits": [
     "63dd5bc"
   ],
-  "source": "commit 63dd5bc and docs/store-consistency.md",
+  "source": "commit 63dd5bc",
   "title": "write_atomic used one temporary path per process and stem (`<stem>.tmp<pid>`, truncated on open): concurrent writers shared it",
-  "contract": "Concurrent atomic replacements in one process never share a temporary file or publish partial content (acceptance condition 4)",
+  "contract": "Concurrent atomic replacements in one process never share a temporary file or publish partial content (store contract S4)",
   "status": "pbt",
   "tests": [
     "util::bug_pbt_atomic::f14_prop_concurrent_replacements_are_isolated"

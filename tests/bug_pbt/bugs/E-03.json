@@ -4,7 +4,7 @@
     "63dd5bc"
   ],
   "introduced": "e19f0cd",
-  "source": "docs/bug-pbt/inventory/E.md; fixed in 63dd5bc (sort_containers/precedes)",
+  "source": "fixed in 63dd5bc (sort_containers/precedes)",
   "title": "find/name_holder kept the first-seen container on a timestamp tie, so the indexed lookup could choose another container than the scan",
   "contract": "On a timestamp tie, find_in and name_holder_in choose the same container as the full scan (I3)",
   "status": "pbt",

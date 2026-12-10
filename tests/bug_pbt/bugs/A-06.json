@@ -3,7 +3,7 @@
  "commits": [
   "08a175a"
  ],
- "source": "docs/bug-pbt/inventory/A.md; commit message 08a175a (differential testing against dockerd 29)",
+ "source": "commit message 08a175a (differential testing against dockerd 29)",
  "title": "Prune endpoints ignored filters and deleted objects that should have been kept",
  "contract": "Container/volume/image prune remove exactly the unused objects the filters select (label, label!, until; volumes: all; images: dangling=false)",
  "status": "pbt",

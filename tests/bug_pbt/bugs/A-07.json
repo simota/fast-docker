@@ -3,7 +3,7 @@
  "commits": [
   "08a175a"
  ],
- "source": "docs/bug-pbt/inventory/A.md; commit message 08a175a (differential testing against dockerd 29)",
+ "source": "commit message 08a175a (differential testing against dockerd 29)",
  "title": "name filters used substring matching instead of a regular expression",
  "contract": "name is a Go-style regexp match (containers: against the name with or without the leading /), with exact match first",
  "status": "pbt",

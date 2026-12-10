@@ -3,7 +3,7 @@
   "commits": [
     "e9ee864"
   ],
-  "source": "commit message and diff; docs/bug-pbt/inventory (verified against the commit's hunks)",
+  "source": "commit message and diff",
   "title": "df usage summaries emitted zero Reclaimable and lacked ActiveCount for containers/volumes",
   "contract": "Each *Usage of GET /system/df (API >= 1.52) is {} without items, else Items, TotalCount, TotalSize, with ActiveCount (running/paused/restarting containers, volumes with RefCount > 0, images with containers) and Reclaimable present exactly when non-zero",
   "status": "pbt",

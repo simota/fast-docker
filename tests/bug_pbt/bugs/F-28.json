@@ -3,7 +3,7 @@
   "commits": [
     "63dd5bc"
   ],
-  "source": "docs/store-consistency.md (acceptance condition 5: read failures cannot authorize destructive decisions); hunks of 63dd5bc in src/image.rs (untag/delete used load_repos = read_json(..).unwrap_or_default())",
+  "source": "store contract S5 in src/container.rs: read failures cannot authorize destructive decisions); hunks of 63dd5bc in src/image.rs (untag/delete used load_repos = read_json(..).unwrap_or_default())",
   "title": "image untag/delete rebuilt repositories.json from an empty map when it was unreadable, losing every tag",
   "contract": "With a corrupt or unreadable repositories.json, untag/delete fail with no event and the store unchanged; on an intact store they remove exactly the images no tag, variant or container references",
   "status": "pbt",

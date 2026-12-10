@@ -3,7 +3,7 @@
   "commits": [
     "65b7267"
   ],
-  "source": "docs/bug-pbt/inventory (G6b)",
+  "source": "fix commit(s) 65b7267",
   "title": "Multi-platform load keeps only the default platform's original manifest",
   "contract": "After load of a multi-platform index, saving any present non-default platform writes its original manifest, config and layer blobs byte-for-byte",
   "status": "pbt",

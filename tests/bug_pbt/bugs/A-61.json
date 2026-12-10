@@ -3,7 +3,7 @@
  "commits": [
   "08a175a"
  ],
- "source": "docs/bug-pbt/inventory/A.md; commit message 08a175a (differential testing against dockerd 29)",
+ "source": "commit message 08a175a (differential testing against dockerd 29)",
  "title": "Local-driver volume options type/device/o were stored but ignored",
  "contract": "A local volume created with type/device/o mounts the device: the container sees and writes the device's files (ro refuses writes) and volume rm keeps them",
  "status": "pbt",

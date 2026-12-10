@@ -3,7 +3,7 @@
  "commits": [
   "08a175a"
  ],
- "source": "docs/bug-pbt/inventory/A.md; commit message 08a175a (differential testing against dockerd 29)",
+ "source": "commit message 08a175a (differential testing against dockerd 29)",
  "title": "Image list with a reference filter returned all tags of the matched images",
  "contract": "With reference filters, GET /images/json lists images with a matching tag and narrows RepoTags to the matching tags",
  "status": "pbt",
