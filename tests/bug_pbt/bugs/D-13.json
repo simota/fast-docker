@@ -3,7 +3,7 @@
  "commits": [
   "4eee383"
  ],
- "source": "docs/bug-pbt/inventory/D.md; commit message 4eee383",
+ "source": "commit message 4eee383",
  "title": "A before/since reference that cannot be resolved returned an empty list instead of an error",
  "contract": "If any before/since reference does not resolve, the container/image filter fails with the lookup error; otherwise every reference applies",
  "status": "pbt",

@@ -3,7 +3,7 @@
   "commits": [
     "e9ee864"
   ],
-  "source": "commit message and diff; docs/bug-pbt/inventory (verified against the commit's hunks)",
+  "source": "commit message and diff",
   "title": "container changes unsorted and serialised with Kind before Path",
   "contract": "GET /containers/{id}/changes lists every path of the writable layer once, sorted bytewise by Path, each as {\"Path\":..,\"Kind\":..} with Path first (Kind 0 when a lower layer has the path, else 1)",
   "status": "pbt",

@@ -3,7 +3,7 @@
  "commits": [
   "63dd5bc"
  ],
- "source": "commit 63dd5bc 'Preserve container metadata across concurrent writers'; docs/store-consistency.md; docs/bug-pbt/inventory/F.md",
+ "source": "commit 63dd5bc 'Preserve container metadata across concurrent writers'",
  "title": "`inspect NAME` fell back to other object kinds on container store errors",
  "contract": "inspect falls through to image/network/volume only on ContainerLookupError; an unreadable container record is an error (exit 1)",
  "status": "pbt",

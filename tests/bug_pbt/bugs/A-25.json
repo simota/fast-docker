@@ -3,7 +3,7 @@
  "commits": [
   "08a175a"
  ],
- "source": "commit message of 08a175a (differences found against dockerd 29.10.1 by tests/compat/diff.py); docs/bug-pbt/inventory/A.md",
+ "source": "commit message of 08a175a (differences found against dockerd 29.10.1 by tests/compat/diff.py)",
  "title": "404 body was 'page not found: METHOD path' instead of Docker's 'page not found'",
  "contract": "Every unknown route (main, image, plugin and swarm routers) answers 404 {\"message\":\"page not found\"}",
  "status": "pbt",

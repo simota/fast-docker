@@ -347,7 +347,8 @@ fn descriptor_exhausted(error: &io::Error) -> bool {
 
 // Reserve before opening snapshots so concurrent history requests do not use
 // the entire process descriptor table and interfere with unrelated API work.
-// Low-limit requests retain the old buffering behavior instead of dropping logs.
+// Without a reservation a request falls back to `read_buffered` instead of
+// dropping logs.
 static SNAPSHOT_HANDLES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 struct SnapshotReservation(usize);
@@ -433,13 +434,13 @@ fn read_opening(
     let mut old_lines = 0;
     let mut had_old_lines = false;
     for p in old {
-        // As before, an unreadable or invalid-UTF-8 rotation is skipped in its
+        // An unreadable or invalid-UTF-8 rotation is skipped in its
         // entirety. Validate it before any records can reach the consumer.
         let file = match fs::File::open(&p) {
             Ok(file) => file,
             Err(e) if descriptor_exhausted(&e) => {
                 // No payload has been emitted. Release our retained handles
-                // and retain the original behavior under a low descriptor
+                // and fall back to `read_buffered` under a low descriptor
                 // limit, rather than silently omitting readable rotations.
                 drop(history);
                 drop(reservation);
@@ -577,8 +578,8 @@ fn read_opening(
     }
 }
 
-// Compatibility fallback for EMFILE/ENFILE before the first payload. This is
-// the original reader: it releases files promptly, at the original memory cost.
+// Fallback for EMFILE/ENFILE before the first payload: buffers each file and
+// releases it promptly, at a higher memory cost.
 // Normal requests use snapshots; descriptor pressure must not lose log records.
 fn read_buffered(
     path: &PathBuf,
@@ -1377,7 +1378,7 @@ mod tests {
         writer.write(0, b"rotate\n");
         let metadata = fs::metadata(&f.path).unwrap();
         // In-place truncation breaks snapshot replay and the inode-based follow
-        // protocol. Replacing the inode is intentional behavior added here.
+        // protocol, so rotation must replace the inode.
         assert_ne!((metadata.dev(), metadata.ino()), (old_metadata.dev(), old_metadata.ino()));
         assert_eq!(metadata.mode() & 0o7777, 0o600);
         assert_eq!((metadata.uid(), metadata.gid()), (old_metadata.uid(), old_metadata.gid()));

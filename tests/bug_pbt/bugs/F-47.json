@@ -3,7 +3,7 @@
   "commits": [
     "e03cbcf"
   ],
-  "source": "commit message and diff; docs/bug-pbt/inventory (verified against the commit's hunks)",
+  "source": "commit message and diff",
   "title": "system df Build Cache row hard-coded to 0",
   "contract": "The system df summary rows equal the docker CLI aggregates over the detail items, the Build Cache row included (count, in-use count, non-shared size, size not in use)",
   "status": "pbt",

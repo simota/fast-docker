@@ -3,7 +3,7 @@
  "commits": [
   "e9ee864"
  ],
- "source": "docs/bug-pbt/inventory/C.md; commit message e9ee864",
+ "source": "commit message e9ee864",
  "title": "system df ignored the type filter",
  "contract": "GET /system/df?type=... returns only the requested sections (all without type) and the *Usage summaries belong to exactly those sections",
  "status": "pbt",

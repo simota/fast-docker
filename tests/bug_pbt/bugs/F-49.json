@@ -3,7 +3,7 @@
  "commits": [
   "e03cbcf"
  ],
- "source": "commit e03cbcf; docs/bug-pbt/inventory/F.md",
+ "source": "commit e03cbcf",
  "title": "POST /build/prune deleted the whole build cache, ignoring filters and keep-storage; bad filters were not rejected",
  "contract": "Build cache pruning removes exactly the records the filters select (until, id prefix, type, description substring; inuse/shared/private/parent against the records' fields), least recently used first and only until what is left fits keep-storage; unknown keys and bad until values are rejected",
  "status": "pbt",

@@ -3,9 +3,9 @@
   "commits": [
     "63dd5bc"
   ],
-  "source": "commit 63dd5bc and docs/store-consistency.md",
+  "source": "commit 63dd5bc",
   "title": "the full listing dropped corrupt or unreadable records (and an unreadable store listed as empty)",
-  "contract": "list_all fails when a committed record cannot be read; it never answers as if the record were absent (acceptance condition 5)",
+  "contract": "list_all fails when a committed record cannot be read; it never answers as if the record were absent (store contract S5)",
   "status": "pbt",
   "tests": [
     "container::bug_pbt_store::f16_prop_reads_fail_closed_under_faults"

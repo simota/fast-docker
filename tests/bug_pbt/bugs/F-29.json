@@ -3,7 +3,7 @@
   "commits": [
     "63dd5bc"
   ],
-  "source": "docs/store-consistency.md (acceptance condition 5: read failures cannot authorize destructive decisions); hunks of 63dd5bc in src/image.rs (drop_unreferenced: list_all().map(..).unwrap_or_default())",
+  "source": "store contract S5 in src/container.rs: read failures cannot authorize destructive decisions); hunks of 63dd5bc in src/image.rs (drop_unreferenced: list_all().map(..).unwrap_or_default())",
   "title": "image variant GC deleted variants used by containers when the container read failed",
   "contract": "Under any container-store read failure, untag/delete either fail with no event and the store unchanged or behave as on the intact store; an image used by a container is never removed by the variant GC",
   "status": "pbt",

@@ -3,9 +3,9 @@
   "commits": [
     "63dd5bc"
   ],
-  "source": "commit 63dd5bc and docs/store-consistency.md",
+  "source": "commit 63dd5bc",
   "title": "an index marker path that is a directory counted as 'indexed'",
-  "contract": "An index marker is present only if it is a regular file; any other entry is a store read error, never a completed index (acceptance condition 5)",
+  "contract": "An index marker is present only if it is a regular file; any other entry is a store read error, never a completed index (store contract S5)",
   "status": "pbt",
   "tests": [
     "container::bug_pbt_store::f16_prop_reads_fail_closed_under_faults"

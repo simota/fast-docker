@@ -3,7 +3,7 @@
  "commits": [
   "4eee383"
  ],
- "source": "docs/bug-pbt/inventory/D.md; commit message 4eee383",
+ "source": "commit message 4eee383",
  "title": "CLI volume ls matched labels by key only, ignored driver, treated dangling=1 as false",
  "contract": "volume ls applies label k=v, driver, name, dangling; dangling=1 equals dangling=true and true/false partition the volumes",
  "status": "pbt",

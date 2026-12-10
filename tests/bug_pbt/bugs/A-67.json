@@ -3,7 +3,7 @@
  "commits": [
   "08a175a"
  ],
- "source": "commit 08a175a (differential testing against dockerd 29.10.1, tests/compat/diff.py); docs/bug-pbt/inventory/A.md",
+ "source": "commit 08a175a (differential testing against dockerd 29.10.1, tests/compat/diff.py)",
  "title": "Build extra hosts were dropped on the Engine API and BuildKit paths",
  "contract": "Engine API build `extrahosts` and BuildKit `add-hosts` entries (`host:ip` or `host=ip`, IPv4 or IPv6) appear in /etc/hosts of RUN steps",
  "status": "pbt",

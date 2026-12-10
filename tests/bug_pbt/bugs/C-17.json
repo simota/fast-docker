@@ -3,7 +3,7 @@
   "commits": [
     "cef2b45"
   ],
-  "source": "docs/bug-pbt/inventory (G6b)",
+  "source": "fix commit(s) cef2b45",
   "title": "Pull with no tag pulls only latest instead of all tags",
   "contract": "POST /images/create?fromImage=repo with no or empty tag pulls every tag the registry lists; a tag in the name or parameter pulls only that tag",
   "status": "pbt",

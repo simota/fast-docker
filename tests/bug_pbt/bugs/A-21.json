@@ -3,7 +3,7 @@
  "commits": [
   "08a175a"
  ],
- "source": "commit message of 08a175a (differences found against dockerd 29.10.1 by tests/compat/diff.py); docs/bug-pbt/inventory/A.md",
+ "source": "commit message of 08a175a (differences found against dockerd 29.10.1 by tests/compat/diff.py)",
  "title": "Exec start of an unstartable command failed with an HTTP error and left ExitCode null",
  "contract": "An attached exec whose process cannot start is upgraded (101), its error is streamed, and exec inspect shows Running=false, ExitCode 126/127",
  "status": "pbt",

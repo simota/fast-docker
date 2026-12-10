@@ -2,8 +2,8 @@
 //! and write the global store (tests/bug_pbt/bugs/F-01, F-02, F-11, F-12,
 //! F-13). Each property runs in a child process with its own FDOCK_ROOT
 //! (the `isolated_store_case` pattern of `ops::tests`); proptest runs inside
-//! the child. Expected values come from reference models of the contract in
-//! docs/store-consistency.md, not from the operations under test.
+//! the child. Expected values come from reference models of the store contract
+//! (S1-S5 in src/container.rs), not from the operations under test.
 
 use super::*;
 use crate::container::bug_pbt_store::sched;

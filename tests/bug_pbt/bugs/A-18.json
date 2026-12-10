@@ -3,7 +3,7 @@
  "commits": [
   "08a175a"
  ],
- "source": "commit message of 08a175a (differences found against dockerd 29.10.1 by tests/compat/diff.py); docs/bug-pbt/inventory/A.md",
+ "source": "commit message of 08a175a (differences found against dockerd 29.10.1 by tests/compat/diff.py)",
  "title": "Archive GET/HEAD followed a symlink in the last path component; not-found message lacked the container name",
  "contract": "docker cp / archive of a path whose last component is a symlink describes and archives the link itself; parents are resolved; missing -> 404 naming the container",
  "status": "pbt",

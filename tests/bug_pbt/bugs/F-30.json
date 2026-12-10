@@ -3,7 +3,7 @@
   "commits": [
     "63dd5bc"
   ],
-  "source": "docs/store-consistency.md (acceptance condition 5: read failures cannot authorize destructive decisions); hunks of 63dd5bc in src/cli.rs (containers_using: list_all().unwrap_or_default())",
+  "source": "store contract S5 in src/container.rs: read failures cannot authorize destructive decisions); hunks of 63dd5bc in src/cli.rs (containers_using: list_all().unwrap_or_default())",
   "title": "docker rmi removed an image used by containers when the container read failed",
   "contract": "Under any store read failure, rmi IMAGE (no -f) fails leaving the store unchanged or behaves as on the intact store; intact: untag only for one of several tags, conflict for an image a container uses, delete otherwise",
   "status": "pbt",

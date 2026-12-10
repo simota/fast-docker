@@ -3,9 +3,9 @@
   "commits": [
     "63dd5bc"
   ],
-  "source": "commit 63dd5bc and docs/store-consistency.md",
+  "source": "commit 63dd5bc",
   "title": "a stale handle could update or remove a new incarnation of a reused ID (lookups by ID only)",
-  "contract": "Old handles cannot update or delete a new incarnation of the same ID and timestamp (acceptance condition 2)",
+  "contract": "Old handles cannot update or delete a new incarnation of the same ID and timestamp (store contract S2)",
   "status": "pbt",
   "tests": [
     "container::bug_pbt_store::f06_prop_store_ops_are_serializable_per_incarnation"

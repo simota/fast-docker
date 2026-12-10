@@ -3,7 +3,7 @@
   "commits": [
     "e725be6"
   ],
-  "source": "docs/bug-pbt/inventory (G6b)",
+  "source": "fix commit(s) e725be6",
   "title": "docker export lacked the init-layer files",
   "contract": "export contains each of .dockerenv, etc/hostname, etc/hosts, etc/resolv.conf exactly once: the rootfs entry unchanged when present, else an empty root-owned file (0755 .dockerenv, 0644 others); every other rootfs path once, as is",
   "status": "pbt",

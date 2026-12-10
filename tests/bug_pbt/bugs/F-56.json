@@ -3,7 +3,7 @@
   "commits": [
     "e03cbcf"
   ],
-  "source": "docs/bug-pbt/inventory (G6b)",
+  "source": "fix commit(s) e03cbcf",
   "title": "docker export without -o wrote a tar to a terminal",
   "contract": "export without -o to a terminal fails with 'cowardly refusing to save to a terminal' and writes nothing; with -o, a pipe or a file it writes the tar",
   "status": "pbt",

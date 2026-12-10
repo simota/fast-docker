@@ -3,7 +3,7 @@
  "commits": [
   "08a175a"
  ],
- "source": "commit 08a175a (differential testing against dockerd 29.10.1, tests/compat/diff.py); docs/bug-pbt/inventory/A.md",
+ "source": "commit 08a175a (differential testing against dockerd 29.10.1, tests/compat/diff.py)",
  "title": "An unknown Dockerfile instruction was detected late (after earlier steps ran), with a non-Docker message",
  "contract": "The Dockerfile parser rejects the first unknown instruction (case-insensitive) before any step runs, with `dockerfile parse error on line N: unknown instruction: <keyword as written>`, N being the physical line the instruction starts on",
  "status": "pbt",

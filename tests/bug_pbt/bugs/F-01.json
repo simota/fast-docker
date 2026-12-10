@@ -3,9 +3,9 @@
   "commits": [
     "63dd5bc"
   ],
-  "source": "commit 63dd5bc and docs/store-consistency.md",
+  "source": "commit 63dd5bc",
   "title": "docker update read-modify-wrote the whole record without a lock, losing concurrent renames/updates",
-  "contract": "Every independently successful metadata update persists; read-modify-write happens under the container lock used by all writers and removal (acceptance condition 1)",
+  "contract": "Every independently successful metadata update persists; read-modify-write happens under the container lock used by all writers and removal (store contract S1)",
   "status": "pbt",
   "tests": [
     "ops::bug_pbt_store::f01_prop_update_and_rename_keep_every_successful_change"

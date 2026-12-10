@@ -3,7 +3,7 @@
  "commits": [
   "08a175a"
  ],
- "source": "commit message of 08a175a (differences found against dockerd 29.10.1 by tests/compat/diff.py); docs/bug-pbt/inventory/A.md",
+ "source": "commit message of 08a175a (differences found against dockerd 29.10.1 by tests/compat/diff.py)",
  "title": "top ignored ps_args and always returned a fixed table",
  "contract": "top runs ps with ps_args: titles are the requested columns, one field per title (last keeps spaces), rows are the container's processes; no PID column -> error",
  "status": "pbt",

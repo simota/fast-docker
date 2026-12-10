@@ -3,7 +3,7 @@
   "commits": [
     "08a175a"
   ],
-  "source": "commit message and diff; docs/bug-pbt/inventory (verified against the commit's hunks)",
+  "source": "commit message and diff",
   "title": "volume inspect emitted Labels: {} instead of null",
   "contract": "Volume inspect Labels is null exactly when the volume has no labels, else the label map",
   "status": "pbt",

@@ -3,7 +3,7 @@
   "commits": [
     "08a175a"
   ],
-  "source": "commit message and diff; docs/bug-pbt/inventory (verified against the commit's hunks)",
+  "source": "commit message and diff",
   "title": "system df reported LayersSize 0, SharedSize -1, Containers -1 and an empty BuildCache",
   "contract": "GET /system/df: LayersSize is the sum of distinct layer sizes over the listed images; per image SharedSize is the sum of its distinct layers used by more than one image (<= Size) and Containers the number of containers using it; BuildCache lists the cache records",
   "status": "pbt",

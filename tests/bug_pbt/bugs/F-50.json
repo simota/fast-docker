@@ -3,7 +3,7 @@
  "commits": [
   "e03cbcf"
  ],
- "source": "commit e03cbcf; docs/bug-pbt/inventory/F.md",
+ "source": "commit e03cbcf",
  "title": "BuildKit Prune RPC (buildx prune) ignored the PruneRequest and deleted every record",
  "contract": "A PruneRequest's filter expression, keepDuration and keepBytes select exactly the records BuildKit would: matching every condition, last used before now-keepDuration, least recently used first until what is left fits keepBytes",
  "status": "pbt",

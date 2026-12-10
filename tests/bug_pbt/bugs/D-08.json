@@ -3,7 +3,7 @@
  "commits": [
   "4eee383"
  ],
- "source": "docs/bug-pbt/inventory/D.md; commit message 4eee383",
+ "source": "commit message 4eee383",
  "title": "An unparsable until was silently dropped, so prune ignored age",
  "contract": "until is parsed to the time it denotes (duration, RFC3339, unix seconds) or rejected with `invalid filter 'until=...'`",
  "status": "pbt",

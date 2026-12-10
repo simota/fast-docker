@@ -3,7 +3,7 @@
   "commits": [
     "63dd5bc"
   ],
-  "source": "commit 63dd5bc and docs/store-consistency.md",
+  "source": "commit 63dd5bc",
   "title": "docker rm decided on the caller's snapshot: a container that became running was removed with its anonymous volume",
   "contract": "A non-forced removal validates the latest running state under the lock before releasing any resource or volume (Docker refuses to rm a running container without -f)",
   "status": "pbt",

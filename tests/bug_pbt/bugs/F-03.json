@@ -3,7 +3,7 @@
   "commits": [
     "63dd5bc"
   ],
-  "source": "commit 63dd5bc and docs/store-consistency.md",
+  "source": "commit 63dd5bc",
   "title": "network connect: unlocked read-modify-write and preconditions checked only on a stale handle (duplicate endpoints, lost updates)",
   "contract": "One endpoint per (container, network): of concurrent identical connects at most one succeeds, no attachment is duplicated and no concurrent change is lost",
   "status": "pbt",

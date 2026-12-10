@@ -3,7 +3,7 @@
   "commits": [
     "63dd5bc"
   ],
-  "source": "docs/store-consistency.md (acceptance condition 5: read failures cannot authorize destructive decisions); hunks of 63dd5bc in src/ops.rs (unmount_plugin_volumes: list_live().unwrap_or_default())",
+  "source": "store contract S5 in src/container.rs: read failures cannot authorize destructive decisions); hunks of 63dd5bc in src/ops.rs (unmount_plugin_volumes: list_live().unwrap_or_default())",
   "title": "a local volume was unmounted when the live-container read failed, although other running containers used it",
   "contract": "A container's exit unmounts a local volume only when no other running container mounts it; under any store read failure the decision is 'keep mounted' or the fault-free decision",
   "status": "pbt",

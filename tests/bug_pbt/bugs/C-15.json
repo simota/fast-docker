@@ -3,7 +3,7 @@
  "commits": [
   "cef2b45"
  ],
- "source": "commit cef2b45; docs/bug-pbt/inventory/C.md",
+ "source": "commit cef2b45",
  "title": "Exporter response reported the image/index digest as containerimage.config.digest",
  "contract": "The exporter response's containerimage.descriptor decodes to the stored top blob's {mediaType, digest, size}, its digest equals containerimage.digest, and no key claims a config digest other than the image config's",
  "status": "pbt",

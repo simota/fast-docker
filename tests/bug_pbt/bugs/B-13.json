@@ -3,7 +3,7 @@
  "commits": [
   "e725be6"
  ],
- "source": "commit e725be6 'Match Docker on DNS options, stop events, oom score and container init files'; docs/bug-pbt/inventory/B.md",
+ "source": "commit e725be6 'Match Docker on DNS options, stop events, oom score and container init files'",
  "title": "A missing --device failed later with a bind-mount error instead of Docker's device error",
  "contract": "--device src[:dst[:perms]] with a missing src fails with 'error gathering device information while adding custom device \"<src>\": no such file or directory'; an existing src works",
  "status": "pbt",

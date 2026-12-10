@@ -3,7 +3,7 @@
  "commits": [
   "4eee383"
  ],
- "source": "docs/bug-pbt/inventory/D.md; commit message 4eee383",
+ "source": "commit message 4eee383",
  "title": "CLI network ls matched labels by key only, ignored scope/type/dangling, and ANDed repeated values",
  "contract": "network ls (CLI and API) applies label k=v, scope, type, dangling, driver, id, name; values of one key are alternatives",
  "status": "pbt",

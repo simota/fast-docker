@@ -3,7 +3,7 @@
   "commits": [
     "e9ee864"
   ],
-  "source": "commit message and diff; docs/bug-pbt/inventory (verified against the commit's hunks)",
+  "source": "commit message and diff",
   "title": "system df container entries included ImageManifestDescriptor",
   "contract": "Each /system/df container entry has the container-list keys of the same API version without ImageManifestDescriptor, plus SizeRw and SizeRootFs",
   "status": "pbt",

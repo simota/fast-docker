@@ -3,7 +3,7 @@
   "commits": [
     "e03cbcf"
   ],
-  "source": "docs/bug-pbt/inventory (G6b)",
+  "source": "fix commit(s) e03cbcf",
   "title": "docker cp with a relative host path resolved inside the layer store for stopped containers",
   "contract": "cp resolves a relative host path against the caller's cwd in both directions, for stopped containers",
   "status": "pbt",

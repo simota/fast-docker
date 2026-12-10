@@ -3,7 +3,7 @@
   "commits": [
     "8b4cb76"
   ],
-  "source": "commit message; docs/performance/log-history.md ('a limited race fix'); hunk of 8b4cb76 in src/logs.rs (follow loop)",
+  "source": "commit message; hunk of 8b4cb76 in src/logs.rs (follow loop)",
   "title": "logs -f could replay a file twice when a second rotation happened between the path stat and the reopen",
   "contract": "A follower (logs -f) emits each record at most once, in write order, and only records written after it started, whatever rotations happen while it is idle or between its stat of the path and its open",
   "status": "pbt",

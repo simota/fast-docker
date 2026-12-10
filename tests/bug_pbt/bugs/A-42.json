@@ -3,7 +3,7 @@
  "commits": [
   "08a175a"
  ],
- "source": "commit message of 08a175a (differences found against dockerd 29.10.1 by tests/compat/diff.py); docs/bug-pbt/inventory/A.md",
+ "source": "commit message of 08a175a (differences found against dockerd 29.10.1 by tests/compat/diff.py)",
  "title": "Port-binding failure message lacked Docker 29's prefix and the endpoint ID",
  "contract": "'failed to set up container networking: driver failed programming external connectivity on endpoint <name> (<endpoint id>): Bind for <addr> failed: port is already allocated'",
  "status": "pbt",

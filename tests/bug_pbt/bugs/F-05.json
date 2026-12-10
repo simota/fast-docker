@@ -3,9 +3,9 @@
   "commits": [
     "63dd5bc"
   ],
-  "source": "commit 63dd5bc and docs/store-consistency.md",
+  "source": "commit 63dd5bc",
   "title": "the shim's dynamic port allocation saved its startup snapshot, reverting renames/updates made since",
-  "contract": "The shim's port publication changes only spec.ports of the latest record (acceptance condition 1: shim refresh uses the locked update)",
+  "contract": "The shim's port publication changes only spec.ports of the latest record (store contract S1: shim refresh uses the locked update)",
   "status": "pbt",
   "tests": [
     "shim::bug_pbt_store::f05_prop_port_publication_keeps_concurrent_changes"

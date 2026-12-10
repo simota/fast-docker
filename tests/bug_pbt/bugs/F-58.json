@@ -3,7 +3,7 @@
  "commits": [
   "b1b2a64"
  ],
- "source": "commit b1b2a64 (companion of F-57); docs/bug-pbt/inventory/F.md",
+ "source": "commit b1b2a64 (companion of F-57)",
  "title": "CreatedAt of build cache records was the mtime, which moves on every hit",
  "contract": "A cache record's CreatedAt is its creation: unchanged by later hits and never after LastUsedAt",
  "status": "pbt",

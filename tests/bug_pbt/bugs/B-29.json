@@ -3,7 +3,7 @@
  "commits": [
   "6288bf4"
  ],
- "source": "commit 6288bf4 (quiet legacy build output); docs/bug-pbt/inventory/B.md",
+ "source": "commit 6288bf4 (quiet legacy build output)",
  "title": "Quiet legacy build (API q=1) emitted aux instead of a stream line with the image ID",
  "contract": "The legacy builder answers q=1/true with the image ID as a stream message `<id>\\n` and no aux; without quiet it sends aux.ID",
  "status": "pbt",

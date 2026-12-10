@@ -3,7 +3,7 @@
  "commits": [
   "4eee383"
  ],
- "source": "docs/bug-pbt/inventory/D.md; commit message 4eee383",
+ "source": "commit message 4eee383",
  "title": "CLI --filter without = was silently ignored on most commands",
  "contract": "A --filter flag without `=` is the client error `bad format of filter (expected name=value)`",
  "status": "pbt",

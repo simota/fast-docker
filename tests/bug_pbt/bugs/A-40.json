@@ -3,7 +3,7 @@
  "commits": [
   "08a175a"
  ],
- "source": "commit message of 08a175a (differences found against dockerd 29.10.1 by tests/compat/diff.py); docs/bug-pbt/inventory/A.md",
+ "source": "commit message of 08a175a (differences found against dockerd 29.10.1 by tests/compat/diff.py)",
  "title": "Invalid container name message used the pre-29 wording",
  "contract": "A rejected name gets 'invalid container name (<n>): only [a-zA-Z0-9][a-zA-Z0-9_.-] are allowed'; names of 2+ chars are valid iff ^[a-zA-Z0-9][a-zA-Z0-9_.-]+$",
  "status": "pbt",

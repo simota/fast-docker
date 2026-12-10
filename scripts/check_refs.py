@@ -3,7 +3,7 @@
 
 Checked: relative Markdown links and backticked repository paths (src/, tests/,
 scripts/, docs/, init/, .github/, .cargo/) in tracked *.md files, and docs/ paths in
-comments of tracked sources. Prints one line per broken reference: FILE:LINE: PATH.
+comments of tracked sources and in JSON data. Prints one line per broken reference: FILE:LINE: PATH.
 """
 import os
 import re
@@ -15,7 +15,7 @@ ROOTS = ("src/", "tests/", "scripts/", "docs/", "init/", ".github/", ".cargo/")
 LINK = re.compile(r"\]\(([^)#\s]+)(?:#[^)]*)?\)")
 TICK = re.compile(r"`([^`\s]+)`")
 DOCREF = re.compile(r"(?<![\w/.:-])(docs/[\w./-]+\.(?:md|json))")
-SOURCE_EXT = (".rs", ".py", ".sh", ".yml", ".toml")
+SOURCE_EXT = (".rs", ".py", ".sh", ".yml", ".toml", ".json")
 
 
 def tracked():
@@ -45,10 +45,11 @@ def main():
                 for ref in TICK.findall(line):
                     if ref.startswith(ROOTS) and not exists("", ref.split("::")[0]):
                         broken.append(f"{path}:{no}: {ref}")
-        elif path.endswith(SOURCE_EXT) and not path.startswith("tests/bug_pbt/bugs/"):
+        elif path.endswith(SOURCE_EXT):
             for no, line in enumerate(open(full, encoding="utf-8", errors="replace"), 1):
                 comment = re.search(r"(//|#)(.*)$", line)
-                for ref in DOCREF.findall(comment.group(2) if comment else ""):
+                text = line if path.endswith(".json") else (comment.group(2) if comment else "")
+                for ref in DOCREF.findall(text):
                     if not exists("", ref):
                         broken.append(f"{path}:{no}: {ref}")
     for b in broken:

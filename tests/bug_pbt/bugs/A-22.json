@@ -3,7 +3,7 @@
  "commits": [
   "08a175a"
  ],
- "source": "commit message of 08a175a (differences found against dockerd 29.10.1 by tests/compat/diff.py); docs/bug-pbt/inventory/A.md",
+ "source": "commit message of 08a175a (differences found against dockerd 29.10.1 by tests/compat/diff.py)",
  "title": "OCI exec failure message had a trailing ': unknown'",
  "contract": "'OCI runtime exec failed: exec failed: unable to start container process: <cause>' with nothing after the cause, from the CLI and the API stream",
  "status": "pbt",

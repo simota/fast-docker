@@ -3,7 +3,7 @@
   "commits": [
     "63dd5bc"
   ],
-  "source": "commit 63dd5bc and docs/store-consistency.md",
+  "source": "commit 63dd5bc",
   "title": "network disconnect: unlocked read-modify-write without rechecking the attachment (double disconnect succeeds, lost updates)",
   "contract": "Disconnecting a network the container is not (or no longer) attached to fails; concurrent disconnects/updates are not lost",
   "status": "pbt",

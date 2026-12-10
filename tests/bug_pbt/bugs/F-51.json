@@ -3,7 +3,7 @@
  "commits": [
   "e03cbcf"
  ],
- "source": "commit e03cbcf; docs/bug-pbt/inventory/F.md",
+ "source": "commit e03cbcf",
  "title": "system prune did not clear the build cache",
  "contract": "`system prune` (with or without -a) also prunes the build cache, honouring its until filter: records last used before it are removed, the others stay",
  "status": "pbt",

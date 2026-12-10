@@ -3,7 +3,7 @@
  "commits": [
   "4eee383"
  ],
- "source": "docs/bug-pbt/inventory/D.md; commit message 4eee383",
+ "source": "commit message 4eee383",
  "title": "API ancestor did not resolve image references",
  "contract": "ancestor accepts any reference to the image: every spelling resolving to the container's image selects it",
  "status": "pbt",

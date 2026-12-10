@@ -1,5 +1,5 @@
 //! Property tests for past bugs in atomic replacement (tests/bug_pbt/bugs/F-14.json, F-15.json).
-//! Contract (docs/store-consistency.md, acceptance condition 4): concurrent
+//! Contract (S4 in src/container.rs): concurrent
 //! replacements never share a temporary file or publish partial content, and a
 //! failed replacement leaves the prior target and the directory unchanged.
 

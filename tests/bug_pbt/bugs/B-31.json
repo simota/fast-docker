@@ -3,7 +3,7 @@
  "commits": [
   "6288bf4"
  ],
- "source": "commit 6288bf4 (Docker 29 image identity: ID stable through build, push, save, load); docs/bug-pbt/inventory/B.md",
+ "source": "commit 6288bf4 (Docker 29 image identity: ID stable through build, push, save, load)",
  "title": "Build `created` was always now, so a fully cached rebuild changed the image ID",
  "contract": "Rebuilding with every step cached yields the same image ID (config created = time of the last layer)",
  "status": "pbt",

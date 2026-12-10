@@ -3,7 +3,7 @@
   "commits": [
     "cef2b45"
   ],
-  "source": "docs/bug-pbt/inventory (G6b)",
+  "source": "fix commit(s) cef2b45",
   "title": "Push progress lines are not Docker status/id records",
   "contract": "A push output line becomes {status, progressDetail: {}, id} exactly when it is '<12 hex>: Pushed' or '<12 hex>: Layer already exists'; any other line is {status: line}",
   "status": "pbt",

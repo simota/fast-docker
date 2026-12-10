@@ -3,7 +3,7 @@
  "commits": [
   "ae1e044"
  ],
- "source": "commit ae1e044 'Validate create requests the same way for run/create and the API'; docs/bug-pbt/inventory/D.md",
+ "source": "commit ae1e044 'Validate create requests the same way for run/create and the API'",
  "title": "CLI create/run errors were framed wrongly (create got run's hint and 125; client errors had no prefix/hint)",
  "contract": "Client errors: 'prog: msg' + that subcommand's --help hint, exit 125. Daemon errors: run -> 'prog: Error response from daemon: msg' + run hint, exit code of the error; create -> 'Error response from daemon: msg', exit 1",
  "status": "pbt",

@@ -3,7 +3,7 @@
   "commits": [
     "63dd5bc"
   ],
-  "source": "commit 63dd5bc and docs/store-consistency.md",
+  "source": "commit 63dd5bc",
   "title": "update_state overwrote a corrupt state.json with defaults plus the patch (data loss)",
   "contract": "A state read-modify-write never fabricates its base: if the state cannot be read, nothing is written",
   "status": "pbt",

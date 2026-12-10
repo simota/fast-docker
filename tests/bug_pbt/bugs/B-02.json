@@ -3,7 +3,7 @@
   "commits": [
     "927b644"
   ],
-  "source": "docs/bug-pbt/inventory (G6b)",
+  "source": "fix commit(s) 927b644",
   "title": "docker save wrote uncompressed layer tars instead of the stored compressed blobs",
   "contract": "Every layer blob in a saved archive is byte-identical to the compressed blob the store holds for it (the registry blob for pulled layers, the stored .blob for imported ones)",
   "status": "pbt",

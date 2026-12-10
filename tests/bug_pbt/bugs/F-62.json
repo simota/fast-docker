@@ -4,7 +4,7 @@
     "6d56ba9"
   ],
   "introduced": "087c167",
-  "source": "6d56ba9 commit message; docs/compose-watch.md (initial_sync keeps containers in step with the host); hunk of 6d56ba9 in src/compose.rs (WatchSession::rebuild)",
+  "source": "6d56ba9 commit message; hunk of 6d56ba9 in src/compose.rs (WatchSession::rebuild)",
   "title": "after a rebuild recreated containers, initial_sync rules were not reapplied",
   "contract": "After any sequence of host edits and watch rebuilds, every replica's initial_sync target holds exactly the host tree",
   "status": "pbt",

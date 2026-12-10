@@ -3,7 +3,7 @@
  "commits": [
   "6288bf4"
  ],
- "source": "docs/bug-pbt/inventory/B.md; commit 6288bf4",
+ "source": "commit 6288bf4",
  "title": "Image list API ignored the label, before and since filters",
  "contract": "Image lists select exactly the images whose labels satisfy every label value and whose created time is before every before / after every since reference",
  "status": "pbt",

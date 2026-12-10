@@ -3,9 +3,9 @@
   "commits": [
     "63dd5bc"
   ],
-  "source": "commit 63dd5bc and docs/store-consistency.md",
+  "source": "commit 63dd5bc",
   "title": "live-index migration treated unreadable state as not live and then committed its marker, leaving a running container unlisted forever",
-  "contract": "The live-index marker is written only after every committed record was examined; a state read failure aborts migration (acceptance condition 3)",
+  "contract": "The live-index marker is written only after every committed record was examined; a state read failure aborts migration (store contract S3)",
   "status": "pbt",
   "tests": [
     "container::bug_pbt_store::f16_prop_reads_fail_closed_under_faults"

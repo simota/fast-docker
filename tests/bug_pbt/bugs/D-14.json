@@ -3,7 +3,7 @@
  "commits": [
   "4eee383"
  ],
- "source": "docs/bug-pbt/inventory/D.md; commit message 4eee383",
+ "source": "commit message 4eee383",
  "title": "CLI images ignored every filter except dangling=true",
  "contract": "fdock images applies label/before/since/until/dangling/reference like the API, and reference hides non-matching tag rows",
  "status": "pbt",

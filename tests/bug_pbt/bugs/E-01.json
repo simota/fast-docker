@@ -4,7 +4,7 @@
   "73ec823"
  ],
  "introduced": "dda3c6f",
- "source": "docs/bug-pbt/inventory/E.md; commit message 73ec823",
+ "source": "commit message 73ec823",
  "title": "ps --filter label=k=v / GET /containers/json listed stopped containers without -a / all",
  "contract": "Without all, only running/paused/restarting containers are listed whatever label filters are given; the label index path equals the full scan",
  "status": "pbt",

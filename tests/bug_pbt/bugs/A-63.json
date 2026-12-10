@@ -3,7 +3,7 @@
  "commits": [
   "08a175a"
  ],
- "source": "commit 08a175a (differential testing against dockerd 29.10.1, tests/compat/diff.py); docs/bug-pbt/inventory/A.md",
+ "source": "commit 08a175a (differential testing against dockerd 29.10.1, tests/compat/diff.py)",
  "title": "COPY/ADD with a wildcard that matched nothing failed",
  "contract": "A wildcard COPY source may match nothing (BuildKit AllowEmptyWildcard); every wildcard source copies exactly the context paths it matches (minus .dockerignore), a matched directory contributing its contents",
  "status": "pbt",

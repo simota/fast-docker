@@ -3,7 +3,7 @@
   "commits": [
     "08a175a"
   ],
-  "source": "docs/bug-pbt/inventory (G6b)",
+  "source": "fix commit(s) 08a175a",
   "title": "Repeated layer diff_ids produced overlay lowerdir duplicates (ELOOP)",
   "contract": "overlay_lowers lists each distinct layer once (prefix-insensitive), topmost first, in the order of each layer's topmost occurrence",
   "status": "pbt",

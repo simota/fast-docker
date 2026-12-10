@@ -3,7 +3,7 @@
   "commits": [
     "63dd5bc"
   ],
-  "source": "docs/store-consistency.md (acceptance condition 5: read failures cannot authorize destructive decisions); hunks of 63dd5bc in src/api.rs and src/cli.rs (volume ls dangling filter via OnceCell::get_or_init(volumes_in_use)) and src/api.rs system_df (RefCount)",
+  "source": "store contract S5 in src/container.rs: read failures cannot authorize destructive decisions); hunks of 63dd5bc in src/api.rs and src/cli.rs (volume ls dangling filter via OnceCell::get_or_init(volumes_in_use)) and src/api.rs system_df (RefCount)",
   "title": "volume ls --filter dangling and system df RefCount hid container read errors (in-use volumes listed as dangling, RefCount 0)",
   "contract": "Under any store read failure, volume ls (with or without dangling) and system df volumes either fail or report exactly what the intact store reports; intact: dangling iff no container mounts the volume, RefCount 1 iff mounted",
   "status": "pbt",

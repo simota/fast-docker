@@ -4,7 +4,7 @@
   "b1b2a64"
  ],
  "introduced": "e03cbcf",
- "source": "PR #8 review (P2); commit b1b2a64; docs/bug-pbt/inventory/F.md",
+ "source": "PR #8 review (P2); commit b1b2a64",
  "title": "Conditions within one BuildKit prune filter expression were OR'ed instead of AND'ed",
  "contract": "All conditions of one filter expression must hold (id prefix, type equality, description substring), also several on the same key",
  "status": "pbt",

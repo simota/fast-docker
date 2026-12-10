@@ -3,7 +3,7 @@
   "commits": [
     "e03cbcf"
   ],
-  "source": "docs/bug-pbt/inventory (G6b)",
+  "source": "fix commit(s) e03cbcf",
   "title": "docker cp CTR:LINK host followed the final symlink",
   "contract": "cp out without -L copies a final-component symlink as a link (dangling ones too) under the given name; intermediate links resolve inside the root; result equals a chroot-path model",
   "status": "pbt",

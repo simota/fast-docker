@@ -4,7 +4,7 @@
     "927b644"
   ],
   "introduced": "08a175a",
-  "source": "commit message and diff; docs/bug-pbt/inventory (verified against the commit's hunks)",
+  "source": "commit message and diff",
   "title": "image inspect dropped non-empty Author/Parent at API >= 1.52",
   "contract": "Image inspect from API 1.52 omits Author and Parent only when empty and shows non-empty values; before 1.52 both are always present",
   "status": "pbt",

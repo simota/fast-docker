@@ -3,7 +3,7 @@
   "commits": [
     "63dd5bc"
   ],
-  "source": "commit 63dd5bc and docs/store-consistency.md",
+  "source": "commit 63dd5bc",
   "title": "a re-created ID inherited leftover state and runtime files of an interrupted creation or earlier incarnation",
   "contract": "A new incarnation starts with the default (created) state whatever an interrupted creation left in its directory",
   "status": "pbt",

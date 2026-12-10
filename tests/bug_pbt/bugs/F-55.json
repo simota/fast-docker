@@ -3,7 +3,7 @@
   "commits": [
     "e03cbcf"
   ],
-  "source": "docs/bug-pbt/inventory (G6b)",
+  "source": "fix commit(s) e03cbcf",
   "title": "Exporting a running container read through its mounts (/proc hang; volume and bind contents included)",
   "contract": "export of a running container finishes, contains the image files, and each mount point (/proc, /sys, volumes, bind dirs and files) is present but empty",
   "status": "pbt",

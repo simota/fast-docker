@@ -3,9 +3,9 @@
   "commits": [
     "63dd5bc"
   ],
-  "source": "commit 63dd5bc and docs/store-consistency.md",
+  "source": "commit 63dd5bc",
   "title": "write_atomic leaked its temporary file when the write or rename failed",
-  "contract": "A failed replacement removes its temporary file and leaves the prior target intact (acceptance condition 4)",
+  "contract": "A failed replacement removes its temporary file and leaves the prior target intact (store contract S4)",
   "status": "pbt",
   "tests": [
     "util::bug_pbt_atomic::f15_prop_failed_replacement_leaves_no_trace"

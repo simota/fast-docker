@@ -3,7 +3,7 @@
   "commits": [
     "63dd5bc"
   ],
-  "source": "commit 63dd5bc and docs/store-consistency.md",
+  "source": "commit 63dd5bc",
   "title": "a late state write after removal recreated an orphan directory (the state lock lived inside the removed directory)",
   "contract": "Deletion is final for state writers too: a state update through a removed container's handle fails and recreates nothing; the live index never references an uncommitted record",
   "status": "pbt",

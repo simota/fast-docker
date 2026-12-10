@@ -3,7 +3,7 @@
   "commits": [
     "63dd5bc"
   ],
-  "source": "commit 63dd5bc and docs/store-consistency.md",
+  "source": "commit 63dd5bc",
   "title": "boot recovery committed its marker before recovering and ignored failures, so stale running states were never reset",
   "contract": "The boot-recovery marker is committed only after every record was recovered; a failed recovery is retried",
   "status": "pbt",
