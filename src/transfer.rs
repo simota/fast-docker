@@ -145,6 +145,37 @@ fn unescape_mountinfo(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// Yields exactly the `len` bytes a tar header announced for a file. A file
+/// that grows while it is archived is cut at `len`; one that shrinks is an
+/// error. Either way the entry never disagrees with its header, which would
+/// shift every later entry and corrupt the rest of the archive (the tar
+/// builder copies whatever the reader returns).
+struct SizedReader<R: Read> {
+    inner: io::Take<R>,
+    left: u64,
+    path: PathBuf,
+}
+
+impl<R: Read> SizedReader<R> {
+    fn new(inner: R, len: u64, path: &Path) -> Self {
+        SizedReader { inner: inner.take(len), left: len, path: path.to_path_buf() }
+    }
+}
+
+impl<R: Read> Read for SizedReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.left == 0 {
+            return Ok(0);
+        }
+        let n = self.inner.read(buf)?;
+        if n == 0 {
+            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, format!("{}: file shrank while it was being archived ({} bytes missing)", self.path.display(), self.left)));
+        }
+        self.left -= n as u64;
+        Ok(n)
+    }
+}
+
 /// `one_fs`: leave out what is mounted into a running container (its root
 /// being `/proc/PID/root`), as `export` must: mount points (`/proc`, `/sys`,
 /// `/dev`, volumes) become empty directories and bind-mounted files
@@ -220,7 +251,7 @@ fn write_tar<W: Write>(root: &Path, out: W, overlay_whiteouts: bool, skip_init: 
                 let mut h = header_for(&md, tar::EntryType::Regular);
                 h.set_size(md.len());
                 let f = fs::File::open(&path)?;
-                b.append_data(&mut h, &relp, f)?;
+                b.append_data(&mut h, &relp, SizedReader::new(f, md.len(), &relp))?;
             } else if ft.is_char_device() || ft.is_block_device() || ft.is_fifo() {
                 let kind = if ft.is_char_device() {
                     tar::EntryType::Char
@@ -519,21 +550,42 @@ pub fn store_layer_from_tar_file(path: &Path) -> Result<(String, u64)> {
     image::unpack_new_layer(Box::new(fs::File::open(path)?))
 }
 
+/// Dockerfile instructions `commit` and `import` accept as `--change`
+/// (moby's `validCommitCommands`).
+const CHANGE_COMMANDS: [&str; 11] = ["cmd", "entrypoint", "healthcheck", "env", "expose", "label", "onbuild", "stopsignal", "user", "volume", "workdir"];
+
 pub fn apply_changes(cfg: &mut ImageConfig, changes: &[String]) -> Result<()> {
     for ch in changes {
         let (instr, rest) = ch.trim().split_once(char::is_whitespace).unwrap_or((ch.trim(), ""));
+        let lower = instr.to_ascii_lowercase();
+        if !CHANGE_COMMANDS.contains(&lower.as_str()) {
+            return Err(crate::errdefs::invalid_parameter(format!("{} is not a valid change command", lower)));
+        }
         crate::build::apply_config_instruction(cfg, &instr.to_ascii_uppercase(), rest.trim(), &HashMap::new())?;
     }
     Ok(())
 }
 
-pub fn commit(name: &str, repo: Option<&str>, author: Option<String>, message: Option<String>, changes: &[String]) -> Result<String> {
+/// `docker commit`: a new image from the container's writable layer.
+///
+/// With `pause` (docker's default) a running container is frozen while its
+/// layer is copied, so files it is writing cannot change under the archive,
+/// and thawed afterwards whether or not the commit succeeded. A container the
+/// user paused stays paused. The reference and `changes` are checked before
+/// the container is touched, so invalid input has no side effects.
+pub fn commit(name: &str, repo: Option<&str>, author: Option<String>, message: Option<String>, changes: &[String], pause: bool) -> Result<String> {
+    let tag = match repo {
+        Some(r) => {
+            let parsed = Reference::parse(r)?;
+            if parsed.digest.is_some() {
+                return Err(crate::errdefs::invalid_parameter("refusing to create a tag with a digest reference"));
+            }
+            parsed.tagged_key()
+        }
+        None => None,
+    };
     let c = container::find(name)?;
     let base = image::load(&c.spec.image_id)?;
-    let tmp = tempfile_path::TempPath::new()?;
-    let f = fs::File::create(tmp.path())?;
-    write_upper_tar(&c.upper(), f)?;
-    let (diff_id, _) = store_layer_from_tar_file(tmp.path())?;
     let mut cfg = base.config.clone();
     cfg.config.cmd = if c.spec.cmd.is_empty() { None } else { Some(c.spec.cmd.clone()) };
     cfg.config.entrypoint = if c.spec.entrypoint.is_empty() { None } else { Some(c.spec.entrypoint.clone()) };
@@ -544,20 +596,51 @@ pub fn commit(name: &str, repo: Option<&str>, author: Option<String>, message: O
         cfg.config.labels = Some(c.spec.labels.clone());
     }
     apply_changes(&mut cfg, changes)?;
+    // Best effort, as in moby: a container that cannot be frozen (rootless
+    // mode without a delegated cgroup subtree, or one whose tasks do not stop
+    // in time) is copied while it runs, with a warning, as before pausing
+    // existed; the size-checked archive still keeps the layer well-formed.
+    let mut paused_here = false;
+    if pause && c.running() && !c.state.paused {
+        match crate::ops::pause(&c, true) {
+            Ok(()) => paused_here = true,
+            Err(e) => {
+                // A freeze that took effect before a later step failed must
+                // not outlive the commit.
+                let _ = crate::cgroup::freeze(&c.id, false);
+                eprintln!("WARNING: commit: could not pause container {} ({:#}); copying its layer while it runs", c.name, e);
+            }
+        }
+    }
+    let layer = (|| -> Result<String> {
+        let tmp = tempfile_path::TempPath::new()?;
+        let f = fs::File::create(tmp.path())?;
+        write_upper_tar(&c.upper(), f)?;
+        Ok(store_layer_from_tar_file(tmp.path())?.0)
+    })();
+    if paused_here {
+        let thawed = c.current().and_then(|cur| if cur.state.paused && cur.running() { crate::ops::pause(&cur, false) } else { Ok(()) });
+        if let Err(e) = thawed {
+            let outcome = match &layer {
+                Ok(_) => "the layer was copied".to_string(),
+                Err(le) => format!("the commit failed: {:#}", le),
+            };
+            bail!("container {} could not be unpaused after commit ({}); run `unpause {}`: {:#}", c.name, outcome, c.name, e);
+        }
+    }
+    let diff_id = layer?;
     let now = util::rfc3339(util::now_nanos());
     cfg.created = Some(now.clone());
     if author.is_some() {
         cfg.author = author;
     }
     cfg.rootfs.diff_ids.push(diff_id);
-    cfg.history.push(History { created: Some(now), created_by: Some(c.command_line()), comment: message, empty_layer: false });
+    cfg.history.push(History { created: Some(now), created_by: Some(c.command_line()), comment: message.clone(), empty_layer: false });
     let bytes = serde_json::to_vec(&cfg)?;
-    let tag = match repo {
-        Some(r) => Reference::parse(r)?.tagged_key(),
-        None => None,
-    };
     let id = image::register(&bytes, None, tag.as_deref())?;
     image::set_parent(&id, &base.id)?;
+    let image_ref = tag.as_deref().and_then(|t| Reference::parse(t).ok()).map(|r| r.familiar_string()).unwrap_or_default();
+    crate::events::container("commit", &c, &[("comment", message.as_deref().unwrap_or("")), ("imageID", &id), ("imageRef", &image_ref)]);
     Ok(id)
 }
 
@@ -1487,6 +1570,64 @@ pub fn logout(server: Option<String>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sized_reader_keeps_entries_the_length_their_header_announced() {
+        let path = Path::new("f");
+        let mut grown = Vec::new();
+        SizedReader::new(&b"0123456789"[..], 4, path).read_to_end(&mut grown).unwrap();
+        assert_eq!(grown, b"0123");
+        let mut exact = Vec::new();
+        SizedReader::new(&b"abc"[..], 3, path).read_to_end(&mut exact).unwrap();
+        assert_eq!(exact, b"abc");
+        let mut shrunk = Vec::new();
+        let e = SizedReader::new(&b"ab"[..], 5, path).read_to_end(&mut shrunk).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::UnexpectedEof);
+        assert!(e.to_string().contains("f: file shrank"), "{}", e);
+    }
+
+    #[test]
+    fn archive_of_a_file_that_grew_still_parses() {
+        // The header says 3 bytes, the reader would yield 8: without the cut
+        // the extra bytes land where the next header belongs.
+        let mut b = tar::Builder::new(Vec::new());
+        let mut h = tar::Header::new_gnu();
+        h.set_size(3);
+        h.set_mode(0o644);
+        h.set_cksum();
+        b.append_data(&mut h, "grown", SizedReader::new(&b"abcdefgh"[..], 3, Path::new("grown"))).unwrap();
+        let mut h2 = tar::Header::new_gnu();
+        h2.set_size(2);
+        h2.set_mode(0o644);
+        b.append_data(&mut h2, "next", &b"zz"[..]).unwrap();
+        let bytes = b.into_inner().unwrap();
+        let mut a = tar::Archive::new(&bytes[..]);
+        let got: Vec<(String, Vec<u8>)> = a
+            .entries()
+            .unwrap()
+            .map(|e| {
+                let mut e = e.unwrap();
+                let mut d = Vec::new();
+                e.read_to_end(&mut d).unwrap();
+                (e.path().unwrap().to_string_lossy().into_owned(), d)
+            })
+            .collect();
+        assert_eq!(got, vec![("grown".to_string(), b"abc".to_vec()), ("next".to_string(), b"zz".to_vec())]);
+    }
+
+    #[test]
+    fn change_commands_are_limited_to_what_commit_accepts() {
+        let mut cfg = ImageConfig::default();
+        apply_changes(&mut cfg, &["env A=1".to_string(), "LABEL k=v".to_string(), "Cmd [\"sh\"]".to_string()]).unwrap();
+        assert_eq!(cfg.config.env, Some(vec!["A=1".to_string()]));
+        assert_eq!(cfg.config.cmd, Some(vec!["sh".to_string()]));
+        for bad in ["BOGUS x", "RUN echo", "FROM alpine", "SHELL [\"sh\"]"] {
+            let e = apply_changes(&mut ImageConfig::default(), &[bad.to_string()]).unwrap_err();
+            let word = bad.split(' ').next().unwrap().to_ascii_lowercase();
+            assert_eq!(e.to_string(), format!("{} is not a valid change command", word));
+            assert!(e.downcast_ref::<crate::errdefs::InvalidParameter>().is_some(), "{}", bad);
+        }
+    }
 
     #[test]
     fn parallel_gzip_round_trips_and_matches_single_member_for_small_input() {

@@ -2553,7 +2553,7 @@ fn cmd_volume(cmd: VolumeCmd) -> Result<i32> {
             let filter = filters::VolumeFilter::compile(filters::Filters::from_cli(&filter)?)?;
             let rows: Vec<Value> = ops::filtered_volumes(&filter)?
                 .into_iter()
-                .map(|v| json!({"Driver": v.driver, "Name": v.name, "Mountpoint": ops::volume_mountpoint(&v), "Scope": "local", "Labels": v.labels.iter().map(|(k, x)| format!("{}={}", k, x)).collect::<Vec<_>>().join(",")}))
+                .map(|v| format::volume_row(&v.name, &v.driver, &ops::volume_mountpoint(&v), "local", v.labels.iter().map(|(k, x)| (k.as_str(), x.as_str()))))
                 .collect();
             if quiet {
                 for r in rows {
@@ -2562,7 +2562,7 @@ fn cmd_volume(cmd: VolumeCmd) -> Result<i32> {
                 return Ok(0);
             }
             let f = fmt.unwrap_or_else(|| "table {{.Driver}}\t{{.Name}}".into());
-            print!("{}", format::render_list(&f, &rows, &[("Driver", "DRIVER"), ("Name", "VOLUME NAME"), ("Mountpoint", "MOUNTPOINT"), ("Scope", "SCOPE"), ("Labels", "LABELS")])?);
+            print!("{}", format::render_list(&f, &rows, &format::VOLUME_HEADERS)?);
             Ok(0)
         }
         VolumeCmd::Rm { force, names } => {
@@ -2816,8 +2816,8 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
         Cmd::Attach { no_stdin, container: name, .. } => cmd_attach(&name, no_stdin),
         Cmd::Cp { src, dst, follow, .. } => crate::transfer::cp_with(&src, &dst, follow).map(|_| 0),
         Cmd::Diff { container: name } => crate::transfer::diff(&name).map(|_| 0),
-        Cmd::Commit { author, message, change, container: name, repository, .. } => {
-            let id = crate::transfer::commit(&name, repository.as_deref(), author, message, &change)?;
+        Cmd::Commit { author, message, change, pause, container: name, repository } => {
+            let id = crate::transfer::commit(&name, repository.as_deref(), author, message, &change, pause)?;
             println!("{}", id);
             Ok(0)
         }

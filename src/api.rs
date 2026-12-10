@@ -40,6 +40,15 @@ impl Request {
     }
 }
 
+/// `POST /commit?pause=`: moby pauses when the value is absent or empty
+/// (API >= 1.13); otherwise only 0/no/false/none (any case) turn it off.
+fn commit_pause(v: Option<&str>) -> bool {
+    match v {
+        None | Some("") => true,
+        Some(v) => !matches!(v.to_ascii_lowercase().as_str(), "0" | "no" | "false" | "none"),
+    }
+}
+
 #[derive(Debug)]
 struct HttpError(u16, String);
 
@@ -847,7 +856,7 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
                 None => r.to_string(),
             });
             let changes: Vec<String> = req.query.iter().filter(|(k, _)| k.as_str() == "changes").flat_map(|(_, v)| v.split('\n').map(String::from).collect::<Vec<_>>()).filter(|c| !c.trim().is_empty()).collect();
-            let id = crate::transfer::commit(&name, repo.as_deref(), req.q("author").filter(|a| !a.is_empty()).map(String::from), req.q("comment").filter(|c| !c.is_empty()).map(String::from), &changes)?;
+            let id = crate::transfer::commit(&name, repo.as_deref(), req.q("author").filter(|a| !a.is_empty()).map(String::from), req.q("comment").filter(|c| !c.is_empty()).map(String::from), &changes, commit_pause(req.q("pause")))?;
             conn.json(201, &json!({"Id": id}))?;
         }
         ("GET", ["images", "search"]) => {
@@ -2560,3 +2569,18 @@ mod bug_pbt_g8;
 #[cfg(test)]
 #[path = "bug_pbt/api_g4b.rs"]
 mod bug_pbt_g4b;
+
+#[cfg(test)]
+mod commit_query_tests {
+    use super::commit_pause;
+
+    #[test]
+    fn pause_defaults_on_and_only_false_words_turn_it_off() {
+        for on in [None, Some(""), Some("1"), Some("true"), Some("yes"), Some("True")] {
+            assert!(commit_pause(on), "{:?}", on);
+        }
+        for off in ["0", "no", "false", "none", "FALSE", "No"] {
+            assert!(!commit_pause(Some(off)), "{:?}", off);
+        }
+    }
+}
