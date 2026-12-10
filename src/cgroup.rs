@@ -1,5 +1,5 @@
 use crate::container::Spec;
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
@@ -56,7 +56,7 @@ fn evacuate(dir: &std::path::Path) -> Result<()> {
 pub fn ensure_base() -> Result<PathBuf> {
     let b = base();
     if !PathBuf::from(CG_ROOT).join("cgroup.controllers").exists() {
-        anyhow::bail!("cgroup v2 unified hierarchy is required at /sys/fs/cgroup");
+        bail!("cgroup v2 unified hierarchy is required at /sys/fs/cgroup");
     }
     let subtree = |d: &std::path::Path| fs::read_to_string(d.join("cgroup.subtree_control")).unwrap_or_default();
     if !b.exists() || !available(&b).iter().any(|c| c == "pids") {
@@ -238,7 +238,37 @@ pub fn pids(id: &str) -> Vec<i32> {
 }
 
 pub fn freeze(id: &str, frozen: bool) -> Result<()> {
-    write(&path_for(id), "cgroup.freeze", if frozen { "1" } else { "0" })
+    freeze_dir(&path_for(id), frozen, FREEZE_TIMEOUT)
+}
+
+/// How long a freeze may take before it is abandoned (runc waits as long).
+const FREEZE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// cgroup v2 freezing is asynchronous: writing `cgroup.freeze` starts it and
+/// `cgroup.events` reports `frozen 1` once every task has stopped. Freezing
+/// waits for that, so callers (`pause`, `commit`) never act on a cgroup
+/// whose tasks still run; a cgroup that does not freeze in time is thawed
+/// again and reported.
+fn freeze_dir(dir: &std::path::Path, frozen: bool, timeout: std::time::Duration) -> Result<()> {
+    write(dir, "cgroup.freeze", if frozen { "1" } else { "0" })?;
+    if !frozen {
+        return Ok(());
+    }
+    let deadline = std::time::Instant::now() + timeout;
+    let mut nap = std::time::Duration::from_micros(200);
+    loop {
+        let events = fs::read_to_string(dir.join("cgroup.events")).unwrap_or_default();
+        // No `cgroup.events` (not a cgroup v2 directory): nothing to wait on.
+        if events.is_empty() || events.lines().any(|l| l.trim() == "frozen 1") {
+            return Ok(());
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = write(dir, "cgroup.freeze", "0");
+            bail!("unable to freeze container: its processes did not stop within {}s", timeout.as_secs());
+        }
+        std::thread::sleep(nap);
+        nap = (nap * 2).min(std::time::Duration::from_millis(10));
+    }
 }
 
 pub struct Stats {
@@ -308,4 +338,44 @@ pub fn host_memory() -> u64 {
         })
         .map(|kb| kb * 1024)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod freeze_tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn dir(events: Option<&str>) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("fdock-freeze-{}-{}", std::process::id(), crate::util::random_id()));
+        fs::create_dir_all(&d).unwrap();
+        if let Some(e) = events {
+            fs::write(d.join("cgroup.events"), e).unwrap();
+        }
+        d
+    }
+
+    #[test]
+    fn freeze_returns_once_the_cgroup_reports_frozen() {
+        let d = dir(Some("populated 1\nfrozen 1\n"));
+        freeze_dir(&d, true, Duration::from_secs(1)).unwrap();
+        assert_eq!(fs::read_to_string(d.join("cgroup.freeze")).unwrap(), "1");
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn freeze_that_never_completes_is_undone_and_reported() {
+        let d = dir(Some("populated 1\nfrozen 0\n"));
+        let e = freeze_dir(&d, true, Duration::from_millis(50)).unwrap_err();
+        assert!(e.to_string().starts_with("unable to freeze container"), "{}", e);
+        assert_eq!(fs::read_to_string(d.join("cgroup.freeze")).unwrap(), "0", "thawed again");
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn thaw_does_not_wait() {
+        let d = dir(Some("frozen 1\n"));
+        freeze_dir(&d, false, Duration::from_millis(1)).unwrap();
+        assert_eq!(fs::read_to_string(d.join("cgroup.freeze")).unwrap(), "0");
+        fs::remove_dir_all(d).unwrap();
+    }
 }

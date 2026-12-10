@@ -126,6 +126,8 @@ CASES = [
     ("events", "basic", "$C up -d >/dev/null 2>&1; $C stop -t 0 db >/dev/null 2>&1; sleep 1; $C events --json --since 1m --until 0s db | python3 -c 'import json,sys; print(sorted({(e[\"service\"], e[\"action\"]) for e in map(json.loads, sys.stdin)}))'"),
     ("stats", "basic", "$C up -d >/dev/null 2>&1; $C stats --no-stream --format '{{.Name}}' | sort; $C stats --no-stream --format '{{.Name}}' web"),
     ("export", "basic", "$C up -d >/dev/null 2>&1; $C export -o w.tar web; tar -tf w.tar | grep -c '^etc/hosts$'; $C export --index 3 web; echo rc=$?"),
+    ("volumes", "storage", "mkdir -p bdir && echo bound > bdir/x; $C up -d >/dev/null 2>&1; $C volumes | tr -s ' '; $C volumes -q w; $C volumes --format '{{.Name}} {{.Driver}} {{.Scope}} {{.Mountpoint}} {{.Size}} {{.Links}}'; $C volumes --format json | python3 -c 'import json,sys; print([sorted(json.loads(l)) for l in sys.stdin])'; $C volumes nosuch; echo rc=$?"),
+    ("commit", "basic", "$C up -d >/dev/null 2>&1; $C exec -T web sh -c 'echo changed > /c'; $C commit -a me -m msg -c 'ENV X=1' -c 'LABEL l=v' web cdiff-snap:1 >/dev/null 2>&1; echo rc=$?; $D run --rm cdiff-snap:1 sh -c 'cat /c; echo $X $A'; $D image inspect -f '{{.Author}} {{.Comment}} {{index .Config.Labels \"l\"}} {{index .Config.Labels \"com.docker.compose.service\"}}' cdiff-snap:1; $D inspect -f '{{.State.Paused}}' basic-web-1; $C commit --index 3 web cdiff-x; echo rc=$?; $C commit -c 'BOGUS x' web cdiff-x; echo rc=$?; $D rmi cdiff-snap:1 >/dev/null"),
     ("no such service", "basic", "$C logs nosuch; echo rc=$?"),
     ("no config file", None, "$C ps; echo rc=$?"),
     ("version", None, "$C version; $C version --short"),

@@ -31,7 +31,7 @@ cleanup() {
 cleanup
 $F create --name pa -l app=x -l tier=web "$IMAGE" true >/dev/null
 $F run --name pb -l app=x -l tier=db "$IMAGE" true >/dev/null
-$F run -d --name pc -l app=x "$IMAGE" sleep 60 >/dev/null
+$F run -d --name pc -l app=x "$IMAGE" sleep 600 >/dev/null
 $F network create --label env=prod pn1 >/dev/null
 $F network create --label env=dev pn2 >/dev/null
 $F volume create --label env=prod pv1 >/dev/null
@@ -85,6 +85,9 @@ same "volume label" volume ls --filter label=env=prod --format '{{.Name}}'
 same "volume dangling" volume ls --filter dangling=false --format '{{.Name}}'
 same "volume bad dangling" volume ls --filter dangling=maybe
 same "volume unknown key" volume ls --filter bogus=1
+same "volume fields" volume ls --filter label=env=prod --format '{{.Driver}}|{{.Name}}|{{.Scope}}|{{.Labels}}|{{.Links}}|{{.Size}}|{{.Group}}|{{.Availability}}|{{.Status}}'
+same "volume table" volume ls --filter label=env --format 'table {{.Name}}\t{{.Labels}}\t{{.Size}}'
+same "commit bad change" commit -c 'BOGUS x' pc parity-commit:bad
 same "images reference" images --filter reference=$IMAGE --format '{{.Repository}}'
 same "images reference none" images --filter reference=nomatch --format '{{.Repository}}'
 same "images label" images --filter label=nosuch=label --format '{{.Repository}}'
@@ -142,6 +145,25 @@ create_same --cpuset-mems 0 --blkio-weight 300 --annotation a=b --device-cgroup-
 create_same --blkio-weight-device /dev/null:200 --device-read-bps /dev/null:1mb --device-write-iops /dev/null:100
 create_same --link-local-ip 169.254.1.1 --oom-kill-disable --memory-swappiness 10
 $F volume rm parityvol >/dev/null 2>&1
+
+# commit pauses a running container by default and thaws it; -p=false does
+# not pause. The docker CLI sends pause only when it is false (pause=0).
+commit_pauses() {
+  local since
+  since=$(date +%s)
+  "$@" >/dev/null 2>&1 || { echo "commit failed: $*"; return; }
+  sleep 1
+  printf '%s %s' "$($F events --since "$since" --until "$(date +%s)" --filter container=pc --format '{{.Action}}' | grep -E '^(pause|unpause|commit)$' | tr '\n' ,)" "$($F inspect -f '{{.State.Paused}}' pc)"
+}
+for front in "$F" "$D"; do
+  for args in "" "-p=false"; do
+    got=$(commit_pauses $front commit $args pc parity-commit:x)
+    want="pause,unpause,commit, false"
+    [ -n "$args" ] && want="commit, false"
+    if [ "$got" == "$want" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "DIFF: commit $args via $front: got '$got', want '$want'"; fi
+  done
+done
+$F rmi -f parity-commit:x >/dev/null 2>&1
 
 json='Content-Type: application/json'
 status "unknown filter key" 400 'http://x/containers/json?filters=%7B%22bogus%22%3A%5B%221%22%5D%7D'

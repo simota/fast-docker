@@ -559,6 +559,40 @@ pub fn plain_fields(format: &str) -> Option<Vec<String>> {
     Some(fields)
 }
 
+/// Columns `volume ls` and `compose volumes` accept in table templates.
+pub const VOLUME_HEADERS: [(&str, &str); 10] = [
+    ("Driver", "DRIVER"),
+    ("Name", "VOLUME NAME"),
+    ("Mountpoint", "MOUNTPOINT"),
+    ("Scope", "SCOPE"),
+    ("Labels", "LABELS"),
+    ("Links", "LINKS"),
+    ("Size", "SIZE"),
+    ("Group", "GROUP"),
+    ("Availability", "AVAILABILITY"),
+    ("Status", "STATUS"),
+];
+
+/// One volume as the docker CLI's volume formatter shows it (`volume ls`,
+/// `compose volumes`): labels joined as `k=v,...` in key order, and the
+/// usage and cluster fields a listing does not carry as `N/A`.
+pub fn volume_row<'a>(name: &str, driver: &str, mountpoint: &str, scope: &str, labels: impl IntoIterator<Item = (&'a str, &'a str)>) -> Value {
+    let mut labels: Vec<String> = labels.into_iter().map(|(k, v)| format!("{}={}", k, v)).collect();
+    labels.sort();
+    serde_json::json!({
+        "Availability": "N/A",
+        "Driver": driver,
+        "Group": "N/A",
+        "Labels": labels.join(","),
+        "Links": "N/A",
+        "Mountpoint": mountpoint,
+        "Name": name,
+        "Scope": scope,
+        "Size": "N/A",
+        "Status": "N/A",
+    })
+}
+
 pub fn render_list(format: &str, rows: &[Value], headers: &[(&str, &str)]) -> Result<String> {
     let (is_table, body) = match format.strip_prefix("table") {
         Some(rest) => (true, rest.trim_start().to_string()),
@@ -598,6 +632,18 @@ pub fn render_list(format: &str, rows: &[Value], headers: &[(&str, &str)]) -> Re
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn volume_rows_match_the_docker_volume_formatter() {
+        let r = volume_row("p_data", "local", "/v/p_data/_data", "local", [("z", "1"), ("a", "2")]);
+        assert_eq!(
+            serde_json::to_string(&r).unwrap(),
+            r#"{"Availability":"N/A","Driver":"local","Group":"N/A","Labels":"a=2,z=1","Links":"N/A","Mountpoint":"/v/p_data/_data","Name":"p_data","Scope":"local","Size":"N/A","Status":"N/A"}"#
+        );
+        let table = render_list("table {{.Driver}}\t{{.Name}}", std::slice::from_ref(&r), &VOLUME_HEADERS).unwrap();
+        assert_eq!(table.lines().map(str::split_whitespace).map(|w| w.collect::<Vec<_>>().join(" ")).collect::<Vec<_>>(), vec!["DRIVER VOLUME NAME", "local p_data"]);
+        assert_eq!(render_list("json", &[r], &VOLUME_HEADERS).unwrap().lines().count(), 1);
+    }
 
     // Keep the original clone-based lookup as a compatibility oracle.
     fn legacy_lookup(v: &Value, path: &str) -> Value {

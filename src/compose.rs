@@ -4,7 +4,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use clap::{Args, Subcommand};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -427,6 +427,37 @@ enum ComposeCmd {
         #[arg(short = 'o', long)]
         output: Option<String>,
         service: String,
+    },
+    /// Create a new image from a service container's changes
+    Commit {
+        /// Author (e.g., "John Hannibal Smith <hannibal@a-team.com>")
+        #[arg(short = 'a', long)]
+        author: Option<String>,
+        /// Apply Dockerfile instruction to the created image
+        #[arg(short = 'c', long)]
+        change: Vec<String>,
+        /// index of the container if service has multiple replicas.
+        #[arg(long)]
+        index: Option<usize>,
+        /// Commit message
+        #[arg(short = 'm', long)]
+        message: Option<String>,
+        /// Pause container during commit
+        #[arg(short = 'p', long, default_value_t = true, action = clap::ArgAction::Set, num_args = 0..=1, default_missing_value = "true")]
+        pause: bool,
+        service: String,
+        #[arg(value_name = "REPOSITORY[:TAG]")]
+        reference: Option<String>,
+    },
+    /// List volumes
+    Volumes {
+        /// Format output using a custom template: 'table', 'table TEMPLATE', 'json' or 'TEMPLATE'
+        #[arg(long, default_value = "table")]
+        format: String,
+        /// Only display volume names
+        #[arg(short = 'q', long)]
+        quiet: bool,
+        services: Vec<String>,
     },
     /// Watch build context for service and rebuild/refresh containers when files are updated
     Watch {
@@ -3250,6 +3281,23 @@ fn run(a: ComposeArgs) -> Result<i32> {
             let ct = c.pick_container(&service, index, false)?;
             crate::cli::cmd_attach(&ct.id, no_stdin)
         }
+        ComposeCmd::Commit { author, change, index, message, pause, service, reference } => {
+            let ct = c.pick_container(&service, index, false)?;
+            let mut path = format!("/commit?container={}&pause={}", enc(&ct.id), pause);
+            for (k, v) in [("repo", &reference), ("author", &author), ("comment", &message)] {
+                if let Some(v) = v {
+                    path.push_str(&format!("&{}={}", k, enc(v)));
+                }
+            }
+            for ch in &change {
+                path.push_str(&format!("&changes={}", enc(ch)));
+            }
+            c.progress("", &ct.name, "Committing");
+            let v = c.api.post(&path, None)?;
+            c.progress("", &ct.name, &format!("Committed as {}", scalar(&v["Id"])));
+            Ok(0)
+        }
+        ComposeCmd::Volumes { format, quiet, services } => cmd_volumes(&c, quiet, &format, &services),
         ComposeCmd::Version { .. } | ComposeCmd::Ls { .. } => unreachable!(),
     }
 }
@@ -3436,6 +3484,44 @@ fn cmd_down(c: &Compose, volumes: bool, rmi: Option<&str>, remove_orphans: bool,
             c.progress("Image", &img, "Removed");
         }
     }
+    Ok(0)
+}
+
+/// `compose volumes`: the project's volumes (by project label). Naming
+/// services narrows the list, as docker compose does, to the volumes their
+/// running containers (one-off ones included) mount.
+fn cmd_volumes(c: &Compose, quiet: bool, format: &str, services: &[String]) -> Result<i32> {
+    for s in services {
+        c.p.service(s)?;
+    }
+    let project = label_filter(&[format!("{}={}", L_PROJECT, c.p.name)]);
+    let listed = c.api.get(&format!("/volumes?filters={}", project))?;
+    let mut volumes: Vec<&Value> = listed["Volumes"].as_array().into_iter().flatten().collect();
+    if !services.is_empty() {
+        let used: HashSet<String> = c
+            .containers(false, None)?
+            .iter()
+            .filter(|ct| services.contains(&ct.service))
+            .flat_map(|ct| ct.summary["Mounts"].as_array().cloned().unwrap_or_default())
+            .filter_map(|m| m["Name"].as_str().map(String::from))
+            .collect();
+        volumes.retain(|v| v["Name"].as_str().is_some_and(|n| used.contains(n)));
+    }
+    let rows: Vec<Value> = volumes
+        .iter()
+        .map(|v| {
+            let labels = v["Labels"].as_object().into_iter().flatten().map(|(k, x)| (k.as_str(), x.as_str().unwrap_or("")));
+            format::volume_row(v["Name"].as_str().unwrap_or(""), v["Driver"].as_str().unwrap_or(""), v["Mountpoint"].as_str().unwrap_or(""), v["Scope"].as_str().unwrap_or("local"), labels)
+        })
+        .collect();
+    let template = if quiet {
+        "{{.Name}}"
+    } else if format.is_empty() || format == "table" {
+        "table {{.Driver}}\t{{.Name}}"
+    } else {
+        format
+    };
+    print!("{}", format::render_list(template, &rows, &format::VOLUME_HEADERS)?);
     Ok(0)
 }
 
@@ -3686,6 +3772,47 @@ fn cmd_config(c: &Compose, services: bool, volumes: bool, networks: bool, images
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[derive(clap::Parser)]
+    struct ComposeCli {
+        #[command(flatten)]
+        args: ComposeArgs,
+    }
+
+    fn parse(args: &[&str]) -> ComposeCmd {
+        use clap::Parser;
+        ComposeCli::try_parse_from(std::iter::once("compose").chain(args.iter().copied())).unwrap().args.cmd
+    }
+
+    #[test]
+    fn commit_and_volumes_flags_parse_like_docker_compose() {
+        match parse(&["commit", "web"]) {
+            ComposeCmd::Commit { pause, reference, index, change, .. } => {
+                assert!(pause, "pause defaults to true");
+                assert_eq!((reference, index, change.len()), (None, None, 0));
+            }
+            _ => panic!("not commit"),
+        }
+        match parse(&["commit", "-p=false", "--index", "2", "-a", "me", "-m", "msg", "-c", "ENV A=1", "-c", "LABEL l=v", "web", "repo/x:1"]) {
+            ComposeCmd::Commit { pause, reference, index, change, author, message, service } => {
+                assert!(!pause);
+                assert_eq!(service, "web");
+                assert_eq!(reference.as_deref(), Some("repo/x:1"));
+                assert_eq!(index, Some(2));
+                assert_eq!(change, vec!["ENV A=1", "LABEL l=v"]);
+                assert_eq!((author.as_deref(), message.as_deref()), (Some("me"), Some("msg")));
+            }
+            _ => panic!("not commit"),
+        }
+        match parse(&["volumes", "-q", "a", "b"]) {
+            ComposeCmd::Volumes { quiet, format, services } => {
+                assert!(quiet);
+                assert_eq!(format, "table");
+                assert_eq!(services, vec!["a", "b"]);
+            }
+            _ => panic!("not volumes"),
+        }
+    }
 
     #[test]
     fn interpolation_forms() {
