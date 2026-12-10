@@ -21,8 +21,8 @@
       "edits": [
         {
           "file": "src/ops.rs",
-          "old": "    let cur = c.update_config(|cur| {\n        let s = &mut cur.spec;",
-          "new": "    let mut cur = Container::load(&c.id)?;\n    (|| -> Result<()> {\n        let cur = &mut cur;\n        let s = &mut cur.spec;"
+          "old": "    let cur = c.update_config(|cur| {\n        update_spec(&mut cur.spec, u)?;",
+          "new": "    let mut cur = Container::load(&c.id)?;\n    (|| -> Result<()> {\n        let cur = &mut cur;\n        update_spec(&mut cur.spec, u)?;"
         },
         {
           "file": "src/ops.rs",
@@ -30,7 +30,7 @@
           "new": "        if cur.running() {\n            cgroup::apply(&cgroup::path_for(&cur.id), &cur.spec)?;\n        }\n        Ok(())\n    })()?;\n    std::fs::create_dir_all(cur.dir())?;\n    container::index::add(&container::containers_root(), &cur.name, &cur.id)?;\n    util::write_json(&cur.dir().join(\"config.json\"), &cur)?;\n    crate::events::container(\"update\", &cur, &[]);"
         }
       ],
-      "note": "pre-fix ops::update: Container::load, mutate, save; `save` (removed at HEAD) is spelled out as create_dir_all + index::add + write config.json, its body before 63dd5bc"
+      "note": "pre-fix ops::update: Container::load, mutate, save; `save` (removed at HEAD) is spelled out as create_dir_all + index::add + write config.json, its body before 63dd5bc Re-anchored after the update_spec extraction (G4a)."
     }
   ]
 }
