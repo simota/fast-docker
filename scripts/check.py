@@ -4,6 +4,8 @@
   scripts/check.py              every step (what CI's check job runs)
   scripts/check.py FILTER...    every step, tests limited to FILTER (result: partial)
   scripts/check.py --status     is the last result still valid for the current tree?
+  scripts/check.py --stop-hook  Claude Code Stop hook (.claude/settings.json): blocks the
+                                first stop when the tree has changes without a PASS for it
 
 Full output of each step goes to target/check/<step>.log; the report shows status,
 counts, failing tests with their panic message, and compiler diagnostics. The result
@@ -108,9 +110,36 @@ def status():
     return {"pass": 0, "fail": 1, "partial": 2}[last["result"]]
 
 
+def stop_hook():
+    try:
+        event = json.load(sys.stdin)
+    except ValueError:
+        event = {}
+    if event.get("stop_hook_active"):
+        return 0  # blocked once already: let the agent report whatever it found
+    dirty = bool(git("status", "--porcelain", "--untracked-files=normal").strip())
+    try:
+        last = json.load(open(LAST))
+    except (OSError, ValueError):
+        last = None
+    if last is None and not dirty:
+        return 0  # nothing changed and nothing was checked: not a code change session
+    if last and last["tree"] == fingerprint():
+        if last["result"] == "pass":
+            return 0
+        why = f"the last scripts/check.py result for this tree is {last['result'].upper()}"
+    else:
+        why = "there is no scripts/check.py result for the current tree (changed since the last run)" if last else "the tree has changes and scripts/check.py has not run"
+    print(f"Stop check: {why}. Run scripts/check.py without a filter and base your final report on its result; "
+          "if it cannot pass, say which step fails and why.", file=sys.stderr)
+    return 2
+
+
 def main(argv):
     if argv[:1] == ["--status"]:
         return status()
+    if argv[:1] == ["--stop-hook"]:
+        return stop_hook()
     if any(a.startswith("-") for a in argv):
         print(__doc__)
         return 3
