@@ -1,0 +1,22 @@
+{
+  "name": "proj",
+  "networks": {
+    "default": {
+      "name": "proj_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "web": {
+      "build": {
+        "context": "/tmp/compose-config-pbt/proj",
+        "dockerfile": "Dockerfile"
+      },
+      "command": null,
+      "entrypoint": null,
+      "networks": {
+        "default": null
+      }
+    }
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "name": "proj",
+  "networks": {
+    "default": {
+      "name": "proj_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "db": {
+      "command": null,
+      "entrypoint": null,
+      "image": "a",
+      "networks": {
+        "default": null
+      },
+      "post_start": [
+        {
+          "command": [
+            "a"
+          ]
+        }
+      ]
+    }
+  }
+}

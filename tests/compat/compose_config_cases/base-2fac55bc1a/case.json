@@ -1,0 +1,7 @@
+{
+  "args": [],
+  "env": {},
+  "family": "base",
+  "kind": "json",
+  "signature": "json missing: networks.*.ipam"
+}

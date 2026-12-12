@@ -1,0 +1,11 @@
+name: proj
+services:
+  web:
+    build:
+      context: /tmp/compose-config-pbt/proj
+      dockerfile: Dockerfile
+    networks:
+      default: null
+networks:
+  default:
+    name: proj_default

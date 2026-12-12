@@ -1,0 +1,6 @@
+services:
+  cache:
+    image: a
+    gpus:
+      -
+        count: all

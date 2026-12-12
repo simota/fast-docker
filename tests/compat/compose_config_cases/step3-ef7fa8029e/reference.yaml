@@ -1,0 +1,11 @@
+name: proj
+services:
+  cache:
+    gpus:
+      - count: -1
+    image: a
+    networks:
+      default: null
+networks:
+  default:
+    name: proj_default

@@ -1,0 +1,6 @@
+services:
+  db:
+    image: a
+    post_start:
+      -
+        command: a

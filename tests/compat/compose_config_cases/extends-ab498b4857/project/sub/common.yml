@@ -1,0 +1,3 @@
+services:
+  base0_0:
+    build: {}

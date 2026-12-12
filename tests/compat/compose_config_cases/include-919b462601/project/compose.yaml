@@ -1,0 +1,6 @@
+include:
+  -
+    path: "./inc/p0/compose.yaml"
+services:
+  i00:
+    image: a

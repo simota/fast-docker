@@ -1,0 +1,24 @@
+{
+  "name": "proj",
+  "networks": {
+    "default": {
+      "name": "proj_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "cache": {
+      "command": null,
+      "entrypoint": null,
+      "gpus": [
+        {
+          "count": -1
+        }
+      ],
+      "image": "a",
+      "networks": {
+        "default": null
+      }
+    }
+  }
+}
