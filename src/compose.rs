@@ -655,7 +655,7 @@ pub fn parse_dotenv(text: &str, lookup: &dyn Fn(&str) -> Option<String>) -> Resu
         let value = if let Some(inner) = v.strip_prefix('"').and_then(|x| x.strip_suffix('"')) {
             let known: HashMap<String, String> = out.iter().cloned().collect();
             let unescaped = inner.replace("\\n", "\n").replace("\\\"", "\"");
-            interpolate(&unescaped, &|n| known.get(n).cloned().or_else(|| lookup(n)))?
+            interpolate(&unescaped, &|n| lookup(n).or_else(|| known.get(n).cloned()))?
         } else if let Some(inner) = v.strip_prefix('\'').and_then(|x| x.strip_suffix('\'')) {
             inner.to_string()
         } else {
@@ -664,7 +664,7 @@ pub fn parse_dotenv(text: &str, lookup: &dyn Fn(&str) -> Option<String>) -> Resu
                 None => v,
             };
             let known: HashMap<String, String> = out.iter().cloned().collect();
-            interpolate(&v, &|n| known.get(n).cloned().or_else(|| lookup(n)))?
+            interpolate(&v, &|n| lookup(n).or_else(|| known.get(n).cloned()))?
         };
         out.retain(|(x, _)| *x != k);
         out.push((k, value));
@@ -754,48 +754,6 @@ pub fn interpolate(s: &str, lookup: &dyn Fn(&str) -> Option<String>) -> Result<S
     Ok(out)
 }
 
-fn interpolate_value(v: &mut Value, lookup: &dyn Fn(&str) -> Option<String>) -> Result<()> {
-    match v {
-        Value::String(s) => *s = interpolate(s, lookup)?,
-        Value::Array(a) => {
-            for x in a {
-                interpolate_value(x, lookup)?;
-            }
-        }
-        Value::Object(m) => {
-            for x in m.values_mut() {
-                interpolate_value(x, lookup)?;
-            }
-        }
-        _ => {}
-    }
-    Ok(())
-}
-
-fn merge(base: &mut Value, over: Value) {
-    match (base, over) {
-        (Value::Object(b), Value::Object(o)) => {
-            for (k, v) in o {
-                match b.get_mut(&k) {
-                    Some(existing) if existing.is_object() && v.is_object() => merge(existing, v),
-                    Some(existing) if existing.is_array() && v.is_array() && matches!(k.as_str(), "ports" | "expose" | "volumes" | "dns" | "dns_search" | "cap_add" | "cap_drop" | "devices" | "env_file" | "external_links" | "extra_hosts" | "security_opt" | "volumes_from" | "secrets" | "configs") => {
-                        let arr = existing.as_array_mut().unwrap();
-                        for x in v.as_array().unwrap() {
-                            if !arr.contains(x) {
-                                arr.push(x.clone());
-                            }
-                        }
-                    }
-                    _ => {
-                        b.insert(k, v);
-                    }
-                }
-            }
-        }
-        (b, o) => *b = o,
-    }
-}
-
 pub fn normalize_project_name(s: &str) -> String {
     s.to_lowercase().chars().filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '_' || *c == '-').collect::<String>().trim_start_matches(['_', '-']).to_string()
 }
@@ -807,6 +765,7 @@ struct Project {
     env: BTreeMap<String, String>,
     doc: Value,
     profiles: Vec<String>,
+    model: crate::compose_load::Model,
 }
 
 #[derive(Debug)]
@@ -857,6 +816,20 @@ fn clean(p: &Path) -> PathBuf {
     out
 }
 
+fn name_from_files(files: &[PathBuf], env: &BTreeMap<String, String>) -> Result<String> {
+    let mut name = String::new();
+    for f in files {
+        let text = std::fs::read(f).map_err(|e| anyhow!("failed to read file {:?}: open {}: {}", f.display().to_string(), f.display(), if e.kind() == std::io::ErrorKind::NotFound { "no such file or directory".to_string() } else { e.to_string() }))?;
+        for (doc, _) in crate::compose_yaml::load_documents(&text)? {
+            if let Some(n) = doc.get("name").filter(|n| !n.is_null()).map(crate::compose_model::go_sprint).filter(|n| !n.is_empty()) {
+                name = n;
+            }
+        }
+    }
+    let name = interpolate(&name, &|n| env.get(n).cloned()).map_err(|e| anyhow!("error while interpolating name: {}", e))?;
+    Ok(normalize_project_name(&name))
+}
+
 impl Project {
     fn load(a: &ComposeArgs) -> Result<Project> {
         let cwd = std::env::current_dir()?;
@@ -890,37 +863,40 @@ impl Project {
         }
         let mut env = dotenv;
         env.extend(os_env);
-        let lookup = |n: &str| env.get(n).cloned();
-        let mut doc = json!({});
-        for f in &files {
-            let text = std::fs::read_to_string(f).with_context(|| format!("open {}", f.display()))?;
-            let mut v: Value = serde_yaml::from_str(&text).with_context(|| format!("parsing {}", f.display()))?;
-            if v.is_null() {
-                bail!("empty compose file");
-            }
-            interpolate_value(&mut v, &lookup)?;
-            merge(&mut doc, v);
-        }
-        let name = a
-            .project_name
-            .clone()
-            .or_else(|| env.get("COMPOSE_PROJECT_NAME").filter(|v| !v.is_empty()).cloned())
-            .or_else(|| doc["name"].as_str().map(String::from))
-            .unwrap_or_else(|| dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
-        let name = normalize_project_name(&name);
-        if name.is_empty() {
-            bail!("project name must not be empty");
-        }
+        let explicit = a.project_name.clone().or_else(|| env.get("COMPOSE_PROJECT_NAME").filter(|v| !v.is_empty()).cloned());
         let mut profiles = a.profile.clone();
         if profiles.is_empty() {
             if let Some(p) = env.get("COMPOSE_PROFILES") {
                 profiles = p.split(',').filter(|s| !s.is_empty()).map(String::from).collect();
             }
         }
-        if doc["services"].is_null() {
-            doc["services"] = json!({});
+        Project::open(files, dir, env, explicit, profiles).map_err(|e| match e.downcast::<ExitCode>() {
+            Ok(code) => code.into(),
+            Err(e) => ExitCode(15, format!("{:#}", e)).into(),
+        })
+    }
+
+    fn open(files: Vec<PathBuf>, dir: PathBuf, mut env: BTreeMap<String, String>, explicit: Option<String>, profiles: Vec<String>) -> Result<Project> {
+        let name = match explicit {
+            Some(n) if normalize_project_name(&n) != n => bail!("invalid project name {:?}: must consist only of lowercase alphanumeric characters, hyphens, and underscores as well as start with a letter or number", n),
+            Some(n) => n,
+            None => {
+                let from_files = name_from_files(&files, &env)?;
+                if from_files.is_empty() {
+                    normalize_project_name(&dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())
+                } else {
+                    from_files
+                }
+            }
+        };
+        env.insert("COMPOSE_PROJECT_NAME".into(), name.clone());
+        let paths: Vec<String> = files.iter().map(|f| f.display().to_string()).collect();
+        let model = crate::compose_load::load(&paths, &dir.display().to_string(), &env, &name, &profiles)?;
+        if name.is_empty() {
+            bail!("project name must not be empty");
         }
-        Ok(Project { name, dir, files, env, doc, profiles })
+        let doc = model.runtime_doc()?;
+        Ok(Project { name, dir, files, env, doc, profiles, model })
     }
 
     fn services(&self) -> &Map<String, Value> {
@@ -941,40 +917,12 @@ impl Project {
     }
 
     fn deps(&self, name: &str) -> Vec<(String, String, bool, bool)> {
-        let s = &self.services()[name];
-        let mut out = Vec::new();
-        match &s["depends_on"] {
-            Value::Array(a) => {
-                for d in a.iter().filter_map(Value::as_str) {
-                    out.push((d.to_string(), "service_started".to_string(), false, true));
-                }
-            }
-            Value::Object(m) => {
-                for (d, c) in m {
-                    out.push((d.clone(), c["condition"].as_str().unwrap_or("service_started").to_string(), c["restart"].as_bool().unwrap_or(false), c["required"].as_bool().unwrap_or(true)));
-                }
-            }
-            _ => {}
-        }
-        if let Some(nm) = s["network_mode"].as_str().and_then(|n| n.strip_prefix("service:")) {
-            if !out.iter().any(|d| d.0 == nm) {
-                out.push((nm.to_string(), "service_started".to_string(), false, true));
-            }
-        }
-        for vf in s["volumes_from"].as_array().into_iter().flatten().filter_map(Value::as_str) {
-            if !vf.starts_with("container:") {
-                let svc = vf.split(':').next().unwrap_or(vf).to_string();
-                if !out.iter().any(|d| d.0 == svc) {
-                    out.push((svc, "service_started".to_string(), false, true));
-                }
-            }
-        }
-        for l in s["links"].as_array().into_iter().flatten().filter_map(Value::as_str) {
-            let svc = l.split(':').next().unwrap_or(l).to_string();
-            if !out.iter().any(|d| d.0 == svc) {
-                out.push((svc, "service_started".to_string(), false, true));
-            }
-        }
+        let mut out: Vec<(String, String, bool, bool)> = self.services()[name]["depends_on"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(d, c)| (d.clone(), c["condition"].as_str().unwrap_or("service_started").to_string(), c["restart"].as_bool().unwrap_or(false), c["required"].as_bool().unwrap_or(true)))
+            .collect();
         out.sort();
         out
     }
@@ -1196,7 +1144,7 @@ fn scalar(v: &Value) -> String {
 fn duration_ns(v: &Value) -> Result<i64> {
     match v {
         Value::Number(n) => Ok(n.as_i64().unwrap_or(0) * 1_000_000_000),
-        Value::String(s) => Ok(crate::health::parse_duration(s)? as i64),
+        Value::String(s) => crate::compose_model::parse_go_duration(s),
         _ => Ok(0),
     }
 }
@@ -1340,28 +1288,11 @@ fn mounts_for(p: &Project, s: &Value) -> Result<(Vec<String>, Vec<Value>)> {
     let mut binds = Vec::new();
     let mut mounts = Vec::new();
     for v in s["volumes"].as_array().into_iter().flatten() {
-        if let Some(spec) = v.as_str() {
-            let parts: Vec<&str> = spec.splitn(3, ':').collect();
-            match parts.len() {
-                1 => mounts.push(json!({"Type": "volume", "Target": parts[0], "VolumeOptions": {}})),
-                _ => {
-                    let (src, dst, mode) = (parts[0], parts[1], parts.get(2).copied().unwrap_or(""));
-                    if is_path(src) {
-                        let src = p.resolve_path(src);
-                        binds.push(if mode.is_empty() { format!("{}:{}", src, dst) } else { format!("{}:{}:{}", src, dst, mode) });
-                    } else {
-                        let ro = mode.split(',').any(|m| m == "ro");
-                        let mut m = json!({"Type": "volume", "Source": p.volume_name(src), "Target": dst, "VolumeOptions": {}});
-                        if ro {
-                            m["ReadOnly"] = json!(true);
-                        }
-                        if mode.split(',').any(|m| m == "nocopy") {
-                            m["VolumeOptions"]["NoCopy"] = json!(true);
-                        }
-                        mounts.push(m);
-                    }
-                }
-            }
+        if v["type"] == "bind" && v["bind"]["create_host_path"].as_bool() == Some(true) {
+            let opts: Vec<&str> = [v["read_only"].as_bool().unwrap_or(false).then_some("ro"), v["bind"]["selinux"].as_str(), v["bind"]["propagation"].as_str()].into_iter().flatten().collect();
+            let src = scalar(&v["source"]);
+            let dst = scalar(&v["target"]);
+            binds.push(if opts.is_empty() { format!("{}:{}", src, dst) } else { format!("{}:{}:{}", src, dst, opts.join(",")) });
             continue;
         }
         let kind = v["type"].as_str().unwrap_or("volume");
@@ -1372,7 +1303,7 @@ fn mounts_for(p: &Project, s: &Value) -> Result<(Vec<String>, Vec<Value>)> {
         }
         match kind {
             "bind" => {
-                m["Source"] = json!(p.resolve_path(&scalar(&v["source"])));
+                m["Source"] = json!(scalar(&v["source"]));
                 let mut bo = Map::new();
                 if let Some(pr) = v["bind"]["propagation"].as_str() {
                     bo.insert("Propagation".into(), json!(pr));
@@ -1729,11 +1660,8 @@ impl Compose {
     fn build(&self, service: &str, no_cache: bool, pull: bool, quiet: bool, extra_args: &[String]) -> Result<()> {
         let s = &self.p.services()[service];
         let b = &s["build"];
-        let (context, dockerfile) = match b {
-            Value::String(c) => (c.clone(), None),
-            o => (o["context"].as_str().unwrap_or(".").to_string(), o["dockerfile"].as_str().map(String::from)),
-        };
-        let context = self.p.resolve_path(&context);
+        let context = scalar(&b["context"]);
+        let dockerfile = b["dockerfile"].as_str().map(String::from);
         let mut args: Vec<String> = kv_list(&b["args"], '=').into_iter().filter_map(|(k, v)| v.or_else(|| self.p.lookup_env(&k)).map(|v| format!("{}={}", k, v))).collect();
         args.extend(extra_args.iter().cloned());
         let mut labels: Vec<String> = kv_list(&b["labels"], '=').into_iter().map(|(k, v)| format!("{}={}", k, v.unwrap_or_default())).collect();
@@ -1758,7 +1686,7 @@ impl Compose {
             ssh: Vec::new(),
             session: None,
             named_contexts: Vec::new(),
-            extra_hosts: kv_list(&b["extra_hosts"], ':').into_iter().map(|(k, v)| format!("{}:{}", k, v.unwrap_or_default())).collect(),
+            extra_hosts: kv_list(&b["extra_hosts"], '=').into_iter().map(|(k, v)| format!("{}:{}", k, v.unwrap_or_default())).collect(),
         };
         if !quiet {
             self.progress("Service", service, "Building");
@@ -1827,7 +1755,7 @@ impl Compose {
             labels.insert(L_NETWORK.into(), json!(key));
             labels.insert(L_PROJECT.into(), json!(self.p.name));
             labels.insert(L_VERSION.into(), json!(COMPOSE_VERSION));
-            let ipam = if def["ipam"].is_object() {
+            let ipam = if def["ipam"].as_object().is_some_and(|m| !m.is_empty()) {
                 let cfg: Vec<Value> = def["ipam"]["config"].as_array().into_iter().flatten().map(|c| {
                     let mut o = json!({"Subnet": scalar(&c["subnet"])});
                     for (k, key) in [("gateway", "Gateway"), ("ip_range", "IPRange")] {
@@ -1865,13 +1793,8 @@ impl Compose {
         let mut keys: BTreeSet<String> = BTreeSet::new();
         for s in services {
             for v in self.p.services()[s]["volumes"].as_array().into_iter().flatten() {
-                let src = match v.as_str() {
-                    Some(spec) => spec.split(':').next().unwrap_or_default().to_string(),
-                    None if v["type"].as_str().unwrap_or("volume") == "volume" => scalar(&v["source"]),
-                    None => String::new(),
-                };
-                let short_anon = v.as_str().map(|spec| !spec.contains(':')).unwrap_or(false);
-                if !src.is_empty() && !short_anon && !is_path(&src) {
+                let src = if v["type"] == "volume" { scalar(&v["source"]) } else { String::new() };
+                if !src.is_empty() {
                     if self.p.doc["volumes"].get(&src).is_none() {
                         bail!("service {:?} refers to undefined volume {}: invalid compose project", s, src);
                     }
@@ -2029,12 +1952,7 @@ impl Compose {
                 None => h,
             }).collect(),
         };
-        let devices: Vec<Value> = str_list(&s["devices"]).into_iter().map(|d| {
-            let parts: Vec<&str> = d.split(':').collect();
-            let host = parts[0].to_string();
-            let ctr = parts.get(1).map(|x| x.to_string()).unwrap_or_else(|| host.clone());
-            json!({"PathOnHost": host, "PathInContainer": ctr, "CgroupPermissions": parts.get(2).copied().unwrap_or("rwm")})
-        }).collect();
+        let devices: Vec<Value> = s["devices"].as_array().into_iter().flatten().map(|d| json!({"PathOnHost": scalar(&d["source"]), "PathInContainer": scalar(&d["target"]), "CgroupPermissions": d["permissions"].as_str().unwrap_or("rwm")})).collect();
         let device_requests = device_requests(service, s)?;
         let limits = &s["deploy"]["resources"]["limits"];
         let reservations = &s["deploy"]["resources"]["reservations"];
@@ -3070,8 +2988,13 @@ fn run(a: ComposeArgs) -> Result<i32> {
     if let ComposeCmd::Ls { all, quiet, format, filter } = &a.cmd {
         return cmd_ls(*all, *quiet, format.as_deref(), filter);
     }
+    if let ComposeCmd::Up { watch: true, detach, wait, no_start, .. } = &a.cmd {
+        if *detach || *wait || *no_start {
+            bail!("--watch cannot be combined with {}", if *detach { "--detach" } else if *wait { "--wait" } else { "--no-start" });
+        }
+    }
     let p = Project::load(&a)?;
-    let c = Compose { p, api: Api, out: Mutex::new(()), hook_prefix_width: AtomicUsize::new(0) };
+    let mut c = Compose { p, api: Api, out: Mutex::new(()), hook_prefix_width: AtomicUsize::new(0) };
     match a.cmd {
         ComposeCmd::Up { detach, build, no_build, force_recreate, no_recreate, no_deps, no_start, remove_orphans, scale, wait, wait_timeout, timeout, abort_on_container_exit, exit_code_from, pull, quiet_pull, no_log_prefix, no_color: _, always_recreate_deps: _, watch, services } => {
             let selected = c.p.select(&services, !no_deps)?;
@@ -3079,9 +3002,6 @@ fn run(a: ComposeArgs) -> Result<i32> {
             // Watch rules are checked before anything is created, so a
             // misconfigured `develop` section fails without side effects.
             let triggers = if watch {
-                if detach || wait || no_start {
-                    bail!("--watch cannot be combined with {}", if detach { "--detach" } else if wait { "--wait" } else { "--no-start" });
-                }
                 Some(c.watch_triggers(&services)?)
             } else {
                 None
@@ -3337,7 +3257,7 @@ fn run(a: ComposeArgs) -> Result<i32> {
             }
             Ok(code)
         }
-        ComposeCmd::Config { services, volumes, networks, images, profiles, quiet, format, hash, output, no_interpolate: _, resolve_image_digests: _, services_filter } => cmd_config(&c, services, volumes, networks, images, profiles, quiet, format.as_deref(), hash.as_deref(), output.as_deref(), &services_filter),
+        ComposeCmd::Config { services, volumes, networks, images, profiles, quiet, format, hash, output, no_interpolate: _, resolve_image_digests: _, services_filter } => cmd_config(&mut c, services, volumes, networks, images, profiles, quiet, format.as_deref(), hash.as_deref(), output.as_deref(), &services_filter),
         ComposeCmd::Top { services } => {
             let ctrs = c.selected_containers(&services, false)?;
             for ct in ctrs {
@@ -3870,7 +3790,7 @@ fn cmd_ls(all: bool, quiet: bool, format: Option<&str>, filter: &[String]) -> Re
 }
 
 #[allow(clippy::too_many_arguments)]
-fn cmd_config(c: &Compose, services: bool, volumes: bool, networks: bool, images: bool, profiles: bool, quiet: bool, format: Option<&str>, hash: Option<&str>, output: Option<&str>, filter: &[String]) -> Result<i32> {
+fn cmd_config(c: &mut Compose, services: bool, volumes: bool, networks: bool, images: bool, profiles: bool, quiet: bool, format: Option<&str>, hash: Option<&str>, output: Option<&str>, filter: &[String]) -> Result<i32> {
     let names: Vec<String> = c.p.select(filter, false)?;
     let mut sorted = names.clone();
     sorted.sort();
@@ -3917,85 +3837,19 @@ fn cmd_config(c: &Compose, services: bool, volumes: bool, networks: bool, images
         }
         return Ok(0);
     }
+    let fmt = match format.unwrap_or("yaml") {
+        "json" => crate::compose_model::Fmt::Json,
+        "yaml" => crate::compose_model::Fmt::Yaml,
+        other => bail!("unsupported format {:?}", other),
+    };
+    let profiles = c.p.profiles.clone();
+    let text = c.p.model.config(filter, &profiles, fmt)?;
     if quiet {
         return Ok(0);
     }
-    let mut doc = Map::new();
-    doc.insert("name".into(), json!(c.p.name));
-    let mut svcs = Map::new();
-    for s in &sorted {
-        let mut v = c.p.services()[s].clone();
-        if let Value::Object(m) = &mut v {
-            if let Some(cmd) = m.get("command").cloned() {
-                m.insert("command".into(), json!(command(&cmd)?));
-            }
-            if let Some(ep) = m.get("entrypoint").cloned() {
-                m.insert("entrypoint".into(), json!(command(&ep)?));
-            }
-            let env = service_env(&c.p, &c.p.services()[s])?;
-            if !env.is_empty() {
-                m.insert("environment".into(), json!(env));
-            }
-            m.remove("env_file");
-            if !m.contains_key("network_mode") && !m.contains_key("networks") {
-                m.insert("networks".into(), json!({"default": null}));
-            }
-            if let Some(ports) = m.get("ports").cloned() {
-                let parsed: Vec<Value> = parse_ports(&ports)?.into_iter().map(|p| {
-                    let mut o = json!({"mode": "ingress", "target": p.target});
-                    if !p.host_ip.is_empty() {
-                        o["host_ip"] = json!(p.host_ip);
-                    }
-                    if !p.published.is_empty() {
-                        o["published"] = json!(p.published);
-                    }
-                    o["protocol"] = json!(p.protocol);
-                    o
-                }).collect();
-                m.insert("ports".into(), json!(parsed));
-            }
-        }
-        svcs.insert(s.clone(), v);
-    }
-    let mut net_keys: BTreeSet<String> = BTreeSet::new();
-    for s in &sorted {
-        for (k, _) in c.p.service_networks(s) {
-            net_keys.insert(k);
-        }
-    }
-    let mut nets = Map::new();
-    for k in net_keys {
-        let mut n = c.p.doc["networks"][&k].clone();
-        if !n.is_object() {
-            n = json!({});
-        }
-        n["name"] = json!(c.p.network_name(&k));
-        nets.insert(k, n);
-    }
-    if !nets.is_empty() {
-        doc.insert("networks".into(), Value::Object(nets));
-    }
-    doc.insert("services".into(), Value::Object(svcs));
-    for kind in ["volumes", "secrets", "configs"] {
-        if let Some(m) = c.p.doc[kind].as_object() {
-            let mut out = Map::new();
-            for (k, v) in m {
-                let mut v = if v.is_object() { v.clone() } else { json!({}) };
-                if kind == "volumes" {
-                    v["name"] = json!(c.p.volume_name(k));
-                } else if let Some(f) = v["file"].as_str() {
-                    v["file"] = json!(c.p.resolve_path(f));
-                    v["name"] = json!(format!("{}_{}", c.p.name, k));
-                }
-                out.insert(k.clone(), v);
-            }
-            doc.insert(kind.into(), Value::Object(out));
-        }
-    }
-    let text = if format == Some("json") { serde_json::to_string_pretty(&Value::Object(doc))? } else { serde_yaml::to_string(&Value::Object(doc))? };
     match output {
-        Some(path) => std::fs::write(path, &text)?,
-        None => print!("{}", text),
+        Some(path) if !text.is_empty() => std::fs::write(path, &text)?,
+        _ => print!("{}", text),
     }
     Ok(0)
 }
@@ -4213,11 +4067,19 @@ secrets:
         assert_eq!(shell_split(r#"sh -c "echo hi; sleep 1" 'a b' c\ d"#).unwrap(), vec!["sh", "-c", "echo hi; sleep 1", "a b", "c d"]);
     }
 
+    fn load_project(yaml: &str) -> Project {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!("fdock-compose-load-{}-{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("compose.yaml");
+        std::fs::write(&file, yaml).unwrap();
+        Project::open(vec![file], dir, BTreeMap::new(), Some("p".into()), Vec::new()).unwrap()
+    }
+
     #[test]
     fn levels_keep_dependencies_in_earlier_levels() {
         let yaml = "services:\n  db: {image: x}\n  cache: {image: x}\n  api: {image: x, depends_on: [db, cache]}\n  web: {image: x, depends_on: {api: {condition: service_healthy}}}\n  side: {image: x, network_mode: \"service:db\"}\n  lone: {image: x}\n";
-        let doc: Value = serde_yaml::from_str(yaml).unwrap();
-        let p = Project { name: "p".into(), dir: PathBuf::from("."), files: vec![], env: BTreeMap::new(), doc, profiles: vec![] };
+        let p = load_project(yaml);
         let all: BTreeSet<String> = p.services().keys().cloned().collect();
         let order = p.order(&all).unwrap();
         let levels = p.levels(&order);

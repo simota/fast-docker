@@ -180,7 +180,11 @@ pub fn parse_triggers(name: &str, svc: &Value, resolve: &dyn Fn(&str) -> PathBuf
         if action == Action::Rebuild && svc["build"].is_null() {
             return Err(what("action rebuild requires the service to have a build section".into()));
         }
-        let exec = match (&r["exec"], action) {
+        let exec_v = match &r["exec"] {
+            Value::Object(m) if m.values().all(Value::is_null) => &Value::Null,
+            e => e,
+        };
+        let exec = match (exec_v, action) {
             (Value::Null, Action::SyncExec) => return Err(what("action sync+exec requires exec.command".into())),
             (Value::Null, _) => None,
             (e, Action::SyncExec) => Some(exec_spec(e).map_err(|e| what(format!("{:#}", e)))?),

@@ -29,6 +29,7 @@ ureq = { version = "2", default-features = false, features = ["tls", "json"] }
 base64 = "0.22"
 regex = { version = "1", default-features = false, features = ["std", "unicode-perl"] }
 serde_yaml = "0.9"
+unsafe-libyaml = "0.2"
 ring = "0.17"
 rustls = { version = ">=0.23.27, <0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
 
