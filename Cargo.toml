@@ -1,5 +1,5 @@
 [package]
-name = "fdock"
+name = "fast-docker"
 version = "0.1.0"
 edition = "2021"
 description = "Daemonless, Docker-compatible container engine"
@@ -8,7 +8,7 @@ license = "Apache-2.0"
 build = "build.rs"
 
 [[bin]]
-name = "fdock"
+name = "fast-docker"
 path = "src/main.rs"
 
 [dependencies]

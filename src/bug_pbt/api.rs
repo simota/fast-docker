@@ -2,7 +2,7 @@
 //! request parsing, version negotiation, HTTP framing, status mapping and
 //! error texts. Requests go through the real `Conn`/`handle_conn` over a
 //! `UnixStream::pair()`; routes that read the store run in a child process
-//! with an isolated FDOCK_ROOT (`isolated`). Expected values come from HTTP/1.1
+//! with an isolated FAST_DOCKER_ROOT (`isolated`). Expected values come from HTTP/1.1
 //! framing rules, the version range the server reports, or fixed Docker texts,
 //! never from the server's own helpers.
 
@@ -13,19 +13,19 @@ use std::fmt::Debug;
 
 // ---------------------------------------------------------------- harness
 
-/// Runs `body` in a child test process with its own FDOCK_ROOT, so routes that
+/// Runs `body` in a child test process with its own FAST_DOCKER_ROOT, so routes that
 /// read `util::root()` (and process-wide flags) cannot see or disturb other tests.
 fn isolated(test: &str, body: impl FnOnce()) {
-    if std::env::var("FDOCK_API_PBT_TEST").as_deref() == Ok(test) {
+    if std::env::var("FAST_DOCKER_API_PBT_TEST").as_deref() == Ok(test) {
         body();
         return;
     }
-    let root = std::env::temp_dir().join(format!("fdock-api-pbt-{}", util::random_id()));
+    let root = std::env::temp_dir().join(format!("fast-docker-api-pbt-{}", util::random_id()));
     std::fs::create_dir_all(&root).unwrap();
     let out = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", test, "--nocapture", "--include-ignored", "--test-threads=1"])
-        .env("FDOCK_API_PBT_TEST", test)
-        .env("FDOCK_ROOT", &root)
+        .env("FAST_DOCKER_API_PBT_TEST", test)
+        .env("FAST_DOCKER_ROOT", &root)
         .output()
         .unwrap();
     let _ = std::fs::remove_dir_all(&root);
@@ -790,7 +790,7 @@ fn d28_example_nosuch_gets_latest() {
 
 /// Imports a one-file image as `pbt:latest` into the isolated store.
 fn import_small_image() {
-    let dir = std::env::temp_dir().join(format!("fdock-api-pbt-img-{}", util::random_id()));
+    let dir = std::env::temp_dir().join(format!("fast-docker-api-pbt-img-{}", util::random_id()));
     std::fs::create_dir_all(&dir).unwrap();
     let tar_path = dir.join("rootfs.tar");
     {

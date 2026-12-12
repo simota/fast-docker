@@ -13,7 +13,7 @@
   "examples": [
     "logs::bug_pbt_g8::c21_example_details_print_label_attrs"
   ],
-  "note": "Docker query-escapes attrs keys/values in --details (moby attrsByteSlice uses url.QueryEscape); fdock prints them raw. The ignored property logs::bug_pbt_g8::c21_prop_details_escape_attrs_like_docker keeps the counterexample; the adopted property uses keys/values that QueryEscape leaves unchanged.",
+  "note": "Docker query-escapes attrs keys/values in --details (moby attrsByteSlice uses url.QueryEscape); fast-docker prints them raw. The ignored property logs::bug_pbt_g8::c21_prop_details_escape_attrs_like_docker keeps the counterexample; the adopted property uses keys/values that QueryEscape leaves unchanged.",
   "mutants": [
     {
       "name": "c21_attrs_not_recorded",

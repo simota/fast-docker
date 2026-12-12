@@ -4,8 +4,8 @@
     "94aded9"
   ],
   "source": "commit message ('the CLI prints the warnings the API returns'); git show 94aded9",
-  "title": "fdock run/create did not print the create warnings the API returns",
-  "contract": "`fdock create` prints as 'WARNING: ...' exactly the warnings POST /containers/create returns for the docker CLI's body, which are dockerd's",
+  "title": "fast-docker run/create did not print the create warnings the API returns",
+  "contract": "`fast-docker create` prints as 'WARNING: ...' exactly the warnings POST /containers/create returns for the docker CLI's body, which are dockerd's",
   "status": "pbt",
   "tests": [
     "create_g4a::d32_prop_cli_prints_the_create_warnings_the_api_returns",

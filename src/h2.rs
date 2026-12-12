@@ -380,7 +380,7 @@ impl Conn {
             id
         };
         let rx = self.register(id);
-        let mut h: Vec<(&str, &str)> = vec![(":method", "POST"), (":scheme", "http"), (":path", path), (":authority", "localhost"), ("content-type", "application/grpc"), ("te", "trailers"), ("user-agent", "grpc-fdock")];
+        let mut h: Vec<(&str, &str)> = vec![(":method", "POST"), (":scheme", "http"), (":path", path), (":authority", "localhost"), ("content-type", "application/grpc"), ("te", "trailers"), ("user-agent", "grpc-fast-docker")];
         h.extend_from_slice(metadata);
         let s = Stream { id, conn: self.clone(), rx, buf: Vec::new(), remote_closed: false, server: false, sent_headers: AtomicBool::new(true), headers: Vec::new(), trailers: Vec::new() };
         self.send_headers(id, &h, false)?;

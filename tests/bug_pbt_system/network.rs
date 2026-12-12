@@ -20,7 +20,7 @@ fn iptables_has(args: &[&str]) -> bool {
 }
 
 fn net_inspect(s: &Sys, name: &str) -> Option<serde_json::Value> {
-    let o = s.fdock(&["network", "inspect", name]);
+    let o = s.fast_docker(&["network", "inspect", name]);
     if !o.ok() {
         return None;
     }
@@ -28,10 +28,10 @@ fn net_inspect(s: &Sys, name: &str) -> Option<serde_json::Value> {
 }
 
 fn net_names(s: &Sys) -> Vec<String> {
-    s.fdock(&["network", "ls", "--format", "{{.Name}}"]).stdout.lines().map(String::from).collect()
+    s.fast_docker(&["network", "ls", "--format", "{{.Name}}"]).stdout.lines().map(String::from).collect()
 }
 
-/// fdock names a user bridge `fdk-` + the first 11 characters of the network ID.
+/// fast-docker names a user bridge `fdk-` + the first 11 characters of the network ID.
 fn default_bridge_name(id: &str) -> String {
     format!("fdk-{}", &id[..11])
 }
@@ -43,14 +43,14 @@ fn reap_bridge(s: &Sys, bridge: &str) {
         return;
     }
     let opt = format!("com.docker.network.bridge.name={}", bridge);
-    let _ = s.fdock(&["network", "create", "-o", &opt, "pbt-reap"]);
-    let _ = s.fdock(&["network", "rm", "pbt-reap"]);
+    let _ = s.fast_docker(&["network", "create", "-o", &opt, "pbt-reap"]);
+    let _ = s.fast_docker(&["network", "rm", "pbt-reap"]);
 }
 
 fn container_ips(s: &Sys, ids: &[String], net: &str) -> Vec<String> {
     ids.iter()
         .map(|id| {
-            let o = s.fdock(&["inspect", id]);
+            let o = s.fast_docker(&["inspect", id]);
             let v: serde_json::Value = serde_json::from_str(&o.stdout).unwrap_or_default();
             v[0]["NetworkSettings"]["Networks"][net]["IPAddress"].as_str().unwrap_or_default().to_string()
         })
@@ -69,12 +69,12 @@ proptest! {
     #[ignore = "system: needs root and cgroup2 (scripts/bug_pbt_system.sh)"]
     fn a53_prop_concurrent_starts_get_distinct_ips(starts in 3usize..8, idle in 0usize..3) {
         let s = Sys::new();
-        prop_assert!(s.fdock(&["network", "create", "pbtnet"]).ok());
+        prop_assert!(s.fast_docker(&["network", "create", "pbtnet"]).ok());
         for _ in 0..idle {
-            prop_assert!(s.fdock(&["create", "--network", "pbtnet", common::IMAGE, "sleep", "60"]).ok());
+            prop_assert!(s.fast_docker(&["create", "--network", "pbtnet", common::IMAGE, "sleep", "60"]).ok());
         }
         let ids: Vec<String> = std::thread::scope(|sc| {
-            let hs: Vec<_> = (0..starts).map(|_| sc.spawn(|| s.fdock(&["run", "-d", "--network", "pbtnet", common::IMAGE, "sleep", "60"]))).collect();
+            let hs: Vec<_> = (0..starts).map(|_| sc.spawn(|| s.fast_docker(&["run", "-d", "--network", "pbtnet", common::IMAGE, "sleep", "60"]))).collect();
             hs.into_iter().map(|h| h.join().unwrap()).map(|o| { assert!(o.ok(), "{:?}", o); o.stdout.trim().to_string() }).collect()
         });
         let ips = container_ips(&s, &ids, "pbtnet");
@@ -95,7 +95,7 @@ proptest! {
         let s = Sys::new();
         let mut leaked = Vec::new();
         for round in 0..3 {
-            prop_assert!(s.fdock(&["network", "create", "racenet"]).ok());
+            prop_assert!(s.fast_docker(&["network", "create", "racenet"]).ok());
             let id = net_inspect(&s, "racenet").unwrap()["Id"].as_str().unwrap().to_string();
             let bridge = default_bridge_name(&id);
             prop_assert!(iface_exists(&bridge));
@@ -105,21 +105,21 @@ proptest! {
                     let s = &s;
                     sc.spawn(move || {
                         std::thread::sleep(Duration::from_millis(d));
-                        let _ = s.fdock(&["run", "-d", "--network", "racenet", common::IMAGE, "sleep", "60"]);
+                        let _ = s.fast_docker(&["run", "-d", "--network", "racenet", common::IMAGE, "sleep", "60"]);
                     });
                 }
                 std::thread::sleep(Duration::from_millis(rm_delay));
-                let _ = s.fdock(&["network", "rm", "racenet"]);
+                let _ = s.fast_docker(&["network", "rm", "racenet"]);
             });
             // Settle: remove every container, then the network if it is still there.
             let ids = s.ids();
             if !ids.is_empty() {
                 let mut a = vec!["rm", "-f"];
                 a.extend(ids.iter().map(|x| x.as_str()));
-                let _ = s.fdock(&a);
+                let _ = s.fast_docker(&a);
             }
             if net_names(&s).iter().any(|n| n == "racenet") {
-                prop_assert!(s.fdock(&["network", "rm", "racenet"]).ok());
+                prop_assert!(s.fast_docker(&["network", "rm", "racenet"]).ok());
             }
             if iface_exists(&bridge) {
                 leaked.push(bridge.clone());
@@ -164,7 +164,7 @@ proptest! {
                 args.extend(["-o".into(), format!("com.docker.network.bridge.enable_ip_masquerade={}", v)]);
             }
             args.push(net.clone());
-            let o = s.fdock(&args.iter().map(String::as_str).collect::<Vec<_>>());
+            let o = s.fast_docker(&args.iter().map(String::as_str).collect::<Vec<_>>());
             let valid = name.as_ref().is_none_or(|n| !n.is_empty() && n.len() <= 15 && !taken.contains(n));
             prop_assert_eq!(o.ok(), valid, "create {:?}: {:?}", args, o);
             if !valid {
@@ -185,7 +185,7 @@ proptest! {
             prop_assert_eq!(nat, *masq != Some(false), "{}: MASQUERADE present = {}", net, nat);
         }
         for (net, bridge, subnet, _, _) in &made {
-            prop_assert!(s.fdock(&["network", "rm", net]).ok());
+            prop_assert!(s.fast_docker(&["network", "rm", net]).ok());
             prop_assert!(!iface_exists(bridge), "{} left after rm", bridge);
             prop_assert!(!iptables_has(&["-C", "FORWARD", "-i", bridge, "-o", bridge, "-j", "DROP"]));
             prop_assert!(!iptables_has(&["-t", "nat", "-C", "POSTROUTING", "-s", subnet, "!", "-o", bridge, "-j", "MASQUERADE"]));
@@ -211,7 +211,7 @@ proptest! {
                 args.extend(["-o".to_string(), format!("com.docker.network.bridge.name={}", n)]);
             }
             args.push(net.clone());
-            let o = s.fdock(&args.iter().map(String::as_str).collect::<Vec<_>>());
+            let o = s.fast_docker(&args.iter().map(String::as_str).collect::<Vec<_>>());
             let listed = net_names(&s).contains(&net);
             if o.ok() {
                 let id = net_inspect(&s, &net).unwrap()["Id"].as_str().unwrap().to_string();
@@ -223,7 +223,7 @@ proptest! {
                 let meta = s.root.join("networks").join(format!("{}.json", net));
                 prop_assert!(!meta.exists(), "{} left behind", meta.display());
             }
-            let _ = s.fdock(&["network", "rm", &net]);
+            let _ = s.fast_docker(&["network", "rm", &net]);
         }
     }
 }
@@ -240,14 +240,14 @@ proptest! {
         let s = Sys::new();
         for i in 0..locals {
             let name = format!("local{}", i);
-            prop_assert!(s.fdock(&["network", "create", &name]).ok());
+            prop_assert!(s.fast_docker(&["network", "create", &name]).ok());
         }
-        let init = s.fdock(&["swarm", "init", "--advertise-addr", "127.0.0.1"]);
+        let init = s.fast_docker(&["swarm", "init", "--advertise-addr", "127.0.0.1"]);
         prop_assert!(init.ok(), "swarm init: {:?}", init);
-        let before: Vec<(String, String)> = s.fdock(&["network", "ls", "--format", "{{.Name}} {{.Scope}}"]).stdout.lines()
+        let before: Vec<(String, String)> = s.fast_docker(&["network", "ls", "--format", "{{.Name}} {{.Scope}}"]).stdout.lines()
             .filter_map(|l| l.split_once(' ').map(|(a, b)| (a.to_string(), b.to_string()))).collect();
         prop_assert!(before.iter().any(|(n, _)| n == "docker_gwbridge"), "{:?}", before);
-        let leave = s.fdock(&["swarm", "leave", "--force"]);
+        let leave = s.fast_docker(&["swarm", "leave", "--force"]);
         prop_assert!(leave.ok(), "swarm leave: {:?}", leave);
         let after = net_names(&s);
         for (n, scope) in &before {
@@ -256,6 +256,6 @@ proptest! {
             }
         }
         prop_assert!(iface_exists("docker_gwbridge"), "docker_gwbridge interface removed");
-        let _ = s.fdock(&["network", "rm", "docker_gwbridge"]);
+        let _ = s.fast_docker(&["network", "rm", "docker_gwbridge"]);
     }
 }

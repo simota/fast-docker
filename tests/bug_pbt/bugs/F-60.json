@@ -29,5 +29,5 @@
    ]
   }
  ],
- "note": "Only one expression per request is generated. Several `filter` strings in one PruneRequest are AND'ed by fdock; containerd's filters.ParseAll ORs them, which may be a residual difference, but buildx/moby send one comma-joined expression, so it is not asserted here."
+ "note": "Only one expression per request is generated. Several `filter` strings in one PruneRequest are AND'ed by fast-docker; containerd's filters.ParseAll ORs them, which may be a residual difference, but buildx/moby send one comma-joined expression, so it is not asserted here."
 }

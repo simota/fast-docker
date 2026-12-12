@@ -51,14 +51,14 @@ def main():
         raise ValueError("dependencies must come from a single Cargo release build")
     prefix = args.output_prefix.resolve()
     prefix.parent.mkdir(parents=True, exist_ok=True)
-    flags = ["--edition=2021", "--crate-name=fdock_component_bench", "--check-cfg=cfg(bench_alloc)", "--check-cfg=cfg(test)", "-D", "warnings",
+    flags = ["--edition=2021", "--crate-name=fast_docker_component_bench", "--check-cfg=cfg(bench_alloc)", "--check-cfg=cfg(test)", "-D", "warnings",
              "-C", "opt-level=3", "-C", "lto=fat", "-C", "codegen-units=1",
              "-C", "panic=abort", "-C", "strip=symbols"]
     for directory in sorted(search_paths):
         flags.extend(["-L", f"dependency={directory}"])
     for name, path in sorted(dependencies.items()):
         flags.extend(["--extern", f"{name}={path}"])
-    environment = dict(os.environ, FDOCK_BENCH_SOURCE=str(source))
+    environment = dict(os.environ, FAST_DOCKER_BENCH_SOURCE=str(source))
     record = {"rustc": subprocess.check_output([args.rustc, "-Vv"], text=True),
               "driver_sha256": digest(driver), "source": str(source),
               "source_sha256": {name: digest(source / name) for name in ("src/format.rs", "src/vmproto.rs", "Cargo.toml", "Cargo.lock")},

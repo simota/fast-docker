@@ -82,7 +82,7 @@ fn parse_challenge(header: &str) -> (String, Vec<(String, String)>) {
 pub fn is_insecure(host: &str) -> bool {
     host.starts_with("localhost")
         || host.starts_with("127.")
-        || std::env::var("FDOCK_INSECURE_REGISTRIES")
+        || std::env::var("FAST_DOCKER_INSECURE_REGISTRIES")
             .map(|v| v.split(',').any(|h| h.trim() == host))
             .unwrap_or(false)
 }
@@ -92,7 +92,7 @@ impl Registry {
         let agent = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(30))
             .timeout_read(Duration::from_secs(300))
-            .user_agent("fdock/0.1")
+            .user_agent("fast-docker/0.1")
             .build();
         let host = r.api_host().to_string();
         Registry {
@@ -336,7 +336,7 @@ pub fn encode_basic(user: &str, pass: &str) -> String {
 }
 
 pub fn search(term: &str, limit: usize) -> Result<Vec<serde_json::Value>> {
-    let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(30)).timeout_read(Duration::from_secs(60)).user_agent("fdock/0.1").build();
+    let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(30)).timeout_read(Duration::from_secs(60)).user_agent("fast-docker/0.1").build();
     let resp: serde_json::Value = agent
         .get("https://index.docker.io/v1/search")
         .query("q", term)

@@ -5,7 +5,7 @@
 # user-paused container paused, rejecting invalid input before touching the
 # container, and never writing a malformed layer with `--pause=false`.
 # Needs the `alpine` image and root (inside `scripts/dev.sh bash`).
-F=${FDOCK:-target/release/fdock}
+F=${FAST_DOCKER:-target/release/fast-docker}
 F=$(cd "$(dirname "$F")" && pwd)/$(basename "$F")
 ROUNDS=${ROUNDS:-12}
 pass=0

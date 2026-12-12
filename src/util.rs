@@ -7,9 +7,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub fn root() -> PathBuf {
-    std::env::var_os("FDOCK_ROOT")
+    std::env::var_os("FAST_DOCKER_ROOT")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/var/lib/fdock"))
+        .unwrap_or_else(|| PathBuf::from("/var/lib/fast-docker"))
 }
 
 pub fn random_id() -> String {
@@ -236,7 +236,7 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
     // also handles leftovers from a previous process with a reused PID.
     let (tmp, mut file) = loop {
         let sequence = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
-        let tmp = path.with_file_name(format!(".fdock-tmp-{}-{:016x}", std::process::id(), sequence));
+        let tmp = path.with_file_name(format!(".fast-docker-tmp-{}-{:016x}", std::process::id(), sequence));
         if tmp.file_name() == path.file_name() {
             continue;
         }
@@ -438,7 +438,7 @@ mod tests {
 
     impl TestDir {
         fn new() -> Self {
-            let path = std::env::temp_dir().join(format!("fdock-util-{}-{}", std::process::id(), random_id()));
+            let path = std::env::temp_dir().join(format!("fast-docker-util-{}-{}", std::process::id(), random_id()));
             fs::create_dir(&path).unwrap();
             Self(path)
         }
@@ -508,14 +508,14 @@ mod tests {
 
     #[test]
     fn atomic_replacements_are_complete_across_processes() {
-        const CHILD_ROOT: &str = "FDOCK_UTIL_ATOMIC_CHILD_ROOT";
-        const CHILD_ID: &str = "FDOCK_UTIL_ATOMIC_CHILD_ID";
+        const CHILD_ROOT: &str = "FAST_DOCKER_UTIL_ATOMIC_CHILD_ROOT";
+        const CHILD_ID: &str = "FAST_DOCKER_UTIL_ATOMIC_CHILD_ID";
         if let Some(root) = std::env::var_os(CHILD_ROOT) {
             let root = PathBuf::from(root);
             let worker: u8 = std::env::var(CHILD_ID).unwrap().parse().unwrap();
             // Simulate a temporary left by a process whose PID was reused.
             // The operation must not truncate, rename or clean up this file.
-            let occupied = root.join(format!(".fdock-tmp-{}-0000000000000000", std::process::id()));
+            let occupied = root.join(format!(".fast-docker-tmp-{}-0000000000000000", std::process::id()));
             fs::write(&occupied, b"unrelated previous operation").unwrap();
             fs::write(root.join(format!("ready-{}", worker)), b"").unwrap();
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
@@ -576,7 +576,7 @@ mod tests {
 
     #[test]
     fn atomic_partial_write_failure_preserves_target_and_removes_temporary() {
-        const CHILD_ROOT: &str = "FDOCK_UTIL_ATOMIC_LIMIT_ROOT";
+        const CHILD_ROOT: &str = "FAST_DOCKER_UTIL_ATOMIC_LIMIT_ROOT";
         if let Some(root) = std::env::var_os(CHILD_ROOT) {
             let root = PathBuf::from(root);
             let path = root.join("state.json");

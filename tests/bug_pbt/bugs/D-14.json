@@ -5,7 +5,7 @@
  ],
  "source": "commit message 4eee383",
  "title": "CLI images ignored every filter except dangling=true",
- "contract": "fdock images applies label/before/since/until/dangling/reference like the API, and reference hides non-matching tag rows",
+ "contract": "fast-docker images applies label/before/since/until/dangling/reference like the API, and reference hides non-matching tag rows",
  "status": "pbt",
  "tests": [
   "filters::bug_pbt::store::d14_prop_cli_image_rows_follow_filters"
@@ -32,5 +32,5 @@
    ]
   }
  ],
- "note": "Runs cli::image_rows on a real image store (child process with its own FDOCK_ROOT); src/bug_pbt/cli_g1.rs only forwards to the private function"
+ "note": "Runs cli::image_rows on a real image store (child process with its own FAST_DOCKER_ROOT); src/bug_pbt/cli_g1.rs only forwards to the private function"
 }

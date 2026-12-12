@@ -8,9 +8,9 @@ const CG_ROOT: &str = "/sys/fs/cgroup";
 const CONTROLLERS: [&str; 5] = ["cpu", "memory", "pids", "io", "cpuset"];
 
 pub fn base() -> PathBuf {
-    match std::env::var("FDOCK_CGROUP_PARENT") {
+    match std::env::var("FAST_DOCKER_CGROUP_PARENT") {
         Ok(p) => PathBuf::from(CG_ROOT).join(p.trim_start_matches('/')),
-        Err(_) => PathBuf::from(CG_ROOT).join("fdock"),
+        Err(_) => PathBuf::from(CG_ROOT).join("fast-docker"),
     }
 }
 
@@ -346,7 +346,7 @@ mod freeze_tests {
     use std::time::Duration;
 
     fn dir(events: Option<&str>) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("fdock-freeze-{}-{}", std::process::id(), crate::util::random_id()));
+        let d = std::env::temp_dir().join(format!("fast-docker-freeze-{}-{}", std::process::id(), crate::util::random_id()));
         fs::create_dir_all(&d).unwrap();
         if let Some(e) = events {
             fs::write(d.join("cgroup.events"), e).unwrap();

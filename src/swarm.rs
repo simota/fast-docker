@@ -58,7 +58,7 @@ fn autolocked(s: &Value) -> bool {
 }
 
 fn unlocked_path() -> PathBuf {
-    let base = if crate::rootless::active() { crate::rootless::runtime_dir() } else { PathBuf::from("/run/fdock") };
+    let base = if crate::rootless::active() { crate::rootless::runtime_dir() } else { PathBuf::from("/run/fast-docker") };
     let tag = hex::encode(sha2::Digest::finalize(<sha2::Sha256 as sha2::Digest>::new_with_prefix(util::root().to_string_lossy().as_bytes())));
     base.join(format!("swarm-unlocked-{}.json", &tag[..16]))
 }
@@ -2971,8 +2971,8 @@ fn sync_vips() {
     }
 }
 
-const VIP_CHAIN: &str = "FDOCK-SWARM-VIP";
-const VIP_POST: &str = "FDOCK-SWARM-VIP-POST";
+const VIP_CHAIN: &str = "FAST-DOCKER-SWARM-VIP";
+const VIP_POST: &str = "FAST-DOCKER-SWARM-VIP-POST";
 
 fn apply_vips(full: &VipPlan) -> Result<()> {
     let plan = &full.vips;
@@ -3991,8 +3991,8 @@ fn handle_vote(body: &Value) -> Result<Value> {
 }
 
 const IPSEC_REQID: &str = "0xfd0c";
-const ENC_CHAIN: &str = "FDOCK-SWARM-ENC";
-const ENC_MARK_CHAIN: &str = "FDOCK-SWARM-ENC-MARK";
+const ENC_CHAIN: &str = "FAST-DOCKER-SWARM-ENC";
+const ENC_MARK_CHAIN: &str = "FAST-DOCKER-SWARM-ENC-MARK";
 const IPSEC_MARK: &str = "0xd0c4e3";
 const KEY_PHASE_MAX: i64 = 30 * NS;
 
@@ -4095,7 +4095,7 @@ fn sync_ipsec(me: Ipv4Addr, peers: &[Ipv4Addr], vnis: &[u32], keys: &[String], p
 }
 
 fn datapath_key_interval() -> i64 {
-    std::env::var("FDOCK_DATAPATH_KEY_INTERVAL").ok().and_then(|v| v.parse::<i64>().ok()).filter(|v| *v > 0).map(|v| v * NS).unwrap_or(12 * 3600 * NS)
+    std::env::var("FAST_DOCKER_DATAPATH_KEY_INTERVAL").ok().and_then(|v| v.parse::<i64>().ok()).filter(|v| *v > 0).map(|v| v * NS).unwrap_or(12 * 3600 * NS)
 }
 
 fn rotate_datapath_keys(state: &mut Value) {

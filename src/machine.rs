@@ -35,7 +35,7 @@ struct Paths {
 impl Paths {
     fn new() -> Result<Paths> {
         let home = PathBuf::from(std::env::var_os("HOME").ok_or_else(|| anyhow!("HOME is not set"))?);
-        let base = home.join(".fdock");
+        let base = home.join(".fast-docker");
         Ok(Paths { state: base.join("machine"), run_sock: base.join("run.sock"), docker_sock: base.join("docker.sock"), home })
     }
     fn file(&self, name: &str) -> PathBuf {
@@ -46,12 +46,12 @@ impl Paths {
 fn assets_dir() -> Result<PathBuf> {
     let exe = std::env::current_exe()?.canonicalize()?;
     let dir = exe.parent().unwrap_or(Path::new("/"));
-    for candidate in [dir.join("vm"), dir.join("../share/fdock")] {
+    for candidate in [dir.join("vm"), dir.join("../share/fast-docker")] {
         if candidate.join("Image").exists() && candidate.join("initrd.gz").exists() {
             return Ok(candidate);
         }
     }
-    bail!("Linux VM image not found next to {} (expected vm/Image and vm/initrd.gz, or ../share/fdock); build it with make", exe.display())
+    bail!("Linux VM image not found next to {} (expected vm/Image and vm/initrd.gz, or ../share/fast-docker); build it with make", exe.display())
 }
 
 pub fn main() -> i32 {
@@ -70,9 +70,9 @@ pub fn main() -> i32 {
     }
 }
 
-const MACHINE_USAGE: &str = "Usage:  fdock machine COMMAND
+const MACHINE_USAGE: &str = "Usage:  fast-docker machine COMMAND
 
-Manage the Linux virtual machine that runs fdock on macOS
+Manage the Linux virtual machine that runs fast-docker on macOS
 
 Commands:
   start     Start the machine (--cpus N, --memory MiB)
@@ -87,11 +87,11 @@ fn machine_cmd(args: &[String]) -> Result<i32> {
         Some("start") => {
             let (cpus, memory) = start_flags(&args[1..])?;
             if running(&paths) {
-                println!("fdock machine is already running");
+                println!("fast-docker machine is already running");
                 return Ok(0);
             }
             start(&paths, cpus, memory)?;
-            println!("fdock machine started; Docker API at unix://{}", paths.docker_sock.display());
+            println!("fast-docker machine started; Docker API at unix://{}", paths.docker_sock.display());
             Ok(0)
         }
         Some("stop") => {
@@ -104,11 +104,11 @@ fn machine_cmd(args: &[String]) -> Result<i32> {
         }
         Some("rm") => {
             if running(&paths) {
-                bail!("fdock machine is running; stop it first with: fdock machine stop");
+                bail!("fast-docker machine is running; stop it first with: fast-docker machine stop");
             }
             let force = args[1..].iter().any(|a| a == "-f" || a == "--force");
             if !force {
-                eprint!("This deletes every image, container and volume in the fdock machine. Continue? [y/N] ");
+                eprint!("This deletes every image, container and volume in the fast-docker machine. Continue? [y/N] ");
                 let mut answer = String::new();
                 io::stdin().read_line(&mut answer)?;
                 if !answer.trim().eq_ignore_ascii_case("y") {
@@ -176,7 +176,7 @@ fn start(paths: &Paths, cpus: usize, memory: u64) -> Result<()> {
     }
     if let Some(pid) = read_pid(paths) {
         if alive(pid) {
-            bail!("fdock machine host process {} is running but not answering; see {}", pid, paths.file("host.log").display());
+            bail!("fast-docker machine host process {} is running but not answering; see {}", pid, paths.file("host.log").display());
         }
     }
     let disk = paths.file("data.img");
@@ -196,7 +196,7 @@ fn start(paths: &Paths, cpus: usize, memory: u64) -> Result<()> {
             Ok(())
         });
     }
-    let mut child = cmd.spawn().context("start the fdock machine host process")?;
+    let mut child = cmd.spawn().context("start the fast-docker machine host process")?;
     let deadline = Instant::now() + START_TIMEOUT;
     while Instant::now() < deadline {
         if running(paths) {
@@ -204,7 +204,7 @@ fn start(paths: &Paths, cpus: usize, memory: u64) -> Result<()> {
         }
         if let Some(st) = child.try_wait()? {
             bail!(
-                "fdock machine host exited with {}\n{}\nconsole:\n{}",
+                "fast-docker machine host exited with {}\n{}\nconsole:\n{}",
                 st,
                 tail(&paths.file("host.log"), 20),
                 tail(&paths.file("console.log"), 20)
@@ -214,7 +214,7 @@ fn start(paths: &Paths, cpus: usize, memory: u64) -> Result<()> {
     }
     let _ = child.kill();
     let _ = child.wait();
-    bail!("fdock machine did not become ready within {:?}\nconsole:\n{}", START_TIMEOUT, tail(&paths.file("console.log"), 20))
+    bail!("fast-docker machine did not become ready within {:?}\nconsole:\n{}", START_TIMEOUT, tail(&paths.file("console.log"), 20))
 }
 
 fn stop(paths: &Paths) -> Result<()> {
@@ -373,7 +373,7 @@ fn configure(paths: &Paths, cpus: usize, memory_mib: u64) -> Result<Retained<VZV
     let assets = assets_dir()?;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs();
     let dns = host_nameservers(&fs::read_to_string("/etc/resolv.conf").unwrap_or_default()).join(",");
-    let cmdline = format!("console=hvc0 rdinit=/init quiet fdock.home={} fdock.time={} fdock.dns={}", paths.home.display(), now, dns);
+    let cmdline = format!("console=hvc0 rdinit=/init quiet fast-docker.home={} fast-docker.time={} fast-docker.dns={}", paths.home.display(), now, dns);
     unsafe {
         let boot = VZLinuxBootLoader::initWithKernelURL(VZLinuxBootLoader::alloc(), &url(&assets.join("Image")));
         boot.setInitialRamdiskURL(Some(&url(&assets.join("initrd.gz"))));
@@ -413,7 +413,7 @@ fn configure(paths: &Paths, cpus: usize, memory_mib: u64) -> Result<Retained<VZV
 
 impl Host {
     fn boot(config: &VZVirtualMachineConfiguration) -> Result<Host> {
-        let queue = DispatchQueue::new("fdock.vm", None);
+        let queue = DispatchQueue::new("fast-docker.vm", None);
         let vm = unsafe { VZVirtualMachine::initWithConfiguration_queue(VZVirtualMachine::alloc(), config, &queue) };
         let host = Host { queue, vm: Arc::new(Vm { vm }) };
         let (tx, rx) = mpsc::channel::<Result<()>>();
@@ -535,7 +535,7 @@ struct Forwarder {
 
 fn api_get(host: &Host, path: &str) -> Result<Vec<u8>> {
     let mut s = host.connect(vmproto::API_PORT)?;
-    write!(s, "GET {} HTTP/1.1\r\nHost: fdock\r\nConnection: close\r\n\r\n", path)?;
+    write!(s, "GET {} HTTP/1.1\r\nHost: fast-docker\r\nConnection: close\r\n\r\n", path)?;
     let mut r = BufReader::new(s);
     let mut status = String::new();
     r.read_line(&mut status)?;
@@ -645,7 +645,7 @@ impl Forwarder {
     fn watch_events(self: Arc<Self>) {
         loop {
             if let Ok(mut s) = self.host.connect(vmproto::API_PORT) {
-                let req = "GET /events?filters=%7B%22type%22%3A%5B%22container%22%5D%7D HTTP/1.1\r\nHost: fdock\r\n\r\n";
+                let req = "GET /events?filters=%7B%22type%22%3A%5B%22container%22%5D%7D HTTP/1.1\r\nHost: fast-docker\r\n\r\n";
                 if s.write_all(req.as_bytes()).is_ok() {
                     let mut buf = [0u8; 8192];
                     while matches!(s.read(&mut buf), Ok(n) if n > 0) {
@@ -669,7 +669,7 @@ fn wait_ready(host: &Host) -> Result<()> {
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    bail!("fdock inside the virtual machine did not answer within {:?}", START_TIMEOUT)
+    bail!("fast-docker inside the virtual machine did not answer within {:?}", START_TIMEOUT)
 }
 
 fn vmhost_main(args: &[String]) -> Result<i32> {

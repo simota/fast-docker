@@ -61,8 +61,8 @@ fn scratch(s: &Sys, tag: &str) -> PathBuf {
     d
 }
 
-/// Runs fdock with `cwd` as working directory and a deadline; None on timeout.
-fn fdock_at(s: &Sys, cwd: &Path, args: &[&str], secs: u64) -> Option<common::Out> {
+/// Runs fast-docker with `cwd` as working directory and a deadline; None on timeout.
+fn fast_docker_at(s: &Sys, cwd: &Path, args: &[&str], secs: u64) -> Option<common::Out> {
     let mut c = s.cmd();
     c.args(args).current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     wait_deadline(c.spawn().unwrap(), secs)
@@ -102,7 +102,7 @@ fn wait_deadline(mut child: std::process::Child, secs: u64) -> Option<common::Ou
     status.map(|st| common::Out { code: st.code().unwrap_or(-1), stdout: String::from_utf8_lossy(&stdout).into(), stderr: String::from_utf8_lossy(&stderr).into() })
 }
 
-/// Builds a tar of `files` (relative path -> kind) for `fdock import`.
+/// Builds a tar of `files` (relative path -> kind) for `fast-docker import`.
 fn image_tar(dir: &Path, files: &[(String, Kind)]) -> PathBuf {
     let path = dir.join("image.tar");
     let mut b = tar::Builder::new(std::fs::File::create(&path).unwrap());
@@ -163,9 +163,9 @@ fn name() -> impl Strategy<Value = String> {
 
 fn imported_container(s: &Sys, dir: &Path, files: &[(String, Kind)], tag: &str) -> Result<String, TestCaseError> {
     let tar = image_tar(dir, files);
-    let o = s.fdock(&["import", tar.to_str().unwrap(), tag]);
+    let o = s.fast_docker(&["import", tar.to_str().unwrap(), tag]);
     prop_assert!(o.ok(), "import: {:?}", o);
-    let o = s.fdock(&["create", "--network", "none", tag, "/bin/true"]);
+    let o = s.fast_docker(&["create", "--network", "none", tag, "/bin/true"]);
     prop_assert!(o.ok(), "create: {:?}", o);
     Ok(o.stdout.trim().to_string())
 }
@@ -228,7 +228,7 @@ fn b16_prop_export_has_each_init_file_once_and_keeps_existing_ones() {
             }
             let id = imported_container(&s, &dir, &files, &format!("b16:{}", n))?;
             let out = dir.join("out.tar");
-            let o = s.fdock(&["export", "-o", out.to_str().unwrap(), &id]);
+            let o = s.fast_docker(&["export", "-o", out.to_str().unwrap(), &id]);
             prop_assert!(o.ok(), "export: {:?}", o);
             let listing = list_tar(&std::fs::read(&out).unwrap());
             for (p, st) in INIT.iter().zip(&states) {
@@ -242,7 +242,7 @@ fn b16_prop_export_has_each_init_file_once_and_keeps_existing_ones() {
             for (p, k) in &files {
                 prop_assert_eq!(listing.get(p), Some(&(k.clone(), 1)), "rootfs path {}", p);
             }
-            let _ = s.fdock(&["rm", &id]);
+            let _ = s.fast_docker(&["rm", &id]);
             Ok(())
         })
         .unwrap();
@@ -256,7 +256,7 @@ fn b16_example_export_of_minimal_rootfs() {
     let dir = scratch(&s, "b16e");
     let id = imported_container(&s, &dir, &[("bin/x".into(), Kind::File(b"x".to_vec(), 0o755))], "b16e:1").unwrap();
     let out = dir.join("o.tar");
-    assert!(s.fdock(&["export", "-o", out.to_str().unwrap(), &id]).ok());
+    assert!(s.fast_docker(&["export", "-o", out.to_str().unwrap(), &id]).ok());
     let l = list_tar(&std::fs::read(&out).unwrap());
     for p in INIT {
         assert!(l.contains_key(p), "{} missing: {:?}", p, l.keys().collect::<Vec<_>>());
@@ -309,7 +309,7 @@ fn f53_prop_cp_relative_host_paths_resolve_against_cwd() {
             if dst_is_dir {
                 std::fs::create_dir_all(cwd.join(&rel)).unwrap();
             }
-            let o = fdock_at(&s, &cwd, &["cp", &format!("{}:/{}", id, src), &rel], 60).expect("cp out timed out");
+            let o = fast_docker_at(&s, &cwd, &["cp", &format!("{}:/{}", id, src), &rel], 60).expect("cp out timed out");
             prop_assert!(o.ok(), "cp out: {:?}", o);
             let want = if dst_is_dir { cwd.join(&rel).join(&fname) } else { cwd.join(&rel) };
             prop_assert_eq!(std::fs::read(&want).ok(), Some(data.clone()), "cp out to {} (cwd {})", rel, cwd.display());
@@ -319,14 +319,14 @@ fn f53_prop_cp_relative_host_paths_resolve_against_cwd() {
             }
             let irel = rel_path(&isub, &format!("in-{}", ifile), idot);
             std::fs::write(cwd.join(&irel), &idata).unwrap();
-            let o = fdock_at(&s, &cwd, &["cp", &irel, &format!("{}:/data/", id)], 60).expect("cp in timed out");
+            let o = fast_docker_at(&s, &cwd, &["cp", &irel, &format!("{}:/data/", id)], 60).expect("cp in timed out");
             prop_assert!(o.ok(), "cp in: {:?}", o);
             let out = dir.join("x.tar");
-            prop_assert!(s.fdock(&["export", "-o", out.to_str().unwrap(), &id]).ok());
+            prop_assert!(s.fast_docker(&["export", "-o", out.to_str().unwrap(), &id]).ok());
             let l = list_tar(&std::fs::read(&out).unwrap());
             let inside = format!("data/in-{}", ifile);
             prop_assert_eq!(l.get(&inside).map(|(k, _)| k.clone()), Some(Kind::File(idata.clone(), 0o644)), "cp in of {}", irel);
-            let _ = s.fdock(&["rm", &id]);
+            let _ = s.fast_docker(&["rm", &id]);
             Ok(())
         })
         .unwrap();
@@ -340,7 +340,7 @@ fn f53_example_cp_out_to_dot_relative() {
     let s = Sys::new();
     let dir = scratch(&s, "f53e");
     let id = imported_container(&s, &dir, &[("etc/hostname".into(), Kind::File(b"h\n".to_vec(), 0o644))], "f53e:1").unwrap();
-    let o = fdock_at(&s, &dir, &["cp", &format!("{}:/etc/hostname", id), "./out"], 60).unwrap();
+    let o = fast_docker_at(&s, &dir, &["cp", &format!("{}:/etc/hostname", id), "./out"], 60).unwrap();
     assert!(o.ok(), "{:?}", o);
     assert_eq!(std::fs::read(dir.join("out")).unwrap(), b"h\n");
 }
@@ -369,12 +369,12 @@ fn f54_prop_export_output_relative_to_cwd() {
             if preexisting {
                 std::fs::write(cwd.join(&rel), b"old contents").unwrap();
             }
-            let o = fdock_at(&s, &cwd, &["export", "-o", &rel, &id], 60).expect("export timed out");
+            let o = fast_docker_at(&s, &cwd, &["export", "-o", &rel, &id], 60).expect("export timed out");
             prop_assert!(o.ok(), "export: {:?}", o);
             let bytes = std::fs::read(cwd.join(&rel)).map_err(|e| TestCaseError::fail(format!("{} not in cwd: {}", rel, e)))?;
             let l = list_tar(&bytes);
             prop_assert_eq!(l.get(&p).map(|(k, _)| k.clone()), Some(Kind::File(data.clone(), 0o644)));
-            let _ = s.fdock(&["rm", &id]);
+            let _ = s.fast_docker(&["rm", &id]);
             Ok(())
         })
         .unwrap();
@@ -415,8 +415,8 @@ fn f55_prop_export_of_running_container_leaves_mounts_empty() {
                 match m {
                     Mount::Volume(v, c) => {
                         let vol = format!("g6b{}{}{}", n, i, v);
-                        prop_assert!(s.fdock(&["volume", "create", &vol]).ok());
-                        let o = s.fdock(&["volume", "inspect", &vol]);
+                        prop_assert!(s.fast_docker(&["volume", "create", &vol]).ok());
+                        let o = s.fast_docker(&["volume", "inspect", &vol]);
                         let j: serde_json::Value = serde_json::from_str(&o.stdout).unwrap();
                         let mp = PathBuf::from(j[0]["Mountpoint"].as_str().unwrap());
                         std::fs::create_dir_all(mp.join("sub")).unwrap();
@@ -441,12 +441,12 @@ fn f55_prop_export_of_running_container_leaves_mounts_empty() {
             }
             args.extend([common::IMAGE.to_string(), "sleep".into(), "1000".into()]);
             let a: Vec<&str> = args.iter().map(String::as_str).collect();
-            let o = s.fdock(&a);
+            let o = s.fast_docker(&a);
             prop_assert!(o.ok(), "run: {:?}", o);
             let id = o.stdout.trim().to_string();
             let out = dir.join("out.tar");
-            let o = fdock_at(&s, &dir, &["export", "-o", out.to_str().unwrap(), &id], 40);
-            let _ = s.fdock(&["rm", "-f", "-v", &id]);
+            let o = fast_docker_at(&s, &dir, &["export", "-o", out.to_str().unwrap(), &id], 40);
+            let _ = s.fast_docker(&["rm", "-f", "-v", &id]);
             let o = o.ok_or_else(|| TestCaseError::fail("export of a running container did not finish in 40s"))?;
             prop_assert!(o.ok(), "export: {:?}", o);
             let l = list_tar(&std::fs::read(&out).unwrap());
@@ -495,7 +495,7 @@ fn f56_prop_export_refuses_terminal_stdout_only() {
     runner
         .run(&(modes, any::<bool>()), |(mode, running)| {
             let dir = scratch(&s, "f56");
-            let o = if running { s.fdock(&["run", "-d", "--network", "none", common::IMAGE, "sleep", "1000"]) } else { s.fdock(&["create", "--network", "none", common::IMAGE, "true"]) };
+            let o = if running { s.fast_docker(&["run", "-d", "--network", "none", common::IMAGE, "sleep", "1000"]) } else { s.fast_docker(&["create", "--network", "none", common::IMAGE, "true"]) };
             prop_assert!(o.ok(), "{:?}", o);
             let id = o.stdout.trim().to_string();
             let file = dir.join("o.tar");
@@ -535,7 +535,7 @@ fn f56_prop_export_refuses_terminal_stdout_only() {
             drop(c);
             let res = wait_deadline(child, 60);
             let tty_bytes = reader.map(|r| r.join().unwrap()).unwrap_or_default();
-            let _ = s.fdock(&["rm", "-f", &id]);
+            let _ = s.fast_docker(&["rm", "-f", &id]);
             let o = res.ok_or_else(|| TestCaseError::fail(format!("export ({:?}) did not finish", mode)))?;
             match mode {
                 OutMode::Pty => {

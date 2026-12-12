@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Measure the real Engine API log path against identical generated log files.
 
-Example (production executables, on a host where fdock can start normally):
-  python3 scripts/bench_logs.py --baseline /path/before/fdock \
-      --candidate /path/after/fdock --output results/logs.json
+Example (production executables, on a host where fast-docker can start normally):
+  python3 scripts/bench_logs.py --baseline /path/before/fast-docker \
+      --candidate /path/after/fast-docker --output results/logs.json
 
 Restricted-host alternative: build both revisions with the same
 ``cargo test --release --no-run`` settings, and pass the test executables with
@@ -161,7 +161,7 @@ def oracle_state() -> dict[str, Any]:
 
 
 def make_fixture(root: Path, rows: int, args: argparse.Namespace) -> dict[str, Any]:
-    container_id = hashlib.sha256(f"fdock-log-fixture-v{FIXTURE_VERSION}:{rows}".encode()).hexdigest()
+    container_id = hashlib.sha256(f"fast-docker-log-fixture-v{FIXTURE_VERSION}:{rows}".encode()).hexdigest()
     container_dir = root / "containers" / container_id
     container_dir.mkdir(parents=True)
     config = {"id": container_id, "name": f"bench-logs-{rows}", "created": BASE_SECONDS * 10**9,
@@ -355,14 +355,14 @@ def receive_logs(sock_path: str, target: str, expected: dict[str, Any], timeout:
 def start_server(binary: Path, root: Path, sock: Path, log: Path,
                  args: argparse.Namespace, inherited_fds: tuple[int, ...] = (),
                  readiness: socket.socket | None = None) -> tuple[subprocess.Popen[Any], float, Any]:
-    env = dict(os.environ, FDOCK_ROOT=str(root))
-    env.pop("FDOCK_BENCH_FDS", None)
-    env.pop("FDOCK_BENCH_SOCKET", None)
+    env = dict(os.environ, FAST_DOCKER_ROOT=str(root))
+    env.pop("FAST_DOCKER_BENCH_FDS", None)
+    env.pop("FAST_DOCKER_BENCH_SOCKET", None)
     if args.test_server:
         if args.socketpair:
-            env["FDOCK_BENCH_FDS"] = ",".join(str(fd) for fd in inherited_fds)
+            env["FAST_DOCKER_BENCH_FDS"] = ",".join(str(fd) for fd in inherited_fds)
         else:
-            env["FDOCK_BENCH_SOCKET"] = str(sock)
+            env["FAST_DOCKER_BENCH_SOCKET"] = str(sock)
         command = [str(binary), "--exact", TEST_NAME, "--ignored", "--nocapture", "--test-threads=1"]
     else:
         command = [str(binary), "system", "service", "--socket", str(sock)]
@@ -609,7 +609,7 @@ def main() -> int:
         "scope": {
             "request": "request send on preconnected socketpair through production HTTP routing, container metadata, all requested log payload, and EOF" if args.socketpair else "client connect through HTTP routing, container metadata, all requested log payload, and EOF",
             "first_log_payload": "first received byte after HTTP headers and the first 8-byte multiplex header",
-            "server": "production serve_stream/server_state through preconnected socketpairs, the same path as Compose; excludes listen/connect and main/CLI/rootless initialization" if args.socketpair else "production api::serve via ignored Rust test; excludes main/CLI/rootless setup" if args.test_server else "production fdock system service",
+            "server": "production serve_stream/server_state through preconnected socketpairs, the same path as Compose; excludes listen/connect and main/CLI/rootless initialization" if args.socketpair else "production api::serve via ignored Rust test; excludes main/CLI/rootless setup" if args.test_server else "production fast-docker system service",
             "startup": "separately measured process spawn to successful API ping; includes readiness polling resolution up to 5 ms",
             "resource": "fresh server process per trial; /proc process CPU and I/O deltas; lifetime VmHWM after verified responses",
             "load": "closed batch: all readers ready before shared barrier; one preconnected anonymous Unix socketpair per request" if args.socketpair else "closed batch: all readers ready before shared barrier; fresh Unix connection per request",
@@ -650,7 +650,7 @@ def main() -> int:
                             raise RuntimeError("trial failed; no failed or incomplete request is counted as successful throughput")
             if not args.keep_fixtures:
                 # This directory was created by this invocation; never operate on
-                # the user's existing FDOCK_ROOT or arbitrary supplied roots.
+                # the user's existing FAST_DOCKER_ROOT or arbitrary supplied roots.
                 shutil.rmtree(fixture["root"])
         report["completed"] = True
         return 0

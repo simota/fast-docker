@@ -386,7 +386,7 @@ def main():
 
             if args.tmpdir is not None:
                 args.tmpdir.mkdir(parents=True, exist_ok=True)
-            copy_work = Path(tempfile.mkdtemp(prefix="fdock-component-executables-", dir=args.tmpdir)).resolve()
+            copy_work = Path(tempfile.mkdtemp(prefix="fast-docker-component-executables-", dir=args.tmpdir)).resolve()
             result["executable_preparation"] = {
                 "directory": str(copy_work), "cleanup_completed": False,
                 "copy_method": bench_services.EXECUTABLE_COPY_METHOD,

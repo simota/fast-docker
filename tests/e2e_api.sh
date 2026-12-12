@@ -1,6 +1,6 @@
 #!/bin/bash
-F=${FDOCK:-target/release/fdock}
-SOCK=/run/fdock-test.sock
+F=${FAST_DOCKER:-target/release/fast-docker}
+SOCK=/run/fast-docker-test.sock
 export DOCKER_HOST=unix://$SOCK
 export DOCKER_BUILDKIT=0
 D="timeout -s KILL 60 docker-cli"
@@ -26,7 +26,7 @@ API=$!
 for i in $(seq 1 100); do [ -S $SOCK ] && break; sleep 0.05; done
 $D rm -f $($D ps -aq) >/dev/null 2>&1
 
-check "docker version" "fdock Engine" "$($D version 2>&1)"
+check "docker version" "fast-docker Engine" "$($D version 2>&1)"
 check "docker info" "Storage Driver: overlayfs" "$($D info 2>&1)"
 check "docker pull" "alpine" "$($D pull alpine 2>&1)"
 check "docker run" "hello-api" "$($D run --rm alpine echo hello-api 2>&1)"

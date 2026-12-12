@@ -1,22 +1,22 @@
 //! Property tests for past bugs in CLI-side error handling
 //! (tests/bug_pbt/bugs/{A-35,F-41}.json). Store-reading cases run in a child
-//! process with an isolated FDOCK_ROOT.
+//! process with an isolated FAST_DOCKER_ROOT.
 
 use super::*;
 use proptest::prelude::*;
 use proptest::test_runner::{TestCaseError, TestRunner};
 
 fn isolated(test: &str, body: impl FnOnce()) {
-    if std::env::var("FDOCK_CLI_G2_TEST").as_deref() == Ok(test) {
+    if std::env::var("FAST_DOCKER_CLI_G2_TEST").as_deref() == Ok(test) {
         body();
         return;
     }
-    let root = std::env::temp_dir().join(format!("fdock-cli-g2-{}", util::random_id()));
+    let root = std::env::temp_dir().join(format!("fast-docker-cli-g2-{}", util::random_id()));
     std::fs::create_dir_all(&root).unwrap();
     let out = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", test, "--nocapture", "--test-threads=1"])
-        .env("FDOCK_CLI_G2_TEST", test)
-        .env("FDOCK_ROOT", &root)
+        .env("FAST_DOCKER_CLI_G2_TEST", test)
+        .env("FAST_DOCKER_ROOT", &root)
         .output()
         .unwrap();
     let _ = std::fs::remove_dir_all(&root);
@@ -63,7 +63,7 @@ proptest! {
     ) {
         let r = match &max { Some(m) => format!("{}:{}", name, m), None => name.clone() };
         let sub = if run { "run" } else { "create" };
-        let cli = Cli::try_parse_from(["fdock", sub, "--restart", &r, "pbt"]).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        let cli = Cli::try_parse_from(["fast-docker", sub, "--restart", &r, "pbt"]).map_err(|e| TestCaseError::fail(e.to_string()))?;
         let a = match cli.cmd { Cmd::Run(a) | Cmd::Create(a) => a, _ => unreachable!() };
         let e = create_opts(&a).and_then(|o| ops::validate_create(&o)).expect_err("unknown policy");
         prop_assert_eq!(e.to_string(), docker_restart_message(&name), "--restart {}", r);
@@ -92,7 +92,7 @@ fn a35_prop_update_restart_policy_message_names_the_policy() {
 /// A-35: the commit's case.
 #[test]
 fn a35_example_restart_sometimes_with_max() {
-    let cli = Cli::try_parse_from(["fdock", "run", "--restart", "sometimes:3", "pbt"]).unwrap();
+    let cli = Cli::try_parse_from(["fast-docker", "run", "--restart", "sometimes:3", "pbt"]).unwrap();
     let Cmd::Run(a) = cli.cmd else { unreachable!() };
     let e = create_opts(&a).and_then(|o| ops::validate_create(&o)).unwrap_err();
     assert_eq!(e.to_string(), docker_restart_message("sometimes"));

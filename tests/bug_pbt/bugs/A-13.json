@@ -33,7 +33,7 @@
       "edits": [
         {
           "file": "src/ops.rs",
-          "old": "    if !matches!(opts.runtime.as_str(), \"\" | \"runc\" | \"io.containerd.runc.v2\" | \"fdock\") {\n        return Err(invalid_parameter(format!(\"unknown or invalid runtime name: {}\", opts.runtime)));\n    }\n",
+          "old": "    if !matches!(opts.runtime.as_str(), \"\" | \"runc\" | \"io.containerd.runc.v2\" | \"fast-docker\") {\n        return Err(invalid_parameter(format!(\"unknown or invalid runtime name: {}\", opts.runtime)));\n    }\n",
           "new": ""
         }
       ]

@@ -1,5 +1,5 @@
 #!/bin/bash
-F=${FDOCK:-target/release/fdock}
+F=${FAST_DOCKER:-target/release/fast-docker}
 pass=0
 fail=0
 failed=()
@@ -127,9 +127,9 @@ $F rmi -f e2eimg committed:v1 >/dev/null
 check "load" "Loaded image: e2eimg:latest" "$($F load -i $B/save.tar)"
 check "loaded runs" "hello world" "$($F run --rm e2eimg)"
 FR=$($F info --format '{{.DockerRootDir}}')/fresh-root-$$
-check "load into empty store" "Loaded image: e2eimg:latest" "$(FDOCK_ROOT=$FR $F load -i $B/save.tar 2>&1)"
-check "fresh store runs loaded image" "hello world" "$(FDOCK_ROOT=$FR $F run --rm e2eimg 2>&1)"
-check "fresh store diff_ids" "$($F inspect -f '{{.RootFS.Layers}}' e2eimg)" "$(FDOCK_ROOT=$FR $F inspect -f '{{.RootFS.Layers}}' e2eimg)"
+check "load into empty store" "Loaded image: e2eimg:latest" "$(FAST_DOCKER_ROOT=$FR $F load -i $B/save.tar 2>&1)"
+check "fresh store runs loaded image" "hello world" "$(FAST_DOCKER_ROOT=$FR $F run --rm e2eimg 2>&1)"
+check "fresh store diff_ids" "$($F inspect -f '{{.RootFS.Layers}}' e2eimg)" "$(FAST_DOCKER_ROOT=$FR $F inspect -f '{{.RootFS.Layers}}' e2eimg)"
 rm -rf "$FR"
 
 $F run -d --name reg -p 5000:5000 registry:2 >/dev/null 2>&1

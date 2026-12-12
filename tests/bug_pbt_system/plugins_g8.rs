@@ -73,7 +73,7 @@ fn create_plugin(s: &Sys, marker: &str) {
         format!(r#"{{"description":"g8","entrypoint":["sleep","{}"],"interface":{{"socket":"g8.sock","types":["docker.volumedriver/1.0"]}},"network":{{"type":"none"}}}}"#, marker),
     )
     .unwrap();
-    let o = s.fdock(&["plugin", "create", "g8p:latest", ctx.to_str().unwrap()]);
+    let o = s.fast_docker(&["plugin", "create", "g8p:latest", ctx.to_str().unwrap()]);
     assert!(o.ok(), "{:?}", o);
 }
 
@@ -125,7 +125,7 @@ fn enable_times_out(s: &Sys, timeout: u64, d: Damage, cleanup: &mut Cleanup) -> 
             false
         }
     });
-    let o = s.fdock(&["plugin", "enable", "--timeout", &timeout.to_string(), "g8p:latest"]);
+    let o = s.fast_docker(&["plugin", "enable", "--timeout", &timeout.to_string(), "g8p:latest"]);
     let damaged = t.join().unwrap();
     if let Some(sock) = o.stderr.split_whitespace().find(|w| w.starts_with("/run/") && w.ends_with("/g8.sock")) {
         cleanup.run_dir = Path::new(sock).parent().map(Path::to_path_buf);

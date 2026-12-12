@@ -1263,7 +1263,7 @@ mod tests {
 
     impl RemovalStore {
         fn new() -> Self {
-            let root = std::env::temp_dir().join(format!("fdock-image-removal-{}", util::random_id()));
+            let root = std::env::temp_dir().join(format!("fast-docker-image-removal-{}", util::random_id()));
             fs::create_dir_all(root.join("image/meta")).unwrap();
             fs::create_dir_all(root.join("image/blobs/sha256")).unwrap();
             for name in ["parent", "used", "free", "shared"] {

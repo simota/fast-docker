@@ -1,5 +1,5 @@
 //! Property test for the shim's dynamic port publication (tests/bug_pbt/bugs/F-05.json).
-//! Runs in a child process with its own FDOCK_ROOT. Contract
+//! Runs in a child process with its own FAST_DOCKER_ROOT. Contract
 //! (S1 in src/container.rs): the shim's port
 //! write, made from the snapshot it loaded at startup, must not revert any
 //! rename or update committed in the meantime.
@@ -11,16 +11,16 @@ use proptest::prelude::*;
 use proptest::test_runner::{Config, TestCaseError, TestRunner};
 
 fn isolated_store_case(test: &str, body: impl FnOnce()) {
-    if std::env::var("FDOCK_BUGPBT_SHIM_CASE").as_deref() == Ok(test) {
+    if std::env::var("FAST_DOCKER_BUGPBT_SHIM_CASE").as_deref() == Ok(test) {
         body();
         return;
     }
-    let root = std::env::temp_dir().join(format!("fdock-bugpbt-shim-{}", util::random_id()));
+    let root = std::env::temp_dir().join(format!("fast-docker-bugpbt-shim-{}", util::random_id()));
     std::fs::create_dir_all(&root).unwrap();
     let result = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", test, "--nocapture", "--test-threads=1"])
-        .env("FDOCK_BUGPBT_SHIM_CASE", test)
-        .env("FDOCK_ROOT", &root)
+        .env("FAST_DOCKER_BUGPBT_SHIM_CASE", test)
+        .env("FAST_DOCKER_ROOT", &root)
         .output()
         .unwrap();
     let _ = std::fs::remove_dir_all(&root);

@@ -423,7 +423,7 @@ fn copy_entry(src: &Path, md: &fs::Metadata, dest: &Path) -> Result<()> {
         return Ok(());
     }
     let dir = dest.parent().ok_or_else(|| anyhow!("no parent for {}", dest.display()))?;
-    let tmp = dir.join(format!(".fdock-sync-{}-{}", std::process::id(), dest.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()));
+    let tmp = dir.join(format!(".fast-docker-sync-{}-{}", std::process::id(), dest.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()));
     let _ = fs::remove_file(&tmp);
     crate::mounts::copy_tree(src, &tmp)?;
     if let Err(e) = fs::rename(&tmp, dest) {
@@ -484,7 +484,7 @@ const POLL_EVERY: Duration = Duration::from_millis(500);
 /// changed, in debounced batches. Uses inotify, and polls instead on
 /// filesystems whose changes inotify does not see (FUSE such as virtiofs —
 /// the macOS VM's shared home —, NFS, 9p, SMB) or when inotify is
-/// unavailable or out of watches. `FDOCK_WATCH_POLL=1` forces polling.
+/// unavailable or out of watches. `FAST_DOCKER_WATCH_POLL=1` forces polling.
 pub struct Watcher {
     roots: Vec<(PathBuf, Vec<usize>)>,
     inotify: Option<Inotify>,
@@ -531,7 +531,7 @@ impl Watcher {
                 None => roots.push((t.path.clone(), vec![i])),
             }
         }
-        let force_poll = std::env::var("FDOCK_WATCH_POLL").map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false);
+        let force_poll = std::env::var("FAST_DOCKER_WATCH_POLL").map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false);
         let use_poll = force_poll || roots.iter().any(|(r, _)| remote_fs(r));
         let mut w = Watcher { roots, inotify: None, poll: None, mode: "inotify" };
         if !use_poll {
@@ -832,7 +832,7 @@ mod tests {
     use serde_json::json;
 
     fn tmpdir(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("fdock-watch-{}-{}-{}", tag, std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let d = std::env::temp_dir().join(format!("fast-docker-watch-{}-{}-{}", tag, std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         fs::create_dir_all(&d).unwrap();
         d
     }
@@ -933,7 +933,7 @@ mod tests {
         t.sync_into(&root, &host.join("src/new/deep/c.txt")).unwrap();
         assert_eq!(fs::read_to_string(root.join("app/code/a.txt")).unwrap(), "uno");
         assert_eq!(fs::read_to_string(root.join("app/code/new/deep/c.txt")).unwrap(), "three");
-        assert!(fs::read_dir(root.join("app/code")).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with(".fdock-sync")));
+        assert!(fs::read_dir(root.join("app/code")).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with(".fast-docker-sync")));
         // Deletions of a file and a directory.
         fs::remove_file(host.join("src/a.txt")).unwrap();
         fs::remove_dir_all(host.join("src/lib")).unwrap();

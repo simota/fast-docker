@@ -5,8 +5,8 @@
 # Compare the output of two binaries; names that are not local are forwarded
 # upstream, so only local answers are printed.
 #
-# usage: tests/compat/dns_freshness.sh FDOCK FDOCK_ROOT   (store has `alpine`)
-F=$1; export FDOCK_ROOT=$2
+# usage: tests/compat/dns_freshness.sh FAST_DOCKER FAST_DOCKER_ROOT   (store has `alpine`)
+F=$1; export FAST_DOCKER_ROOT=$2
 q() { echo "$1: $($F exec cli nslookup $2 2>&1 | grep -E '^Address: ' | sed 's/10\.[0-9]*\.0\./NET./' | tr '\n' ' ')"; }
 $F rm -f web web2 cli db other >/dev/null 2>&1
 $F network rm bnet bnet2 >/dev/null 2>&1

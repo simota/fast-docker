@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare fdock's command-line surface between two binaries.
+"""Compare fast-docker's command-line surface between two binaries.
 
 Walks every subcommand listed by `--help` (recursively) and compares, for
 each command path, the output and exit status of `--help` and of an unknown
@@ -7,7 +7,7 @@ flag (both stop at argument parsing, so nothing is executed). Used to check that
 the clap command tree is built (e.g. deferred subcommands) leave help, usage
 and error text unchanged.
 
-  tests/compat/cli_help_diff.py BASELINE_FDOCK CANDIDATE_FDOCK
+  tests/compat/cli_help_diff.py BASELINE_FAST_DOCKER CANDIDATE_FAST_DOCKER
 """
 import os
 import re
@@ -21,11 +21,11 @@ def run(binary, args, env):
     return p.returncode, p.stdout, p.stderr
 
 
-def as_fdock(binary: str) -> str:
-    """A path to `binary` whose file name is `fdock` (clap prints argv[0]'s name)."""
-    d = tempfile.mkdtemp(prefix="fdock-bin-")
-    os.symlink(os.path.abspath(binary), os.path.join(d, "fdock"))
-    return os.path.join(d, "fdock")
+def as_fast_docker(binary: str) -> str:
+    """A path to `binary` whose file name is `fast-docker` (clap prints argv[0]'s name)."""
+    d = tempfile.mkdtemp(prefix="fast-docker-bin-")
+    os.symlink(os.path.abspath(binary), os.path.join(d, "fast-docker"))
+    return os.path.join(d, "fast-docker")
 
 
 def subcommands(help_text: str) -> list[str]:
@@ -44,8 +44,8 @@ def subcommands(help_text: str) -> list[str]:
 
 
 def main() -> int:
-    base, cand = as_fdock(sys.argv[1]), as_fdock(sys.argv[2])
-    env = dict(os.environ, FDOCK_ROOT=tempfile.mkdtemp(prefix="fdock-help-"))
+    base, cand = as_fast_docker(sys.argv[1]), as_fast_docker(sys.argv[2])
+    env = dict(os.environ, FAST_DOCKER_ROOT=tempfile.mkdtemp(prefix="fast-docker-help-"))
     todo, seen, diffs, checked = [[]], set(), 0, 0
     while todo:
         path = todo.pop()
@@ -61,11 +61,11 @@ def main() -> int:
                 print(f"DIFF {' '.join(path + extra)}\n  base: {a}\n  cand: {b}")
         rc, out, err = run(cand, path + ["--help"], env)
         if rc != 0:
-            print(f"Cannot enumerate help for {' '.join(path) or 'fdock'}: exit {rc}: {err.decode(errors='replace')}")
+            print(f"Cannot enumerate help for {' '.join(path) or 'fast-docker'}: exit {rc}: {err.decode(errors='replace')}")
             return 1
         commands = subcommands(out.decode())
         if not path and not commands:
-            print("Cannot enumerate fdock commands: the top-level help contains no subcommands")
+            print("Cannot enumerate fast-docker commands: the top-level help contains no subcommands")
             return 1
         for s in commands:
             todo.append(path + [s])

@@ -222,7 +222,7 @@ fn worker_record() -> Vec<u8> {
     labels.insert("org.mobyproject.buildkit.worker.hostname".to_string(), hostname);
     labels.insert("org.mobyproject.buildkit.worker.network".to_string(), "host".to_string());
     labels.insert("org.mobyproject.buildkit.worker.snapshotter".to_string(), "overlayfs".to_string());
-    Writer::new().str(1, "fdock").map(2, &labels).msg(3, &platform).msg(5, &buildkit_version()).done()
+    Writer::new().str(1, "fast-docker").map(2, &labels).msg(3, &platform).msg(5, &buildkit_version()).done()
 }
 
 fn buildkit_version() -> Vec<u8> {
@@ -232,7 +232,7 @@ fn buildkit_version() -> Vec<u8> {
 /// A `moby.buildkit.v1.PruneRequest`: `filter` (1, each a comma-separated
 /// list of `key==value`, `key~=value` or bare `key` conditions, all of which
 /// must hold), `keepDuration` (3, nanoseconds of recent use to keep) and
-/// `reservedSpace`/`keepBytes` (4). `all` (2) selects nothing extra: no fdock
+/// `reservedSpace`/`keepBytes` (4). `all` (2) selects nothing extra: no fast-docker
 /// cache record is ever in use.
 fn prune_request(req: &[u8]) -> Result<build::CachePrune> {
     let mut f = crate::filters::Filters::default();
@@ -430,7 +430,7 @@ fn dispatch(s: &mut Stream, path: &str) -> Result<()> {
                 Ok(Vec::new())
             }),
             "Inputs" => unary(s, |_| Ok(Vec::new())),
-            _ => Err(h2::Status { code: h2::UNIMPLEMENTED, message: format!("{} is not supported by fdock", path) }.into()),
+            _ => Err(h2::Status { code: h2::UNIMPLEMENTED, message: format!("{} is not supported by fast-docker", path) }.into()),
         };
     }
     if let Some(m) = path.strip_prefix(CONTENT) {
@@ -537,7 +537,7 @@ fn solve(b: &[u8]) -> Result<Vec<u8>> {
                 st = build.cv.wait_timeout(st, Duration::from_secs(1)).unwrap().0;
             }
         } else if req.has_def {
-            bail!("LLB definitions are not supported by fdock; use the dockerfile.v0 frontend");
+            bail!("LLB definitions are not supported by fast-docker; use the dockerfile.v0 frontend");
         } else {
             match run_frontend(&build, &req.frontend, &req.attrs)? {
                 FrontendResult::Images(images) => images,
@@ -667,7 +667,7 @@ fn bridge_solve(b: &Arc<Build>, req: &[u8]) -> Result<Vec<u8>> {
         }
     }
     if has_def || inputs {
-        bail!("LLB definitions and frontend inputs are not supported by fdock");
+        bail!("LLB definitions and frontend inputs are not supported by fast-docker");
     }
     let images = match run_frontend(b, &frontend, &attrs)? {
         FrontendResult::Images(images) => images,
@@ -865,11 +865,11 @@ enum FrontendResult {
 
 fn run_frontend(b: &Arc<Build>, frontend: &str, attrs: &BTreeMap<String, String>) -> Result<FrontendResult> {
     if frontend != "dockerfile.v0" {
-        bail!("frontend {:?} is not supported by fdock", frontend);
+        bail!("frontend {:?} is not supported by fast-docker", frontend);
     }
     for k in attrs.keys() {
         if k.starts_with("input-metadata:") {
-            bail!("frontend option {} is not supported by fdock", k);
+            bail!("frontend option {} is not supported by fast-docker", k);
         }
     }
     let conn = sessions().wait(&b.session, Duration::from_secs(30)).ok_or_else(|| anyhow!("no active session for {}: context deadline exceeded", b.session))?;
@@ -933,7 +933,7 @@ fn run_frontend(b: &Arc<Build>, frontend: &str, attrs: &BTreeMap<String, String>
             named_dirs.push(t);
             build::NamedContext::Dir(p)
         } else {
-            bail!("build context {:?} of type {:?} is not supported by fdock", name, v.split(':').next().unwrap_or_default());
+            bail!("build context {:?} of type {:?} is not supported by fast-docker", name, v.split(':').next().unwrap_or_default());
         };
         named_contexts.push((name.to_string(), nc));
     }
@@ -1098,7 +1098,7 @@ fn export(b: &Arc<Build>, exporters: &[(String, BTreeMap<String, String>)], imag
                 b.log(format!("sending tarball {}B done\n", n).as_bytes());
                 b.complete(None);
             }
-            other => bail!("exporter {:?} is not supported by fdock", other),
+            other => bail!("exporter {:?} is not supported by fast-docker", other),
         }
     }
     Ok(resp)

@@ -1,6 +1,6 @@
 //! Property tests for past bugs in container operation errors (rename, kill,
 //! rm) — tests/bug_pbt/bugs/{A-37,A-38,A-39,B-14}.json. Each case runs in a
-//! child process with an isolated FDOCK_ROOT; a "running" record uses this
+//! child process with an isolated FAST_DOCKER_ROOT; a "running" record uses this
 //! test process's own PID (as `ops::tests` does), so no container is started.
 //! Expected texts are Docker 29's, written out here.
 
@@ -9,16 +9,16 @@ use proptest::prelude::*;
 use proptest::test_runner::{TestCaseError, TestRunner};
 
 fn isolated(test: &str, body: impl FnOnce()) {
-    if std::env::var("FDOCK_OPS_G2_TEST").as_deref() == Ok(test) {
+    if std::env::var("FAST_DOCKER_OPS_G2_TEST").as_deref() == Ok(test) {
         body();
         return;
     }
-    let root = std::env::temp_dir().join(format!("fdock-ops-g2-{}", util::random_id()));
+    let root = std::env::temp_dir().join(format!("fast-docker-ops-g2-{}", util::random_id()));
     fs::create_dir_all(&root).unwrap();
     let out = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", test, "--nocapture", "--test-threads=1"])
-        .env("FDOCK_OPS_G2_TEST", test)
-        .env("FDOCK_ROOT", &root)
+        .env("FAST_DOCKER_OPS_G2_TEST", test)
+        .env("FAST_DOCKER_ROOT", &root)
         .output()
         .unwrap();
     let _ = fs::remove_dir_all(&root);

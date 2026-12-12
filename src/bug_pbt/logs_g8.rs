@@ -19,7 +19,7 @@ struct Dir(PathBuf);
 impl Dir {
     fn new(tag: &str) -> Dir {
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        let d = std::env::temp_dir().join(format!("fdock-g8-{}-{}-{}", tag, std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        let d = std::env::temp_dir().join(format!("fast-docker-g8-{}-{}-{}", tag, std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         Dir(d)
@@ -283,7 +283,7 @@ proptest! {
     }
 
     /// C-21 with any attrs text. Fails at HEAD (and differs from Docker, whose
-    /// `attrsByteSlice` url.QueryEscape()s keys and values): fdock prints
+    /// `attrsByteSlice` url.QueryEscape()s keys and values): fast-docker prints
     /// keys and values raw, so `,` `=` and spaces in a value make the details
     /// ambiguous. Minimal counterexample (proptest): attrs {"A": " "}, line ""
     /// prints `A=  ` where Docker prints `A=+ `.

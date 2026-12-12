@@ -46,7 +46,7 @@ pub fn parse_named_context(spec: &str) -> Result<(String, NamedContext)> {
     let (name, value) = spec.split_once('=').ok_or_else(|| anyhow!("invalid build context {:?}: expected name=value", spec))?;
     let ctx = match value.strip_prefix("docker-image://") {
         Some(r) => NamedContext::Image(r.to_string()),
-        None if value.contains("://") => bail!("build context {:?}: only local directories and docker-image:// are supported by fdock", name),
+        None if value.contains("://") => bail!("build context {:?}: only local directories and docker-image:// are supported by fast-docker", name),
         None => NamedContext::Dir(std::path::absolute(value)?),
     };
     Ok((name.to_string(), ctx))
@@ -738,7 +738,7 @@ pub struct CachePrune {
     /// Only records whose description contains one of these (`description`).
     pub descriptions: Vec<String>,
     /// A filter no record can match (`inuse=true`, `shared=true`, `parent`):
-    /// fdock's cache records are never in use, shared or parented.
+    /// fast-docker's cache records are never in use, shared or parented.
     pub none: bool,
     /// Keep this many bytes, deleting the least recently used records first.
     pub keep_storage: u64,
@@ -1264,7 +1264,7 @@ impl Builder<'_> {
             extra_hosts: self.opts.extra_hosts.iter().map(|h| h.replacen('=', ":", 1)).collect(),
             ..Default::default()
         };
-        let mut c = Container { id: id.clone(), name: format!("fdock-build-{}", &id[..12]), created: util::now_nanos(), spec, ..Default::default() };
+        let mut c = Container { id: id.clone(), name: format!("fast-docker-build-{}", &id[..12]), created: util::now_nanos(), spec, ..Default::default() };
         c.create()?;
         self.say(&format!(" ---> Running in {}", &id[..12]));
         let result = (|| -> Result<String> {
@@ -1909,7 +1909,7 @@ mod tests {
         assert!(!f(&["type=internal"]).unwrap().matches(&r));
         assert!(f(&["until=2026-06-01T00:00:00Z"]).unwrap().matches(&r));
         assert!(!f(&["until=2025-06-01T00:00:00Z"]).unwrap().matches(&r));
-        // No fdock record is in use, shared or has a parent.
+        // No fast-docker record is in use, shared or has a parent.
         assert!(!f(&["inuse=true"]).unwrap().matches(&r));
         assert!(f(&["inuse=false"]).unwrap().matches(&r));
         assert!(!f(&["parent=x"]).unwrap().matches(&r));

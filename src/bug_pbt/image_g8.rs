@@ -81,7 +81,7 @@ fn removed_images(delta: &BTreeMap<PathBuf, String>) -> BTreeSet<usize> {
 }
 
 fn case(spec: StoreSpec, repos: ReposSpec, f: Fault, op: ImgOp) -> std::result::Result<(), TestCaseError> {
-    let base = PathBuf::from(std::env::var_os("FDOCK_G8_BASE").unwrap());
+    let base = PathBuf::from(std::env::var_os("FAST_DOCKER_G8_BASE").unwrap());
     let r2 = repos.clone();
     let clean = fail_closed(&base, &spec, &f, &move |_| image_setup(&r2), &|_| run_op(&op))?;
     prop_assert!(clean.result.is_ok(), "fault-free {:?} failed: {:?}", op, clean.result);

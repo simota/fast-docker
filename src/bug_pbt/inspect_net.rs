@@ -80,19 +80,19 @@ fn a59_example_publish_without_host_ip() {
 }
 
 // ---------------------------------------------------------------------------
-// B-26 (inspect reads the container store: child process with its own FDOCK_ROOT).
+// B-26 (inspect reads the container store: child process with its own FAST_DOCKER_ROOT).
 
 fn isolated_store_case(test: &str, body: impl FnOnce()) {
-    if std::env::var("FDOCK_INSPECT_NET_PBT_TEST").as_deref() == Ok(test) {
+    if std::env::var("FAST_DOCKER_INSPECT_NET_PBT_TEST").as_deref() == Ok(test) {
         body();
         return;
     }
-    let root = std::env::temp_dir().join(format!("fdock-inspect-net-pbt-{}", util::random_id()));
+    let root = std::env::temp_dir().join(format!("fast-docker-inspect-net-pbt-{}", util::random_id()));
     std::fs::create_dir_all(&root).unwrap();
     let result = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", test, "--nocapture", "--include-ignored"])
-        .env("FDOCK_INSPECT_NET_PBT_TEST", test)
-        .env("FDOCK_ROOT", &root)
+        .env("FAST_DOCKER_INSPECT_NET_PBT_TEST", test)
+        .env("FAST_DOCKER_ROOT", &root)
         .output()
         .unwrap();
     std::fs::remove_dir_all(&root).unwrap();

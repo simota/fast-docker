@@ -3,9 +3,9 @@
   "commits": [
     "ae1e044"
   ],
-  "source": "commit message ('fdock run/create therefore accepted a relative --workdir ...'); git show ae1e044",
-  "title": "fdock run/create accepted a relative --workdir (only the API checked it)",
-  "contract": "CLI/API agreement: `fdock run` and the API given the docker CLI's body for the same flags accept or reject alike with the same message",
+  "source": "commit message ('fast-docker run/create therefore accepted a relative --workdir ...'); git show ae1e044",
+  "title": "fast-docker run/create accepted a relative --workdir (only the API checked it)",
+  "contract": "CLI/API agreement: `fast-docker run` and the API given the docker CLI's body for the same flags accept or reject alike with the same message",
   "status": "pbt",
   "tests": [
     "cli::bug_pbt::d22_prop_workdir_checked_like_the_api"

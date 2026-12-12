@@ -71,7 +71,7 @@ impl Drop for Batcher {
 }
 
 fn agent(tls: Option<Arc<rustls::ClientConfig>>) -> ureq::Agent {
-    let b = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(10)).timeout(Duration::from_secs(30)).user_agent("fdock/0.1");
+    let b = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(10)).timeout(Duration::from_secs(30)).user_agent("fast-docker/0.1");
     match tls {
         Some(t) => b.tls_config(t).build(),
         None => b.build(),

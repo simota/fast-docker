@@ -84,10 +84,10 @@ def cargo_test(work, target, test, system, seed, timeout):
     if system:
         build = ["cargo", "test", "--test", "bug_pbt_system", "--no-run", "--quiet"]
         run = [os.path.join(work, "scripts/bug_pbt_system.sh"), test]
-        env["FDOCK_SYSTEM_PBT_NO_BUILD"] = "0"
+        env["FAST_DOCKER_SYSTEM_PBT_NO_BUILD"] = "0"
     else:
-        build = ["cargo", "test", "--bin", "fdock", "--no-run", "--quiet"]
-        run = ["cargo", "test", "--quiet", "--bin", "fdock", test, "--", "--test-threads=4"]
+        build = ["cargo", "test", "--bin", "fast-docker", "--no-run", "--quiet"]
+        run = ["cargo", "test", "--quiet", "--bin", "fast-docker", test, "--", "--test-threads=4"]
     b = subprocess.run(build, cwd=work, env=env, capture_output=True, text=True)
     if b.returncode != 0:
         return "build-failed", b.stderr[-3000:]
@@ -174,7 +174,7 @@ def main():
             b["mutants"] = [m for m in b.get("mutants", []) if bool(m.get("system", False)) == args.system]
     bugs = [b for b in bugs if b.get("mutants")]
     os.makedirs(os.path.dirname(args.out), exist_ok=True)
-    args.scratch = tempfile.mkdtemp(prefix="fdock-bug-pbt-")
+    args.scratch = tempfile.mkdtemp(prefix="fast-docker-bug-pbt-")
     try:
         base = [] if args.skip_baseline else baseline(bugs, args)
         if base:

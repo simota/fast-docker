@@ -5,7 +5,7 @@
   ],
   "source": "commit message (\"cgroup-parent places the container cgroup under the given parent\"); src/cgroup.rs path_for_spec, src/inspect.rs; the --cgroup-parent flag existed and was dropped",
   "title": "--cgroup-parent / HostConfig.CgroupParent ignored",
-  "contract": "The container cgroup is <parent>/<id> under the cgroup root (leading / ignored; default fdock/<id>), and inspect reports HostConfig.CgroupParent as given",
+  "contract": "The container cgroup is <parent>/<id> under the cgroup root (leading / ignored; default fast-docker/<id>), and inspect reports HostConfig.CgroupParent as given",
   "status": "pbt",
   "tests": [
     "container_files::c03_prop_cgroup_parent_and_namespace"

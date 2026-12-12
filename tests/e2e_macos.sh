@@ -1,6 +1,6 @@
 #!/bin/bash
-F=${FDOCK:-$PWD/target/release/fdock}
-export DOCKER_HOST=unix://$HOME/.fdock/docker.sock
+F=${FAST_DOCKER:-$PWD/target/release/fast-docker}
+export DOCKER_HOST=unix://$HOME/.fast-docker/docker.sock
 pass=0
 fail=0
 
@@ -45,7 +45,7 @@ kill -INT $pid
 wait $pid
 check "SIGINT reaches the container" "9" "$?"
 
-dir=$(mktemp -d "$HOME/.fdock-e2e.XXXXXX")
+dir=$(mktemp -d "$HOME/.fast-docker-e2e.XXXXXX")
 echo from-mac >"$dir/file"
 check "bind mount of a macOS directory" "from-mac" "$($F run --rm -v "$dir:/data" alpine cat /data/file)"
 $F run --rm -v "$dir:/data" alpine sh -c 'echo from-linux > /data/back'

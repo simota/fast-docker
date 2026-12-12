@@ -21,7 +21,7 @@
       "edits": [
         {
           "file": "src/util.rs",
-          "old": "        let tmp = path.with_file_name(format!(\".fdock-tmp-{}-{:016x}\", std::process::id(), sequence));",
+          "old": "        let tmp = path.with_file_name(format!(\".fast-docker-tmp-{}-{:016x}\", std::process::id(), sequence));",
           "new": "        let tmp = path.with_extension(format!(\"tmp{}\", std::process::id()));\n        let _ = sequence;"
         },
         {

@@ -351,7 +351,7 @@ mod tests {
 
     impl DnsStore {
         fn new() -> Self {
-            let root = std::env::temp_dir().join(format!("fdock-dns-store-{}", util::random_id()));
+            let root = std::env::temp_dir().join(format!("fast-docker-dns-store-{}", util::random_id()));
             std::fs::create_dir(&root).unwrap();
             Self(root)
         }

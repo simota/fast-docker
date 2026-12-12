@@ -6,11 +6,11 @@ or inside an ordinary user namespace. No running containers, registry access,
 daemon socket, cgroup delegation, or root filesystem download is needed:
 
   unshare --user --map-root-user python3 scripts/bench_store.py \
-    --baseline /path/to/before/fdock --candidate target/release/fdock \
+    --baseline /path/to/before/fast-docker --candidate target/release/fast-docker \
     --containers 10 10000 --samples 30 --output store-benchmark.json
 
 Each binary imports the same empty tar and creates its own template. The harness
-clones identical logical records into SEPARATE FDOCK_ROOTs, removes their index
+clones identical logical records into SEPARATE FAST_DOCKER_ROOTs, removes their index
 directories, and lets each binary perform its normal migrations before warmup.
 An independent JSON-file oracle checks the entire fixture before and after the
 experiment, and checks the requested mutation after every invocation. Complete
@@ -134,16 +134,16 @@ def normalized(value: object, replacements: list[tuple[str, str]]) -> object:
 class Fixture:
     def __init__(self, root: Path, binary: str, count: int, seed: int, created_ns: int, timeout: float):
         self.root, self.binary, self.count, self.timeout = root, binary, count, timeout
-        self.env = dict(os.environ, FDOCK_ROOT=str(root))
+        self.env = dict(os.environ, FAST_DOCKER_ROOT=str(root))
         self.created_ns = created_ns
-        self.ids = [hashlib.sha256(f"fdock-store-bench-v1:{seed}:{index}".encode()).hexdigest()
+        self.ids = [hashlib.sha256(f"fast-docker-store-bench-v1:{seed}:{index}".encode()).hexdigest()
                     for index in range(count)]
         self.names = [TARGET if index == 0 else f"bench-{index:05d}" for index in range(count)]
         self.existing_names = set(self.names)
         self.target_id = self.ids[0]
         require(sum(cid.startswith(self.target_id[:12]) for cid in self.ids) == 1,
                 "fixture target prefix is not unique; choose another seed")
-        self.missing_prefix = hashlib.sha256(f"fdock-store-bench-missing:{seed}".encode()).hexdigest()[:12]
+        self.missing_prefix = hashlib.sha256(f"fast-docker-store-bench-missing:{seed}".encode()).hexdigest()[:12]
         require(not any(cid.startswith(self.missing_prefix) for cid in self.ids),
                 "fixture missing prefix is present; choose another seed")
         self.template: dict = {}
@@ -537,7 +537,7 @@ def access_isolation_probe(source: Fixture, references: dict[str, dict], directo
     shutil.copytree(source.root, root)
     fixture = copy.copy(source)
     fixture.root = root
-    fixture.env = dict(source.env, FDOCK_ROOT=str(root))
+    fixture.env = dict(source.env, FAST_DOCKER_ROOT=str(root))
     fixture.host_network_id = hashlib.sha256(f"host/{root}".encode()).hexdigest()
     probe: dict = {"status": "running", "accepted": False, "root": str(root),
                    "unrelated_id": victim, "target_id": source.target_id,
@@ -617,7 +617,7 @@ def environment() -> dict:
             "loadavg": list(os.getloadavg()) if hasattr(os, "getloadavg") else None,
             "perf_counter_resolution_seconds": time.get_clock_info("perf_counter").resolution,
             "process_constraints": [line for line in status.splitlines() if line.startswith(("Cap", "NoNewPrivs", "Seccomp"))],
-            "relevant_environment": {name: os.environ.get(name) for name in ("TMPDIR", "FDOCK_ROOTLESS", "FDOCK_CGROUP_PARENT", "LANG", "LC_ALL", "TZ")}}
+            "relevant_environment": {name: os.environ.get(name) for name in ("TMPDIR", "FAST_DOCKER_ROOTLESS", "FAST_DOCKER_CGROUP_PARENT", "LANG", "LC_ALL", "TZ")}}
 
 
 def parse_args():
@@ -655,7 +655,7 @@ def parse_args():
 
 def main() -> int:
     args = parse_args()
-    experiment = Path(tempfile.mkdtemp(prefix="fdock-store-bench-", dir=args.work_dir)).resolve()
+    experiment = Path(tempfile.mkdtemp(prefix="fast-docker-store-bench-", dir=args.work_dir)).resolve()
     report: dict = {"schema_version": 1, "status": "running", "purpose": "harness_smoke" if args.smoke else "production_comparison",
                     "started_unix_ns": time.time_ns(), "seed": args.seed, "experiment_root": str(experiment),
                     "script_sha256": sha256_file(Path(__file__)), "environment_start": environment(),

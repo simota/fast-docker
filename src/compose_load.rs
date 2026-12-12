@@ -2053,7 +2053,7 @@ mod tests {
     use super::*;
 
     fn config_yaml(name: &str, files: &[(&str, &str)], main: &[&str]) -> (String, String) {
-        let dir = std::env::temp_dir().join(format!("fdock-compose-load-{}-{}", std::process::id(), name)).join(name);
+        let dir = std::env::temp_dir().join(format!("fast-docker-compose-load-{}-{}", std::process::id(), name)).join(name);
         for (rel, text) in files {
             let p = dir.join(rel);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();

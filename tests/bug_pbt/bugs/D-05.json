@@ -67,5 +67,5 @@
    "note": "the pre-fix `_ => true` arm, for is-task"
   }
  ],
- "note": "isolation is not modelled: fdock matches only `default`, and what Docker's Linux containers report for Isolation is not pinned down here"
+ "note": "isolation is not modelled: fast-docker matches only `default`, and what Docker's Linux containers report for Isolation is not pinned down here"
 }

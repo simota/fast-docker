@@ -214,7 +214,7 @@ impl Conn {
 
     fn send(&mut self, code: u16, ctype: &str, body: &[u8], extra: &[(&str, &str)]) -> Result<()> {
         let mut head = format!(
-            "HTTP/1.1 {} {}\r\nApi-Version: {}\r\nDocker-Experimental: {}\r\nOstype: linux\r\nServer: fdock/{}\r\nContent-Length: {}\r\n",
+            "HTTP/1.1 {} {}\r\nApi-Version: {}\r\nDocker-Experimental: {}\r\nOstype: linux\r\nServer: fast-docker/{}\r\nContent-Length: {}\r\n",
             code,
             reason(code),
             cli::API_VERSION,
@@ -436,7 +436,7 @@ pub fn serve(path: &str) -> Result<i32> {
     }
     let listener = UnixListener::bind(path).with_context(|| format!("listen on {}", path))?;
     let state = server_state();
-    eprintln!("fdock API listening on unix://{}", path);
+    eprintln!("fast-docker API listening on unix://{}", path);
     for s in listener.incoming().flatten() {
         serve_stream(s, state.clone());
     }
@@ -2528,18 +2528,18 @@ fn df_usage(df: &mut Value) {
 
 // This driver keeps the benchmark on the production HTTP/logging path in
 // environments where the rootless/container setup cannot be run. It is never
-// compiled into the fdock binary and never starts without an explicit socket.
+// compiled into the fast-docker binary and never starts without an explicit socket.
 #[cfg(test)]
 mod log_benchmark {
     #[test]
     #[ignore = "long-running API benchmark server; used by scripts/bench_logs.py"]
     fn serve_logs_benchmark() {
-        let inherited = std::env::var("FDOCK_BENCH_FDS").ok();
-        let socket = std::env::var("FDOCK_BENCH_SOCKET").ok();
+        let inherited = std::env::var("FAST_DOCKER_BENCH_FDS").ok();
+        let socket = std::env::var("FAST_DOCKER_BENCH_SOCKET").ok();
         if inherited.is_none() && socket.is_none() {
             return;
         }
-        assert!(std::env::var_os("FDOCK_ROOT").is_some(), "benchmark requires an isolated FDOCK_ROOT");
+        assert!(std::env::var_os("FAST_DOCKER_ROOT").is_some(), "benchmark requires an isolated FAST_DOCKER_ROOT");
         if let Some(inherited) = inherited {
             use std::os::fd::FromRawFd;
             let mut seen = std::collections::HashSet::new();

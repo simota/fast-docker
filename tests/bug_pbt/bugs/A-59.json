@@ -41,5 +41,5 @@
    "note": "Pre-fix ps/port printed host_ip:port verbatim (\"::1:8080\")."
   }
  ],
- "note": "The binding half (bind_v6only in bind_ports) needs a kernel with IPv6; this host has none (/proc/net/if_inet6 is absent, so binding [::] fails and fdock correctly reports 0.0.0.0 only). A revert of bind_ports cannot be observed here, so it has no mutant; the reporting half is covered above."
+ "note": "The binding half (bind_v6only in bind_ports) needs a kernel with IPv6; this host has none (/proc/net/if_inet6 is absent, so binding [::] fails and fast-docker correctly reports 0.0.0.0 only). A revert of bind_ports cannot be observed here, so it has no mutant; the reporting half is covered above."
 }

@@ -40,5 +40,5 @@
    ]
   }
  ],
- "note": "Inventory marks it uncertain (the commit lists the flags as features). Kept as a bug: parse_dockerfile already accepted --parents/--exclude and the build silently produced a different filesystem than requested. The exclude domain is limited to directory sources and patterns that do not start with the source's own name, where 'relative to the source' and fdock's 'relative or context path' matching agree."
+ "note": "Inventory marks it uncertain (the commit lists the flags as features). Kept as a bug: parse_dockerfile already accepted --parents/--exclude and the build silently produced a different filesystem than requested. The exclude domain is limited to directory sources and patterns that do not start with the source's own name, where 'relative to the source' and fast-docker's 'relative or context path' matching agree."
 }

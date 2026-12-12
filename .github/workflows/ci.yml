@@ -15,7 +15,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: make check
 
-  # fdock's CLI and the docker CLI driving fdock's Engine API must agree.
+  # fast-docker's CLI and the docker CLI driving fast-docker's Engine API must agree.
   cli-api-parity:
     runs-on: ubuntu-24.04
     steps:
@@ -24,7 +24,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo build
       - name: Concurrent CLI and HTTP store integrity
-        run: sudo python3 tests/compat/store_consistency.py --binary target/debug/fdock --output "$RUNNER_TEMP/store-consistency.json"
-      - run: sudo env FDOCK=target/debug/fdock DOCKER=docker IMAGE=alpine tests/compat/cli_api_parity.sh
+        run: sudo python3 tests/compat/store_consistency.py --binary target/debug/fast-docker --output "$RUNNER_TEMP/store-consistency.json"
+      - run: sudo env FAST_DOCKER=target/debug/fast-docker DOCKER=docker IMAGE=alpine tests/compat/cli_api_parity.sh
       - name: compose watch end to end
-        run: sudo target/debug/fdock pull alpine && sudo env FDOCK=target/debug/fdock tests/e2e_compose_watch.sh
+        run: sudo target/debug/fast-docker pull alpine && sudo env FAST_DOCKER=target/debug/fast-docker tests/e2e_compose_watch.sh

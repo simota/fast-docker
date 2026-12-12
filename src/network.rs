@@ -147,7 +147,7 @@ fn builtin(name: &str) -> Option<Network> {
     }
 }
 
-const DEFAULT_BRIDGE: &str = "fdock0";
+const DEFAULT_BRIDGE: &str = "fast-docker0";
 
 fn route_subnets(routes: &str, skip_iface: &str) -> Vec<String> {
     routes
@@ -186,8 +186,8 @@ fn auto_subnet(driver: &str, used: &[String], routes: &[String]) -> Option<Strin
 }
 
 fn default_bridge_subnet() -> (String, String) {
-    if let Ok(subnet) = std::env::var("FDOCK_BRIDGE_SUBNET") {
-        let gateway = std::env::var("FDOCK_BRIDGE_GATEWAY").unwrap_or_else(|_| "10.88.0.1".into());
+    if let Ok(subnet) = std::env::var("FAST_DOCKER_BRIDGE_SUBNET") {
+        let gateway = std::env::var("FAST_DOCKER_BRIDGE_GATEWAY").unwrap_or_else(|_| "10.88.0.1".into());
         return (subnet, gateway);
     }
     let saved = net_root().join("default-bridge-subnet");
@@ -1252,10 +1252,10 @@ mod tests {
         let routes = "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\n\
 eth0\t00000000\t0100580A\t0003\t0\t0\t0\t00000000\n\
 eth0\t0000580A\t00000000\t0001\t0\t0\t0\t0000FFFF\n\
-fdock0\t0000580A\t00000000\t0001\t0\t0\t0\t0000FFFF\n\
+fast-docker0\t0000580A\t00000000\t0001\t0\t0\t0\t0000FFFF\n\
 eth1\t0041A8C0\t00000000\t0001\t0\t0\t0\t00FFFFFF\n";
-        assert_eq!(route_subnets(routes, "fdock0"), vec!["10.88.0.0/16", "192.168.65.0/24"]);
-        assert_eq!(free_bridge_subnet(&route_subnets(routes, "fdock0")).as_deref(), Some("10.89.0.0/16"));
+        assert_eq!(route_subnets(routes, "fast-docker0"), vec!["10.88.0.0/16", "192.168.65.0/24"]);
+        assert_eq!(free_bridge_subnet(&route_subnets(routes, "fast-docker0")).as_deref(), Some("10.89.0.0/16"));
         assert_eq!(free_bridge_subnet(&[]).as_deref(), Some("10.88.0.0/16"));
     }
 

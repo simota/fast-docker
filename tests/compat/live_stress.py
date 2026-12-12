@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Concurrent container lifecycles vs. the live index (containers/.idx/r).
 
-Runs WORKERS threads that drive the candidate fdock through run -d, stop,
+Runs WORKERS threads that drive the candidate fast-docker through run -d, stop,
 start, kill, rm -f and run --rm on short-lived containers, next to FLAPPING
 containers with --restart always that cycle through running and restarting,
 while a checker takes each container's lock (the stable lock every current state writer
@@ -9,8 +9,8 @@ holds) and requires: state.json status running/restarting => .idx/r/<id>.
 After the workload stops, `ps` from the candidate (live index) and the
 baseline (scans every container) must list the same containers.
 
-  tests/compat/live_stress.py --baseline OLD_FDOCK --candidate NEW_FDOCK \
-      --root-parent /var/lib/fdock [--image alpine] [--seconds 60]
+  tests/compat/live_stress.py --baseline OLD_FAST_DOCKER --candidate NEW_FAST_DOCKER \
+      --root-parent /var/lib/fast-docker [--image alpine] [--seconds 60]
 
 Root, cgroup v2; --root-parent must support overlay mounts.
 """
@@ -38,8 +38,8 @@ def main() -> int:
     ap.add_argument("--flapping", type=int, default=4)
     ap.add_argument("--seed", type=int, default=1)
     a = ap.parse_args()
-    root = tempfile.mkdtemp(prefix="fdock-live-stress-", dir=a.root_parent)
-    env = dict(os.environ, FDOCK_ROOT=root)
+    root = tempfile.mkdtemp(prefix="fast-docker-live-stress-", dir=a.root_parent)
+    env = dict(os.environ, FAST_DOCKER_ROOT=root)
     cdir = os.path.join(root, "containers")
     F = a.candidate
 

@@ -2,7 +2,7 @@
 //! container sizes, stats, changes and build-cache prune (tests/bug_pbt/bugs/*.json).
 //!
 //! Store-backed properties run in a child test process (`store_prop`) whose
-//! FDOCK_ROOT is a fresh temp dir per generated case, and drive the real
+//! FAST_DOCKER_ROOT is a fresh temp dir per generated case, and drive the real
 //! routes through `connect_in_process`. Expected values come from a model of
 //! the generated world (layer sizes, image layer sets, container trees) and
 //! from tables of Docker's Engine API shapes; disk usage comes from `du`.
@@ -20,21 +20,21 @@ use std::path::{Path, PathBuf};
 // ---------------------------------------------------------------------------
 // Harness
 
-const CHILD_ENV: &str = "FDOCK_BUG_PBT_G3_CASE";
-const BASE_ENV: &str = "FDOCK_BUG_PBT_G3_BASE";
+const CHILD_ENV: &str = "FAST_DOCKER_BUG_PBT_G3_CASE";
+const BASE_ENV: &str = "FAST_DOCKER_BUG_PBT_G3_BASE";
 
 fn in_child(test: &str) -> bool {
     std::env::var(CHILD_ENV).as_deref() == Ok(test)
 }
 
 fn spawn_child(test: &str) {
-    let base = std::env::temp_dir().join(format!("fdock-bug-pbt-g3-{}", util::random_id()));
+    let base = std::env::temp_dir().join(format!("fast-docker-bug-pbt-g3-{}", util::random_id()));
     std::fs::create_dir_all(&base).unwrap();
     let out = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", test, "--nocapture", "--test-threads=1"])
         .env(CHILD_ENV, test)
         .env(BASE_ENV, &base)
-        .env("FDOCK_ROOT", base.join("unused"))
+        .env("FAST_DOCKER_ROOT", base.join("unused"))
         .output()
         .unwrap();
     let _ = std::fs::remove_dir_all(&base);
@@ -46,7 +46,7 @@ fn fresh_root(tag: &str) -> PathBuf {
     let root = PathBuf::from(std::env::var(BASE_ENV).unwrap()).join(format!("{}-{}", tag, util::random_id()));
     std::fs::create_dir_all(&root).unwrap();
     // Only this child process (one test, one thread) uses the variable.
-    std::env::set_var("FDOCK_ROOT", &root);
+    std::env::set_var("FAST_DOCKER_ROOT", &root);
     image::init_dirs().unwrap();
     root
 }
@@ -188,7 +188,7 @@ fn du(p: &Path) -> u64 {
 
 /// Expected SizeRw of a writable layer holding no init files yet: its `du`,
 /// less an empty top-level `etc` (the directory the init layer provides; in
-/// fdock it holds only init files, which do not count).
+/// fast-docker it holds only init files, which do not count).
 fn rw_usage(upper: &Path) -> u64 {
     use std::os::unix::fs::MetadataExt;
     let etc = upper.join("etc");
@@ -208,7 +208,7 @@ fn api_minor() -> impl Strategy<Value = u32> {
 // File trees for writable layers
 
 const NAMES: [&str; 7] = ["a", "b", "a-b", "a.b", "é", "Z", "etc"];
-/// Files fdock's init layer writes into the upper dir (never part of SizeRw or changes).
+/// Files fast-docker's init layer writes into the upper dir (never part of SizeRw or changes).
 const INIT_FILES: [&str; 5] = ["etc/hosts", "etc/hostname", "etc/resolv.conf", ".dockerenv", "sbin/docker-init"];
 
 #[derive(Debug, Clone)]
@@ -417,7 +417,7 @@ fn a09_example_size_query() {
 }
 
 /// A-51: SizeRw is the disk usage of the writable layer (allocated blocks,
-/// hardlinks once, sparse holes free) without fdock's init files, and adding
+/// hardlinks once, sparse holes free) without fast-docker's init files, and adding
 /// a hardlink of a file already there does not change it.
 #[test]
 fn a51_prop_size_rw_is_disk_usage_without_init_files() {
@@ -1091,7 +1091,7 @@ fn a32_example_user_network_has_no_bridge_name() {
     });
 }
 
-/// Docker's `system.Info` keys without omitempty that fdock's old info lacked
+/// Docker's `system.Info` keys without omitempty that fast-docker's old info lacked
 /// (plus a sample of the long-present ones).
 const INFO_ALWAYS: [&str; 14] = ["CDISpecDirs", "GenericResources", "HttpProxy", "HttpsProxy", "NoProxy", "ContainerdCommit", "RuncCommit", "InitCommit", "ID", "Driver", "Architecture", "Swarm", "Warnings", "DockerRootDir"];
 

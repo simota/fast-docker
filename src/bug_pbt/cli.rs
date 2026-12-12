@@ -1,11 +1,11 @@
-//! Property tests for past bugs in `fdock run/create` (tests/bug_pbt/bugs/*.json).
+//! Property tests for past bugs in `fast-docker run/create` (tests/bug_pbt/bugs/*.json).
 //! The main property is CLI/API agreement: for a generated set of `docker run`
-//! flags, `fdock run` (clap -> `create_opts` -> `validate_create`) and the Engine
+//! flags, `fast-docker run` (clap -> `create_opts` -> `validate_create`) and the Engine
 //! API (the body the docker CLI sends for the same flags -> `create_opts_from_api`
 //! -> `validate_create`) must accept or reject alike, with the same message,
 //! the same request and the same warnings. The docker CLI's translation of
 //! flags into a body, and its client-side checks, are modelled here from the
-//! docker CLI (opts/*.go), not taken from fdock.
+//! docker CLI (opts/*.go), not taken from fast-docker.
 
 use super::*;
 use crate::api;
@@ -44,7 +44,7 @@ const THROTTLE_FLAGS: [&str; 4] = ["--device-read-bps", "--device-write-bps", "-
 const THROTTLE_KEYS: [&str; 4] = ["BlkioDeviceReadBps", "BlkioDeviceWriteBps", "BlkioDeviceReadIOps", "BlkioDeviceWriteIOps"];
 
 impl Flags {
-    /// `fdock run` arguments (`--flag=value`, so negative numbers parse).
+    /// `fast-docker run` arguments (`--flag=value`, so negative numbers parse).
     fn argv(&self) -> Vec<String> {
         let mut a: Vec<String> = Vec::new();
         let mut kv = |k: &str, v: &str| a.push(format!("{}={}", k, v));
@@ -227,7 +227,7 @@ fn docker_cgroup_rule_ok(r: &str) -> bool {
 // The two front ends
 
 fn parse_run(argv: &[String]) -> CreateArgs {
-    let full = ["fdock", "run"].iter().map(|s| s.to_string()).chain(argv.iter().cloned());
+    let full = ["fast-docker", "run"].iter().map(|s| s.to_string()).chain(argv.iter().cloned());
     match Cli::try_parse_from(full).map_err(|e| e.to_string()).unwrap().cmd {
         Cmd::Run(a) => a,
         _ => unreachable!(),
@@ -328,7 +328,7 @@ fn check_parity(f: &Flags) -> std::result::Result<(), TestCaseError> {
     let cli = cli_create(f);
     match f.docker_body() {
         Err(client_errors) => {
-            let e = cli.err().ok_or_else(|| TestCaseError::fail(format!("fdock accepted {:?}; the docker CLI refuses it with one of {:?}", f.argv(), client_errors)))?;
+            let e = cli.err().ok_or_else(|| TestCaseError::fail(format!("fast-docker accepted {:?}; the docker CLI refuses it with one of {:?}", f.argv(), client_errors)))?;
             prop_assert!(e.downcast_ref::<ClientError>().is_some(), "{:?}: {} is not a client-side error", f.argv(), e);
             prop_assert!(client_errors.contains(&e.to_string()), "{:?}: {:?}, docker CLI: {:?}", f.argv(), e.to_string(), client_errors);
         }
@@ -355,7 +355,7 @@ fn check_parity(f: &Flags) -> std::result::Result<(), TestCaseError> {
 // Generators
 
 const WORKDIRS: &[&str] = &["", "/", "/srv", "/a/../b", "rel", "./x", " /x"];
-const RUNTIMES: &[&str] = &["runc", "io.containerd.runc.v2", "fdock", "kata", "RUNC", "crun", ""];
+const RUNTIMES: &[&str] = &["runc", "io.containerd.runc.v2", "fast-docker", "kata", "RUNC", "crun", ""];
 const PUBLISH: &[&str] = &["80", "8080:80", "127.0.0.1:8081:81/udp", "53/udp"];
 const NETWORKS: &[&str] = &["bridge", "default", "none", "host", "container:web", "container:", "containerweb", "mynet"];
 const RESTARTS: &[&str] = &["no", "always", "unless-stopped", "on-failure", "on-failure:3", "bogus"];
@@ -416,7 +416,7 @@ fn quiet(mut f: Flags) -> Flags {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 512, ..ProptestConfig::default() })]
 
-    /// D-30, D-32, D-33 (and every create option): for any flag set, `fdock run`
+    /// D-30, D-32, D-33 (and every create option): for any flag set, `fast-docker run`
     /// and the API given the docker CLI's body for the same flags agree on
     /// acceptance, error, request and warnings; client-side errors are the
     /// docker CLI's.
@@ -425,7 +425,7 @@ proptest! {
         check_parity(&f)?;
     }
 
-    /// D-22: a relative --workdir is refused by `fdock run` exactly as by the API.
+    /// D-22: a relative --workdir is refused by `fast-docker run` exactly as by the API.
     #[test]
     fn d22_prop_workdir_checked_like_the_api(f in base_flags(), w in select(WORKDIRS)) {
         let mut f = quiet(f);
@@ -433,7 +433,7 @@ proptest! {
         check_parity(&f)?;
     }
 
-    /// D-23: --runtime is validated (not dropped) by `fdock run`, as by the API.
+    /// D-23: --runtime is validated (not dropped) by `fast-docker run`, as by the API.
     #[test]
     fn d23_prop_runtime_checked_like_the_api(f in base_flags(), r in select(RUNTIMES)) {
         let mut f = quiet(f);
@@ -463,8 +463,8 @@ proptest! {
     }
 
     /// D-26 (residual): the docker CLI treats `--restart ""` as no policy
-    /// (RestartPolicy.IsNone), so `--rm --restart ""` is accepted. fdock refuses
-    /// it. Counterexample: `fdock run --rm --restart= alpine true` fails with
+    /// (RestartPolicy.IsNone), so `--rm --restart ""` is accepted. fast-docker refuses
+    /// it. Counterexample: `fast-docker run --rm --restart= alpine true` fails with
     /// "conflicting options: cannot specify both --restart and --rm".
     #[test]
     #[ignore = "fails at HEAD: --rm --restart \"\" is refused"]

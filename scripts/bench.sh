@@ -1,5 +1,5 @@
 #!/bin/sh
-CLI=${1:-fdock}
+CLI=${1:-fast-docker}
 N=${N:-20}
 
 now_ms() { echo $(( $(date +%s%N) / 1000000 )); }
@@ -40,7 +40,7 @@ echo "ps_avg_ms $(( (t1 - t0) / N ))"
 if [ "$CLI" = "docker" ]; then
   pids="$(pidof dockerd) $(pidof containerd) $(pidof containerd-shim-runc-v2)"
 else
-  pids="$(pgrep -f fdock-shim) $(pgrep -f 'fdock system service')"
+  pids="$(pgrep -f fast-docker-shim) $(pgrep -f 'fast-docker system service')"
 fi
 echo "engine_pss_kb_with_${N}_containers $(rss_kb $pids)"
 
@@ -78,5 +78,5 @@ if [ "$CLI" = "docker" ]; then
   pids="$(pidof dockerd) $(pidof containerd)"
   echo "engine_pss_kb_idle $(rss_kb $pids)"
 else
-  echo "engine_pss_kb_idle $(rss_kb $(pgrep -f 'fdock system service'))"
+  echo "engine_pss_kb_idle $(rss_kb $(pgrep -f 'fast-docker system service'))"
 fi

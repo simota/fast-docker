@@ -1658,7 +1658,7 @@ mod tests {
 
     #[test]
     fn cp_copies_links_unless_following() {
-        let root = std::env::temp_dir().join(format!("fdock-cp-{}", util::random_id()));
+        let root = std::env::temp_dir().join(format!("fast-docker-cp-{}", util::random_id()));
         fs::create_dir_all(root.join("etc")).unwrap();
         fs::create_dir_all(root.join("usr/share")).unwrap();
         fs::write(root.join("usr/share/UTC"), "tz").unwrap();
@@ -1686,7 +1686,7 @@ mod tests {
         assert_eq!(unescape_mountinfo("data/my\\040dir"), "data/my dir");
         assert_eq!(unescape_mountinfo("a\\134b"), "a\\b");
         assert_eq!(unescape_mountinfo("trail\\04"), "trail\\04");
-        assert!(container_mount_points(Path::new("/var/lib/fdock/merged")).is_empty());
+        assert!(container_mount_points(Path::new("/var/lib/fast-docker/merged")).is_empty());
         // This process: its own mounts, relative to "/", never "/" itself.
         let me = container_mount_points(&Path::new("/proc").join(std::process::id().to_string()).join("root"));
         assert!(me.contains(Path::new("proc")));

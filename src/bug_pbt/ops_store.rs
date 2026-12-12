@@ -1,6 +1,6 @@
 //! Property tests for past bugs in container lifecycle operations that read
 //! and write the global store (tests/bug_pbt/bugs/F-01, F-02, F-11, F-12,
-//! F-13). Each property runs in a child process with its own FDOCK_ROOT
+//! F-13). Each property runs in a child process with its own FAST_DOCKER_ROOT
 //! (the `isolated_store_case` pattern of `ops::tests`); proptest runs inside
 //! the child. Expected values come from reference models of the store contract
 //! (S1-S5 in src/container.rs), not from the operations under test.
@@ -12,16 +12,16 @@ use proptest::test_runner::{Config, TestCaseError, TestRunner};
 use std::collections::BTreeSet;
 
 fn isolated_store_case(test: &str, body: impl FnOnce()) {
-    if std::env::var("FDOCK_BUGPBT_OPS_CASE").as_deref() == Ok(test) {
+    if std::env::var("FAST_DOCKER_BUGPBT_OPS_CASE").as_deref() == Ok(test) {
         body();
         return;
     }
-    let root = std::env::temp_dir().join(format!("fdock-bugpbt-ops-{}", util::random_id()));
+    let root = std::env::temp_dir().join(format!("fast-docker-bugpbt-ops-{}", util::random_id()));
     fs::create_dir_all(&root).unwrap();
     let result = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", test, "--nocapture", "--test-threads=1"])
-        .env("FDOCK_BUGPBT_OPS_CASE", test)
-        .env("FDOCK_ROOT", &root)
+        .env("FAST_DOCKER_BUGPBT_OPS_CASE", test)
+        .env("FAST_DOCKER_ROOT", &root)
         .output()
         .unwrap();
     let _ = fs::remove_dir_all(&root);

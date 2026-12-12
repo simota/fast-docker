@@ -1,6 +1,6 @@
 #!/bin/bash
-F=${FDOCK:-target/release/fdock}
-SOCK=/run/fdock-bk.sock
+F=${FAST_DOCKER:-target/release/fast-docker}
+SOCK=/run/fast-docker-bk.sock
 export DOCKER_HOST=unix://$SOCK
 export DOCKER_BUILDKIT=1
 export BUILDKIT_PROGRESS=plain
@@ -139,7 +139,7 @@ check "multi-platform default variant" "$(uname -m)" "$($F run --rm bkmp cat /ar
 check "multi-platform other variant" "$OTHER_M" "$($F run --rm --platform $OTHER bkmp cat /arch 2>&1)"
 check "multi-platform single listing" "1" "$($F images -q bkmp | wc -l)"
 MPID=$($F image inspect -f '{{.Id}}' bkmp)
-check "multi-platform id is index digest" "application/vnd.oci.image.index.v1+json" "$(jq -r .mediaType /var/lib/fdock/image/blobs/sha256/${MPID#sha256:} 2>&1)"
+check "multi-platform id is index digest" "application/vnd.oci.image.index.v1+json" "$(jq -r .mediaType /var/lib/fast-docker/image/blobs/sha256/${MPID#sha256:} 2>&1)"
 check "docker cli sees index id" "$MPID" "$($D image inspect -f '{{.Id}}' bkmp 2>&1)"
 check "run by index id" "$(uname -m)" "$($F run --rm ${MPID:7:12} cat /arch 2>&1)"
 $F tag bkmp bkmp:copy

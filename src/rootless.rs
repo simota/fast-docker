@@ -4,7 +4,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-pub const ENV: &str = "FDOCK_ROOTLESS";
+pub const ENV: &str = "FAST_DOCKER_ROOTLESS";
 
 pub fn active() -> bool {
     std::env::var_os(ENV).is_some()
@@ -29,15 +29,15 @@ pub fn overlay_extra_opts() -> &'static str {
 pub fn runtime_dir() -> PathBuf {
     let base = std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(format!("/tmp/fdock-run-{}", unsafe { libc::getuid() })));
-    base.join("fdock")
+        .unwrap_or_else(|| PathBuf::from(format!("/tmp/fast-docker-run-{}", unsafe { libc::getuid() })));
+    base.join("fast-docker")
 }
 
 pub fn data_root() -> PathBuf {
     if let Some(d) = std::env::var_os("XDG_DATA_HOME") {
-        return PathBuf::from(d).join("fdock");
+        return PathBuf::from(d).join("fast-docker");
     }
-    PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/tmp".into())).join(".local/share/fdock")
+    PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/tmp".into())).join(".local/share/fast-docker")
 }
 
 fn pidfile() -> PathBuf {
@@ -176,7 +176,7 @@ fn spawn_pause() -> Result<i32> {
             libc::dup2(null, 2);
         }
         let cexe = util::cpath(&exe);
-        let args = [cstr("fdock-rootless"), cstr("__pause")];
+        let args = [cstr("fast-docker-rootless"), cstr("__pause")];
         let argv = [args[0].as_ptr(), args[1].as_ptr(), std::ptr::null()];
         unsafe {
             libc::execv(cexe.as_ptr(), argv.as_ptr());
@@ -225,8 +225,8 @@ pub fn enter() -> Result<()> {
         return Ok(());
     }
     std::env::set_var(ENV, "1");
-    if std::env::var_os("FDOCK_ROOT").is_none() {
-        std::env::set_var("FDOCK_ROOT", data_root());
+    if std::env::var_os("FAST_DOCKER_ROOT").is_none() {
+        std::env::set_var("FAST_DOCKER_ROOT", data_root());
     }
     let pid = spawn_pause()?;
     let p = cstr(&format!("/proc/{}/ns/user", pid));

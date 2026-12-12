@@ -3901,7 +3901,7 @@ mod tests {
 
     fn project(yaml: &str, env: &str) -> Compose {
         use clap::Parser;
-        let dir = std::env::temp_dir().join(format!("fdock-compose-{}", util::random_id()));
+        let dir = std::env::temp_dir().join(format!("fast-docker-compose-{}", util::random_id()));
         std::fs::create_dir(&dir).unwrap();
         let file = dir.join("compose.yml");
         std::fs::write(&file, yaml).unwrap();
@@ -4011,9 +4011,9 @@ secrets:
 
     #[test]
     fn an_environment_secret_needs_its_variable() {
-        let c = project("services:\n  a: {image: alpine, secrets: [s]}\nsecrets:\n  s: {environment: FDOCK_TEST_UNSET}\n", "");
+        let c = project("services:\n  a: {image: alpine, secrets: [s]}\nsecrets:\n  s: {environment: FAST_DOCKER_TEST_UNSET}\n", "");
         let error = environment_secrets(&c.p, &c.p.services()["a"]).err().unwrap();
-        assert_eq!(error.to_string(), "environment variable \"FDOCK_TEST_UNSET\" required by file \"p_s\" is not set");
+        assert_eq!(error.to_string(), "environment variable \"FAST_DOCKER_TEST_UNSET\" required by file \"p_s\" is not set");
     }
 
     #[test]
@@ -4069,7 +4069,7 @@ secrets:
 
     fn load_project(yaml: &str) -> Project {
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let dir = std::env::temp_dir().join(format!("fdock-compose-load-{}-{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        let dir = std::env::temp_dir().join(format!("fast-docker-compose-load-{}-{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("compose.yaml");
         std::fs::write(&file, yaml).unwrap();

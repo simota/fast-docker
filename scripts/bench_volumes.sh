@@ -1,11 +1,11 @@
 #!/bin/bash
-# Volume commands with the stored containers already in FDOCK_ROOT (needs the
+# Volume commands with the stored containers already in FAST_DOCKER_ROOT (needs the
 # `alpine` image). Prints timings; writes comparable outputs to OUTPREFIX.out
 # (diff two binaries; anonymous volume names are random).
 # Root, cgroup v2 at /sys/fs/cgroup.
-# usage: scripts/bench_volumes.sh FDOCK ROOT OUTPREFIX
-F=$1; export FDOCK_ROOT=$2; O=$3
-t(){ s=$(date +%s%N); "$@" >/dev/null 2>&1; e=$(date +%s%N); echo "$(( (e-s)/1000000 ))ms $(echo $* | sed 's|.*/fdock[^ ]* ||')"; }
+# usage: scripts/bench_volumes.sh FAST_DOCKER ROOT OUTPREFIX
+F=$1; export FAST_DOCKER_ROOT=$2; O=$3
+t(){ s=$(date +%s%N); "$@" >/dev/null 2>&1; e=$(date +%s%N); echo "$(( (e-s)/1000000 ))ms $(echo $* | sed 's|.*/fast-docker[^ ]* ||')"; }
 for i in 1 2 3; do t $F run --rm -v benchvol:/data alpine true; done
 for i in $(seq 20); do $F volume create pv$i >/dev/null; done
 $F create --name vu1 -v pv1:/a alpine true >/dev/null

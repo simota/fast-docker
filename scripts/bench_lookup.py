@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Container lookup latency with many containers: baseline vs candidate fdock.
+"""Container lookup latency with many containers: baseline vs candidate fast-docker.
 
 Measures the two user-facing ways to address one container among N:
 
-  cli  `fdock inspect KEY` (a new process per call, like any CLI use)
-  api  `GET /containers/KEY/json` against `fdock system service`
+  cli  `fast-docker inspect KEY` (a new process per call, like any CLI use)
+  api  `GET /containers/KEY/json` against `fast-docker system service`
 
 for KEY = the container's name, full ID and 12-character short ID, plus a
 name that does not exist (reported separately: misses still scan).
 
-Both binaries run against the same isolated FDOCK_ROOT. Fixture: one real
+Both binaries run against the same isolated FAST_DOCKER_ROOT. Fixture: one real
 container made with the baseline binary's `create` (image imported from
 --rootfs-tar), then N-1 copies of its config/state with fresh IDs, names
 fx0..fxN-2 and distinct creation times. The target ("target") is created
@@ -20,7 +20,7 @@ Every timed key is first checked for identical output from both binaries
 binary that answers differently. Runs alternate between binaries.
 
 Example (root, cgroup v2 mounted at /sys/fs/cgroup):
-  scripts/bench_lookup.py --baseline /tmp/fdock.base --candidate target/release/fdock \
+  scripts/bench_lookup.py --baseline /tmp/fast-docker.base --candidate target/release/fast-docker \
       --rootfs-tar /tmp/mini.tar --containers 10000 --output lookup.json
 """
 
@@ -147,8 +147,8 @@ def main() -> int:
     ap.add_argument("--keep-root", action="store_true")
     a = ap.parse_args()
     rng = random.Random(a.seed)
-    root = tempfile.mkdtemp(prefix="fdock-lookup-")
-    env = dict(os.environ, FDOCK_ROOT=root)
+    root = tempfile.mkdtemp(prefix="fast-docker-lookup-")
+    env = dict(os.environ, FAST_DOCKER_ROOT=root)
     procs = []
     try:
         fx = make_fixture(root, a.baseline, a.rootfs_tar, a.containers, env)

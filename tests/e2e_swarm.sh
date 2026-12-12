@@ -1,7 +1,7 @@
 #!/bin/bash
-F=${FDOCK:-target/release/fdock}
+F=${FAST_DOCKER:-target/release/fast-docker}
 F=$(cd "$(dirname "$F")" && pwd)/$(basename "$F")
-SOCK=/run/fdock-swarm.sock
+SOCK=/run/fast-docker-swarm.sock
 export DOCKER_HOST=unix://$SOCK
 D="timeout -s KILL 180 docker-cli"
 pass=0

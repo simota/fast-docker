@@ -56,5 +56,5 @@
    ]
   }
  ],
- "note": "Inventory marks it uncertain (protocol shape). Kept: buildx renders the old log text differently from BuildKit's statuses. The system property drives docker buildx against fdock's BuildKit endpoint."
+ "note": "Inventory marks it uncertain (protocol shape). Kept: buildx renders the old log text differently from BuildKit's statuses. The system property drives docker buildx against fast-docker's BuildKit endpoint."
 }

@@ -1,5 +1,5 @@
 #!/bin/bash
-F=${FDOCK:-target/release/fdock}
+F=${FAST_DOCKER:-target/release/fast-docker}
 pass=0
 fail=0
 failed=()
@@ -60,7 +60,7 @@ rm -rf $D
 
 check "tty rejected" "TTY" "$($F run -dt --name ckt alpine sleep 100 >/dev/null; $F checkpoint create ckt x 2>&1; $F rm -f ckt >/dev/null)"
 
-SOCK=/run/fdock-ck.sock
+SOCK=/run/fast-docker-ck.sock
 $F system service --experimental --socket $SOCK >/dev/null 2>&1 &
 API=$!
 for i in $(seq 1 100); do [ -S $SOCK ] && break; sleep 0.05; done

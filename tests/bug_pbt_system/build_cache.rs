@@ -1,7 +1,7 @@
 //! System properties for the builder's API and BuildKit endpoints and the build
 //! cache (tests/bug_pbt/bugs: A-67, A-69, B-29, F-49, F-51). Builds go through
-//! the Engine API (legacy builder), the docker CLI + buildx against fdock's
-//! BuildKit endpoint, or the fdock CLI; expected results come from models of
+//! the Engine API (legacy builder), the docker CLI + buildx against fast-docker's
+//! BuildKit endpoint, or the fast-docker CLI; expected results come from models of
 //! the request (hosts asked for, quiet flag, prune filters and budget).
 
 use crate::common::{self, Sys};
@@ -103,7 +103,7 @@ proptest! {
         let (status, body) = api_raw(&mut s, "POST", &format!("/build?t=a67:api&nocache=1&extrahosts={}", pct(&list.join(","))), "application/x-tar", &tar_of(&ctx));
         prop_assert_eq!(status, 200, "{}", body);
         prop_assert!(!body.contains("errorDetail"), "{}", body);
-        let hosts = s.fdock(&["run", "--rm", "--network", "none", "a67:api", "cat", "/hosts.out"]);
+        let hosts = s.fast_docker(&["run", "--rm", "--network", "none", "a67:api", "cat", "/hosts.out"]);
         prop_assert!(hosts.ok(), "{:?}", hosts);
         for (n, ip, _) in &entries {
             prop_assert!(has_entry(&hosts.stdout, n, ip), "{} {} missing from RUN /etc/hosts:\n{}", ip, n, hosts.stdout);
@@ -128,7 +128,7 @@ proptest! {
         let a: Vec<&str> = args.iter().map(String::as_str).collect();
         let o = docker(&mut s, &a, true);
         prop_assert!(o.ok(), "{:?}", o);
-        let hosts = s.fdock(&["run", "--rm", "--network", "none", "a67:bk", "cat", "/hosts.out"]);
+        let hosts = s.fast_docker(&["run", "--rm", "--network", "none", "a67:bk", "cat", "/hosts.out"]);
         prop_assert!(hosts.ok(), "{:?}", hosts);
         for (n, ip, _) in &entries {
             prop_assert!(has_entry(&hosts.stdout, n, ip), "{} {} missing from RUN /etc/hosts:\n{}", ip, n, hosts.stdout);
@@ -144,7 +144,7 @@ fn a67_example_api_add_host() {
     std::fs::write(ctx.join("Dockerfile"), HOSTS_DF).unwrap();
     let (status, body) = api_raw(&mut s, "POST", "/build?t=a67:ex&extrahosts=myhost%3A1.2.3.4", "application/x-tar", &tar_of(&ctx));
     assert_eq!(status, 200, "{}", body);
-    let hosts = s.fdock(&["run", "--rm", "--network", "none", "a67:ex", "cat", "/hosts.out"]);
+    let hosts = s.fast_docker(&["run", "--rm", "--network", "none", "a67:ex", "cat", "/hosts.out"]);
     assert!(has_entry(&hosts.stdout, "myhost", "1.2.3.4"), "{:?}", hosts);
 }
 
@@ -218,7 +218,7 @@ proptest! {
         let qs = q.map(|v| format!("&q={}", v)).unwrap_or_default();
         let (status, body) = api_raw(&mut s, "POST", &format!("/build?t=b29:x{}", qs), "application/x-tar", &tar_of(&ctx));
         prop_assert_eq!(status, 200, "{}", body);
-        let id = s.fdock(&["inspect", "-f", "{{.Id}}", "b29:x"]).stdout.trim().to_string();
+        let id = s.fast_docker(&["inspect", "-f", "{{.Id}}", "b29:x"]).stdout.trim().to_string();
         prop_assert!(id.starts_with("sha256:"), "{}", id);
         let msgs = stream_lines(&body);
         let quiet = matches!(q, Some("1") | Some("true"));
@@ -283,7 +283,7 @@ fn populate(s: &mut Sys, sizes: &[usize], ages: &[i128]) -> Vec<Rec> {
         df.push_str(&format!("COPY f{} /f{}\n", i, i));
     }
     std::fs::write(ctx.join("Dockerfile"), &df).unwrap();
-    let o = s.fdock(&["build", "-q", "-t", "pbt-cache:1", ctx.to_str().unwrap()]);
+    let o = s.fast_docker(&["build", "-q", "-t", "pbt-cache:1", ctx.to_str().unwrap()]);
     assert!(o.ok(), "{:?}", o);
     let now = SystemTime::now();
     let mut files: Vec<PathBuf> = std::fs::read_dir(s.root.join("buildcache")).unwrap().flatten().map(|e| e.path()).collect();
@@ -405,7 +405,7 @@ proptest! {
             args.push(format!("until={}", u / 1_000_000_000));
         }
         let a: Vec<&str> = args.iter().map(String::as_str).collect();
-        let o = s.fdock(&a);
+        let o = s.fast_docker(&a);
         prop_assert!(o.ok(), "{:?}", o);
         let after: BTreeSet<String> = cache_records(&mut s).into_iter().map(|r| r.id).collect();
         // until is given in whole seconds: stay clear of that rounding
@@ -444,6 +444,6 @@ fn b29_example_quiet_build_prints_id() {
 fn f51_example_system_prune_clears_cache() {
     let mut s = Sys::new();
     populate(&mut s, &[10, 20], &[1, 2]);
-    assert!(s.fdock(&["system", "prune", "-f"]).ok());
+    assert!(s.fast_docker(&["system", "prune", "-f"]).ok());
     assert!(cache_records(&mut s).is_empty());
 }

@@ -204,7 +204,7 @@ pub fn container(c: &Container) -> Value {
             "UTSMode": c.spec.uts_mode,
             "UsernsMode": "",
             "ShmSize": if c.spec.shm_size > 0 { c.spec.shm_size } else { 67108864 },
-            "Runtime": "fdock",
+            "Runtime": "fast-docker",
             "Isolation": "",
             "CpuShares": c.spec.cpu_shares,
             "Memory": c.spec.memory,

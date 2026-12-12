@@ -9,13 +9,13 @@ use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
 fn inspect(s: &Sys, id: &str) -> Value {
-    let o = s.fdock(&["inspect", id]);
+    let o = s.fast_docker(&["inspect", id]);
     assert!(o.ok(), "{:?}", o);
     serde_json::from_str::<Value>(&o.stdout).unwrap()[0].clone()
 }
 
 fn run_ok(s: &Sys, args: &[&str]) -> String {
-    let o = s.fdock(args);
+    let o = s.fast_docker(args);
     assert!(o.ok(), "{:?}: {:?}", args, o);
     o.stdout
 }
@@ -151,7 +151,7 @@ proptest! {
                 PidMode::Private => {}
             }
             a.extend([common::IMAGE, "sh", "-c", probe]);
-            let o = s.fdock(&a);
+            let o = s.fast_docker(&a);
             if let PidMode::JoinStopped = m {
                 prop_assert!(!o.ok(), "{:?}", o);
                 prop_assert!(o.stderr.contains("cannot join PID of a non running container"), "{:?}", o);
@@ -230,7 +230,7 @@ proptest! {
         a.extend([common::IMAGE, "sh", "-c", &script]);
         let id = run_ok(&s, &a).trim().to_string();
         let code = run_ok(&s, &["wait", &id]);
-        prop_assert_eq!(code.trim(), "0", "{}", s.fdock(&["logs", &id]).stderr);
+        prop_assert_eq!(code.trim(), "0", "{}", s.fast_docker(&["logs", &id]).stderr);
         prop_assert_eq!(run_ok(&s, &["logs", &id]), "755 0\n");
         let diff: Vec<String> = run_ok(&s, &["diff", &id]).lines().map(String::from).collect();
         prop_assert_eq!(diff, model_diff(&files), "init {}", init);
@@ -407,7 +407,7 @@ proptest! {
     #![proptest_config(common::config(8))]
 
     /// C-03 / C-04: the container's cgroup is `<parent>/<id>` (leading `/` of the
-    /// parent ignored; `fdock/<id>` without a parent), seen as such with
+    /// parent ignored; `fast-docker/<id>` without a parent), seen as such with
     /// `--cgroupns host` and as `/` in a private cgroup namespace; inspect reports
     /// HostConfig.CgroupParent as given and CgroupnsMode (default "private").
     #[test]
@@ -437,7 +437,7 @@ proptest! {
             if !p.is_empty() {
                 made.insert(p.split('/').next().unwrap().to_string());
             }
-            let path = if p.is_empty() { format!("/fdock/{}", id) } else { format!("/{}/{}", p.trim_end_matches('/'), id) };
+            let path = if p.is_empty() { format!("/fast-docker/{}", id) } else { format!("/{}/{}", p.trim_end_matches('/'), id) };
             let want = match ns {
                 Ns::Host => format!("0::{}", path),
                 _ => "0::/".to_string(),

@@ -644,7 +644,7 @@ fn d07_prop_volume_prune_rejects_until() {
 /// D-08 (fails at HEAD): `until` spellings that are only floats in Rust's
 /// grammar are accepted. Docker's `GetTimestamp` parses a duration, an RFC3339
 /// time or `<int>[.<frac>]` seconds and rejects anything else, so
-/// `until=inf` is a client error there; fdock reads it as the end of time and
+/// `until=inf` is a client error there; fast-docker reads it as the end of time and
 /// a prune with it removes every candidate whatever its age.
 /// Counterexample: `PruneFilter::compile({"until":["inf"]})` is Ok and
 /// matches an object created at i128::MAX - 1.
@@ -830,7 +830,7 @@ fn d10_example_malformed_filters_param() {
     assert_eq!(Filters::from_query(Some(r#"{"status":"running"}"#)).unwrap_err().to_string(), "invalid filter: values of 'status' must be a list");
 }
 
-/// D-11: `fdock ps -a --filter nokey` is a client error.
+/// D-11: `fast-docker ps -a --filter nokey` is a client error.
 #[test]
 fn d11_example_flag_without_equals() {
     assert_eq!(Filters::from_cli(&["nokey".into()]).unwrap_err().to_string(), "bad format of filter (expected name=value)");
@@ -1409,7 +1409,7 @@ proptest! {
         filter in proptest::collection::vec((sel(&["p", "q"]), proptest::option::of(sel(&["a", "b", "", "a=b"]))), 0..3),
         all in any::<bool>(),
     ) {
-        let root = std::env::temp_dir().join(format!("fdock-e01-{}", crate::util::random_id()));
+        let root = std::env::temp_dir().join(format!("fast-docker-e01-{}", crate::util::random_id()));
         std::fs::create_dir_all(&root).unwrap();
         let me = std::process::id() as i32;
         let start = crate::util::process_start_time(me).unwrap();
@@ -1458,6 +1458,6 @@ proptest! {
     }
 }
 
-/// Store-level properties (child processes with their own FDOCK_ROOT).
+/// Store-level properties (child processes with their own FAST_DOCKER_ROOT).
 #[path = "filters_store.rs"]
 mod store;

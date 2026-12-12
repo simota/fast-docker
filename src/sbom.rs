@@ -9,7 +9,7 @@ use std::fs;
 use std::io::Write;
 
 pub const DEFAULT_SCANNER: &str = "docker/buildkit-syft-scanner:stable-1";
-pub const INTERNAL_PREFIX: &str = "fdock-internal/";
+pub const INTERNAL_PREFIX: &str = "fast-docker-internal/";
 const SCAN_SOURCE: &str = "/run/src/core";
 const SCAN_DESTINATION: &str = "/run/out";
 
@@ -95,7 +95,7 @@ pub fn scan(image_id: &str, scanner: &str, out: &mut dyn Write) -> Result<Vec<Va
         ],
         ..Default::default()
     };
-    let mut c = Container { id: id.clone(), name: format!("fdock-sbom-{}", &id[..12]), created: util::now_nanos(), spec, ..Default::default() };
+    let mut c = Container { id: id.clone(), name: format!("fast-docker-sbom-{}", &id[..12]), created: util::now_nanos(), spec, ..Default::default() };
     c.create()?;
     let result = (|| -> Result<i32> {
         let l = crate::runtime::launch(&mut c)?;

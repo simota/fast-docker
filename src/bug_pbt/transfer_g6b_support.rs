@@ -1,8 +1,8 @@
 //! Test support for the image-transfer past-bug properties (worker G6b): an
-//! isolated store per test (child process with its own FDOCK_ROOT), generated
+//! isolated store per test (child process with its own FAST_DOCKER_ROOT), generated
 //! images / indexes / Docker 29 style archives, a tiny in-memory registry
 //! speaking the distribution API over HTTP on 127.0.0.1, and a tar reader.
-//! Everything here builds inputs or reads outputs independently of fdock's
+//! Everything here builds inputs or reads outputs independently of fast-docker's
 //! own transfer code.
 #![allow(dead_code)]
 
@@ -23,20 +23,20 @@ pub const MT_DOCKER_LIST: &str = "application/vnd.docker.distribution.manifest.l
 
 // ---------------------------------------------------------------- isolation
 
-/// Runs `body` in a child test process whose FDOCK_ROOT is a fresh temp dir
+/// Runs `body` in a child test process whose FAST_DOCKER_ROOT is a fresh temp dir
 /// (code under test reads `util::root()` from the environment, and tests run
 /// in parallel, so the root is never changed in-process).
 pub fn isolated(test: &str, body: impl FnOnce()) {
-    if std::env::var("FDOCK_G6B_STORE_TEST").as_deref() == Ok(test) {
+    if std::env::var("FAST_DOCKER_G6B_STORE_TEST").as_deref() == Ok(test) {
         body();
         return;
     }
-    let root = std::env::temp_dir().join(format!("fdock-g6b-store-{}", crate::util::random_id()));
+    let root = std::env::temp_dir().join(format!("fast-docker-g6b-store-{}", crate::util::random_id()));
     std::fs::create_dir_all(&root).unwrap();
     let result = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", test, "--nocapture", "--test-threads=1", "--include-ignored"])
-        .env("FDOCK_G6B_STORE_TEST", test)
-        .env("FDOCK_ROOT", &root)
+        .env("FAST_DOCKER_G6B_STORE_TEST", test)
+        .env("FAST_DOCKER_ROOT", &root)
         .output()
         .unwrap();
     let _ = std::fs::remove_dir_all(&root);
@@ -60,7 +60,7 @@ pub fn runner(cases: u32) -> TestRunner {
 }
 
 pub fn scratch(tag: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("fdock-g6b-{}-{}", tag, crate::util::random_id()));
+    let d = std::env::temp_dir().join(format!("fast-docker-g6b-{}-{}", tag, crate::util::random_id()));
     std::fs::create_dir_all(&d).unwrap();
     d
 }
@@ -88,7 +88,7 @@ pub enum Style {
 pub const PLATFORMS: [(&str, Option<&str>); 6] =
     [("amd64", None), ("arm64", Some("v8")), ("arm", Some("v7")), ("386", None), ("s390x", None), ("ppc64le", None)];
 
-/// The platform string `docker image ls --tree` / fdock variants use, written
+/// The platform string `docker image ls --tree` / fast-docker variants use, written
 /// from the OCI platform rules (arm64's default variant v8 is implied).
 pub fn platform_key(i: usize) -> String {
     match PLATFORMS[i] {
@@ -207,7 +207,7 @@ pub fn gen_layer(seed: u64, comp: Comp, style: Style) -> GenLayer {
 
 /// An image as a registry or `docker save` would carry it. The manifest is
 /// pretty-printed with an annotation, so it is never byte-equal to a manifest
-/// fdock would generate itself.
+/// fast-docker would generate itself.
 pub fn gen_image(s: &ImageSpec) -> GenImage {
     // zstd layers only exist in OCI manifests.
     let style = if s.layers.iter().any(|(_, c)| *c == Comp::Zstd) { Style::Oci } else { s.style };
@@ -765,7 +765,7 @@ fn serve(c: TcpStream, st: &Mutex<RegState>, host: &str) -> std::io::Result<()> 
     respond(&mut c, 404, &[], b"", head)
 }
 
-/// Reads the persisted store state independently of fdock's accessors.
+/// Reads the persisted store state independently of fast-docker's accessors.
 pub fn store_json(rel: &str) -> Value {
     let p = crate::util::root().join("image").join(rel);
     std::fs::read(&p).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null)

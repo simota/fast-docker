@@ -83,16 +83,16 @@ fn bytes(v: Option<Val>) -> Vec<u8> {
 // ---------------------------------------------------------------- store harness
 
 fn store_case(test: &str, body: impl FnOnce()) {
-    if std::env::var("FDOCK_G6A_STORE_TEST").as_deref() == Ok(test) {
+    if std::env::var("FAST_DOCKER_G6A_STORE_TEST").as_deref() == Ok(test) {
         body();
         return;
     }
-    let root = std::env::temp_dir().join(format!("fdock-g6a-store-{}", util::random_id()));
+    let root = std::env::temp_dir().join(format!("fast-docker-g6a-store-{}", util::random_id()));
     fs::create_dir_all(&root).unwrap();
     let result = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", test, "--nocapture", "--test-threads=1"])
-        .env("FDOCK_G6A_STORE_TEST", test)
-        .env("FDOCK_ROOT", &root)
+        .env("FAST_DOCKER_G6A_STORE_TEST", test)
+        .env("FAST_DOCKER_ROOT", &root)
         .output()
         .unwrap();
     let _ = fs::remove_dir_all(&root);
@@ -284,9 +284,9 @@ impl Cond {
         }
     }
 
-    /// BuildKit: `~=` on id is a prefix (fdock IDs are hex, values here are
+    /// BuildKit: `~=` on id is a prefix (fast-docker IDs are hex, values here are
     /// prefixes or non-hex), on description a substring (plain words), `==`
-    /// equality; bare inuse/shared hold for no fdock record, private for all.
+    /// equality; bare inuse/shared hold for no fast-docker record, private for all.
     fn holds(&self, r: &Rcd) -> bool {
         match self {
             Cond::Id(v) => rname(r.n).starts_with(v),

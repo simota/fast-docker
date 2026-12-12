@@ -4,16 +4,16 @@
 What a user pays per CLI command when the store already holds N containers
 (stopped containers accumulate on CI hosts and dev machines):
 
-  run_rm      fdock run --rm IMG true          (default bridge network)
-  run_d       fdock run -d --name X IMG sleep  (default bridge network)
-  create      fdock create IMG true            (generated name)
-  create_n    fdock create --name X IMG true
-  start       fdock start X                    (the container from create_n)
-  rename      fdock rename X Y
-  stop        fdock stop -t 0 X                (the container from run_d)
-  rm          fdock rm X
-  ps          fdock ps
-  ps_a        fdock ps -a
+  run_rm      fast-docker run --rm IMG true          (default bridge network)
+  run_d       fast-docker run -d --name X IMG sleep  (default bridge network)
+  create      fast-docker create IMG true            (generated name)
+  create_n    fast-docker create --name X IMG true
+  start       fast-docker start X                    (the container from create_n)
+  rename      fast-docker rename X Y
+  stop        fast-docker stop -t 0 X                (the container from run_d)
+  rm          fast-docker rm X
+  ps          fast-docker ps
+  ps_a        fast-docker ps -a
 
 Each command is timed end to end (process spawn to exit, like a user's
 shell). One "cycle" runs every command once with one binary and then removes
@@ -145,8 +145,8 @@ def main() -> int:
     ap.add_argument("--output")
     a = ap.parse_args()
     rng = random.Random(a.seed)
-    root = tempfile.mkdtemp(prefix="fdock-lifecycle-")
-    env = dict(os.environ, FDOCK_ROOT=root)
+    root = tempfile.mkdtemp(prefix="fast-docker-lifecycle-")
+    env = dict(os.environ, FAST_DOCKER_ROOT=root)
     bins = {"baseline": a.baseline, "candidate": a.candidate}
     try:
         make_fixture(root, a.baseline, a.rootfs_tar, a.containers, a.running, env)

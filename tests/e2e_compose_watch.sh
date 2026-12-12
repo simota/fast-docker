@@ -3,7 +3,7 @@
 # sync+restart, sync+exec, rebuild, ignore rules, initial sync, failures and
 # recovery, and the polling watcher. Needs the `alpine` image and root
 # (inside `scripts/dev.sh bash`).
-F=${FDOCK:-target/release/fdock}
+F=${FAST_DOCKER:-target/release/fast-docker}
 F=$(cd "$(dirname "$F")" && pwd)/$(basename "$F")
 pass=0
 fail=0
@@ -225,7 +225,7 @@ kill "$WPID"; wait "$WPID" 2>/dev/null
 WPID=
 
 # --- polling watcher (used on FUSE/virtiofs, e.g. the macOS VM) -----------
-FDOCK_WATCH_POLL=1 $C watch --no-up web >"$LOG" 2>&1 &
+FAST_DOCKER_WATCH_POLL=1 $C watch --no-up web >"$LOG" 2>&1 &
 WPID=$!
 wait_for 30 grep -q "Watch enabled" "$LOG"
 check "poll mode announced" "Watch enabled (polling for changes)" "$(cat "$LOG")"

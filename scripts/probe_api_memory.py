@@ -88,7 +88,7 @@ def main():
             parser.error('--binary needs a unique NAME=PATH')
         binaries[name] = Path(filename).resolve(strict=True)
     args.tmpdir.mkdir(parents=True, exist_ok=True)
-    work = Path(tempfile.mkdtemp(prefix='fdock-api-memory-', dir=args.tmpdir))
+    work = Path(tempfile.mkdtemp(prefix='fast-docker-api-memory-', dir=args.tmpdir))
     report = {'schema_version': 1, 'purpose': 'diagnostic only; no latency or CPU verdict',
               'host': common.host_info(), 'fixture_directory': str(work),
               'settings': {key: str(value) if isinstance(value, Path) else value for key, value in vars(args).items()},
