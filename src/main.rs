@@ -20,6 +20,8 @@ mod compose_load;
 #[cfg(target_os = "linux")]
 mod compose_model;
 #[cfg(target_os = "linux")]
+mod compose_schema;
+#[cfg(target_os = "linux")]
 mod compose_yaml;
 #[cfg(target_os = "linux")]
 mod container;
