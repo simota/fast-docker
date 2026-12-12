@@ -20,7 +20,7 @@ fn rmi(k: usize) -> Result<()> {
 fn f30_prop_rmi_fails_closed_on_container_read_errors() {
     crate::ops::bug_pbt_g8::in_child("cli::bug_pbt_g8::f30_prop_rmi_fails_closed_on_container_read_errors", || {
         proptest!(proptest_config(128), |(spec in store_spec(), repos in repos_spec(), f in image_fault(), k in 0usize..4)| {
-            let base = std::path::PathBuf::from(std::env::var_os("FDOCK_G8_BASE").unwrap());
+            let base = std::path::PathBuf::from(std::env::var_os("FAST_DOCKER_G8_BASE").unwrap());
             let r2 = repos.clone();
             let clean = fail_closed(&base, &spec, &f, &move |_| image_setup(&r2), &|_| rmi(k))?;
             // Model of the intact store.

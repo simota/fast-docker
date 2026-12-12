@@ -2,17 +2,17 @@
 """Concurrent writers vs. the container lookup index, checked against a
 binary that resolves containers by scanning (the baseline).
 
-Runs WORKERS processes of the candidate fdock that create, rename and remove
+Runs WORKERS processes of the candidate fast-docker that create, rename and remove
 containers at the same time (names drawn from a small set, so creates and
 renames collide on purpose), then resolves every container by name, full ID
 and short ID, plus every name and a few prefixes, with both binaries on the
 same store and requires identical output.
 
-  tests/compat/lookup_stress.py --baseline OLD_FDOCK --candidate NEW_FDOCK \
+  tests/compat/lookup_stress.py --baseline OLD_FAST_DOCKER --candidate NEW_FAST_DOCKER \
       --image IMAGE [--ops 60] [--workers 8]
 
-IMAGE must already exist in the store at $FDOCK_ROOT (a fresh temporary root
-is used if FDOCK_ROOT is unset; the image is then imported from --rootfs-tar).
+IMAGE must already exist in the store at $FAST_DOCKER_ROOT (a fresh temporary root
+is used if FAST_DOCKER_ROOT is unset; the image is then imported from --rootfs-tar).
 """
 import argparse
 import os
@@ -36,8 +36,8 @@ def main() -> int:
     ap.add_argument("--seed", type=int, default=1)
     a = ap.parse_args()
     env = dict(os.environ)
-    if "FDOCK_ROOT" not in env:
-        env["FDOCK_ROOT"] = tempfile.mkdtemp(prefix="fdock-stress-")
+    if "FAST_DOCKER_ROOT" not in env:
+        env["FAST_DOCKER_ROOT"] = tempfile.mkdtemp(prefix="fast-docker-stress-")
         subprocess.run([a.candidate, "import", a.rootfs_tar, a.image], env=env, check=True, capture_output=True)
 
     def fd(binary, *args):

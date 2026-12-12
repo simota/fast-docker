@@ -654,7 +654,7 @@ mod tests {
     fn label_filtered_candidates_respect_all() {
         // `ps --filter label=...` without `-a` listed stopped containers once
         // label queries were served from the index; both paths must agree.
-        let root = std::env::temp_dir().join(format!("fdock-candidates-{}", crate::util::random_id()));
+        let root = std::env::temp_dir().join(format!("fast-docker-candidates-{}", crate::util::random_id()));
         std::fs::create_dir_all(&root).unwrap();
         let me = std::process::id() as i32;
         let start = crate::util::process_start_time(me).unwrap();

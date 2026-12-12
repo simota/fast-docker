@@ -1,5 +1,5 @@
 #!/bin/bash
-F=${FDOCK:-target/release/fdock}
+F=${FAST_DOCKER:-target/release/fast-docker}
 pass=0
 fail=0
 failed=()
@@ -126,7 +126,7 @@ check "user network dns" "peer1" "$($F run --rm --network e2enet alpine sh -c 'p
 check "network inspect" "peer1" "$($F network inspect e2enet)"
 $F rm -f peer1 >/dev/null
 $F network rm e2enet >/dev/null
-check "host network" "fdock0" "$($F run --rm --network host alpine ip link)"
+check "host network" "fast-docker0" "$($F run --rm --network host alpine ip link)"
 check "none network" "1: lo" "$($F run --rm --network none alpine ip link)"
 
 $F run -d --name rs --restart on-failure:2 alpine sh -c 'exit 1' >/dev/null

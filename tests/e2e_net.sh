@@ -1,5 +1,5 @@
 #!/bin/bash
-F=${FDOCK:-target/release/fdock}
+F=${FAST_DOCKER:-target/release/fast-docker}
 pass=0
 fail=0
 failed=()
@@ -82,8 +82,8 @@ $F run -d --name rus --restart unless-stopped alpine sleep 1000 >/dev/null
 $F run -d --name rn alpine sleep 1000 >/dev/null
 $F stop -t 0 rus >/dev/null
 for c in ra ru rus rn; do p=$($F inspect -f '{{.State.Pid}}' $c); [ "$p" -gt 0 ] && kill -9 $p; done
-pkill -9 -x fdock
-echo previous-boot > ${FDOCK_ROOT:-/var/lib/fdock}/boot_id
+pkill -9 -x fast-docker
+echo previous-boot > ${FAST_DOCKER_ROOT:-/var/lib/fast-docker}/boot_id
 states=$($F ps -a --format '{{.Names}}={{.State}}')
 check "boot restore always" "ra=running" "$states"
 check "boot restore unless-stopped" "ru=running" "$states"

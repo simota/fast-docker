@@ -3,15 +3,15 @@
  "commits": [
   "2d37909"
  ],
- "source": "commit 2d37909 message (nested fdock on fdock's 10.88/16 lost its gateway); src/network.rs default_bridge_subnet",
+ "source": "commit 2d37909 message (nested fast-docker on fast-docker's 10.88/16 lost its gateway); src/network.rs default_bridge_subnet",
  "title": "The default bridge always used 10.88.0.0/16, even when the host already routes it",
- "contract": "The default bridge subnet overlaps no host route (default route and fdock0 excepted); 10.88.0.0/16 only when every 10.x.0.0/16 candidate is routed",
+ "contract": "The default bridge subnet overlaps no host route (default route and fast-docker0 excepted); 10.88.0.0/16 only when every 10.x.0.0/16 candidate is routed",
  "status": "pbt",
  "tests": [
   "network::bug_pbt::c29_prop_default_bridge_subnet_avoids_host_routes"
  ],
  "examples": [
-  "network::bug_pbt::c29_example_nested_fdock_on_10_88"
+  "network::bug_pbt::c29_example_nested_fast_docker_on_10_88"
  ],
  "refactor": "network::pick_default_bridge_subnet(routes) extracted from default_bridge_subnet (choice from /proc/net/route text); identical behaviour",
  "mutants": [

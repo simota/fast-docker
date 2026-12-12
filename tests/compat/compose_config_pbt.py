@@ -16,7 +16,7 @@ import sys
 from collections import Counter, defaultdict
 
 REF = os.environ.get("REF_COMPOSE", "docker-cli compose")
-NEW = os.environ.get("NEW_COMPOSE", "/src/target/release/fdock compose")
+NEW = os.environ.get("NEW_COMPOSE", "/src/target/release/fast-docker compose")
 CASES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "compose_config_cases")
 WORK = "/tmp/compose-config-pbt/proj"
 HOME = "/tmp/compose-config-pbt/home"
@@ -1043,12 +1043,12 @@ def fam_step3(r):
     write_dotenv(r, p)
     return p
 
-FDOCK_WATCH_EXTENSIONS = {"initial_sync", "include"}
+FAST_DOCKER_WATCH_EXTENSIONS = {"initial_sync", "include"}
 
 
 def schema_service_faults(r, c, doc, name):
     s = doc["services"][name]
-    watch_prop = r.choice(sorted({"bogus", "sync_mode", "initial_sync", "include"} - FDOCK_WATCH_EXTENSIONS))
+    watch_prop = r.choice(sorted({"bogus", "sync_mode", "initial_sync", "include"} - FAST_DOCKER_WATCH_EXTENSIONS))
 
     def dep(v):
         doc["services"]["dep"] = {"image": "alpine"}
@@ -1217,13 +1217,13 @@ def check(args, env, want=None):
         if nrc == 0:
             res["kinds"].append("error")
             res["sigs"]["error"] = ["error: " + normalize_message(rerr)]
-            res["detail"]["error"] = f"reference rc={rrc}: {rerr.strip()[:400]}\nfdock rc=0"
+            res["detail"]["error"] = f"reference rc={rrc}: {rerr.strip()[:400]}\nfast-docker rc=0"
         return res
     nrc, nout, nerr = run(NEW, args, env, "json")
     if nrc != 0:
         res["kinds"].append("exit")
         res["sigs"]["exit"] = ["exit: " + normalize_message(nerr)]
-        res["detail"]["exit"] = f"fdock rc={nrc}: {nerr.strip()[:400]}"
+        res["detail"]["exit"] = f"fast-docker rc={nrc}: {nerr.strip()[:400]}"
         return res
     if want in (None, "json"):
         try:
@@ -1238,7 +1238,7 @@ def check(args, env, want=None):
         if diffs:
             res["kinds"].append("json")
             res["sigs"]["json"] = sorted({f"json {d[0]}: {norm_path(d[1])}" for d in diffs})
-            res["detail"]["json"] = "\n".join(f"  {d[0]} at {'.'.join(map(str, d[1])) or '<root>'}: reference={shown(d[2], d[0] == 'extra')} fdock={shown(d[3], d[0] == 'missing')}" for d in diffs[:12])
+            res["detail"]["json"] = "\n".join(f"  {d[0]} at {'.'.join(map(str, d[1])) or '<root>'}: reference={shown(d[2], d[0] == 'extra')} fast-docker={shown(d[3], d[0] == 'missing')}" for d in diffs[:12])
     if want in (None, "yaml"):
         rrc2, rout2, rerr2 = run(REF, args, env, "yaml")
         res["ref"]["yaml"] = (rrc2, rout2, rerr2)
@@ -1246,14 +1246,14 @@ def check(args, env, want=None):
         if rrc2 == 0 and nrc2 != 0:
             res["kinds"].append("exit")
             res["sigs"]["exit"] = ["exit (yaml): rc"]
-            res["detail"]["exit"] = f"fdock yaml rc={nrc2}"
+            res["detail"]["exit"] = f"fast-docker yaml rc={nrc2}"
         elif rout2 != nout2:
             res["kinds"].append("yaml")
             ra, na = rout2.splitlines(), nout2.splitlines()
             first = next((i for i in range(max(len(ra), len(na))) if i >= len(ra) or i >= len(na) or ra[i] != na[i]), 0)
             key = (ra[first] if first < len(ra) else "<eof>").split(":")[0].strip()
             res["sigs"]["yaml"] = [f"yaml line {first + 1}: {key}"]
-            res["detail"]["yaml"] = "\n".join("  " + l for l in list(difflib.unified_diff(ra, na, "reference", "fdock", lineterm="", n=1))[:14])
+            res["detail"]["yaml"] = "\n".join("  " + l for l in list(difflib.unified_diff(ra, na, "reference", "fast-docker", lineterm="", n=1))[:14])
     return res
 
 
@@ -1443,7 +1443,7 @@ def replay():
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Differential PBT: fdock compose config against the reference docker compose config.")
+    ap = argparse.ArgumentParser(description="Differential PBT: fast-docker compose config against the reference docker compose config.")
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--cases", type=int, default=256)
     ap.add_argument("--family", action="append", choices=FAMILIES)

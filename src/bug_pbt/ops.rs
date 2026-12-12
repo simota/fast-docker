@@ -39,16 +39,16 @@ fn outcome_is<T>(r: &Result<T>, expected: &[String]) -> std::result::Result<(), 
 /// Child-process isolation for code that reads `util::root()` (copied from
 /// `ops::tests::isolated_store_case`).
 fn isolated_store_case(test: &str, body: impl FnOnce()) {
-    if std::env::var("FDOCK_OPS_PBT_STORE_TEST").as_deref() == Ok(test) {
+    if std::env::var("FAST_DOCKER_OPS_PBT_STORE_TEST").as_deref() == Ok(test) {
         body();
         return;
     }
-    let root = std::env::temp_dir().join(format!("fdock-ops-pbt-{}", util::random_id()));
+    let root = std::env::temp_dir().join(format!("fast-docker-ops-pbt-{}", util::random_id()));
     fs::create_dir_all(&root).unwrap();
     let result = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", test, "--nocapture", "--include-ignored"])
-        .env("FDOCK_OPS_PBT_STORE_TEST", test)
-        .env("FDOCK_ROOT", &root)
+        .env("FAST_DOCKER_OPS_PBT_STORE_TEST", test)
+        .env("FAST_DOCKER_ROOT", &root)
         .output()
         .unwrap();
     fs::remove_dir_all(&root).unwrap();
@@ -59,7 +59,7 @@ fn isolated_store_case(test: &str, body: impl FnOnce()) {
 // A-13: the create checks dockerd applies (verifyContainerSettings)
 
 const WORKDIRS: &[&str] = &["", "/", "/a", "/a/../b", ".", "rel", "./x", " /x", "a/b"];
-const RUNTIMES: &[&str] = &["", "runc", "io.containerd.runc.v2", "fdock", "kata", "RUNC", " runc", "crun", "io.containerd.runc.v1"];
+const RUNTIMES: &[&str] = &["", "runc", "io.containerd.runc.v2", "fast-docker", "kata", "RUNC", " runc", "crun", "io.containerd.runc.v1"];
 const NETMODES: &[&str] = &["", "default", "bridge", "none", "host", "container:", "container:web", "containerweb", "container", "mynet"];
 const RESTARTS: &[&str] = &["", "no", "always", "unless-stopped", "on-failure", "On-Failure", "bogus", "never", "no "];
 
@@ -69,7 +69,7 @@ fn docker_create_violations(workdir: Option<&str>, runtime: &str, network: &str,
     if let Some(w) = workdir.filter(|w| !w.is_empty() && !w.starts_with('/')) {
         v.push(format!("the working directory '{}' is invalid, it needs to be an absolute path", w));
     }
-    if !["", "runc", "io.containerd.runc.v2", "fdock"].contains(&runtime) {
+    if !["", "runc", "io.containerd.runc.v2", "fast-docker"].contains(&runtime) {
         v.push(format!("unknown or invalid runtime name: {}", runtime));
     }
     // moby NetworkMode.IsContainer: the part before the first ':' is "container".
@@ -438,7 +438,7 @@ proptest! {
         // Sources that make sense for the type: tmpfs takes none.
         let src_val = |i: usize| -> &str {
             match k {
-                "bind" => ["", "/tmp", "/nonexistent-fdock-pbt", "/"][i],
+                "bind" => ["", "/tmp", "/nonexistent-fast-docker-pbt", "/"][i],
                 "volume" => ["", "vol1", "data", "vol1"][i],
                 _ => ["", "x", "/tmp", "y"][i],
             }
@@ -525,7 +525,7 @@ proptest! {
     }
 
     /// C-05 (residual): dockerd rejects a CpusetMems value that is not a valid
-    /// list ("Invalid value X for cpuset mems"); fdock parses it to no nodes and
+    /// list ("Invalid value X for cpuset mems"); fast-docker parses it to no nodes and
     /// accepts it. Counterexample: `{"CpusetMems": "3-1"}` is accepted.
     #[test]
     #[ignore = "fails at HEAD: malformed CpusetMems (\"3-1\", \"a\", \"0,,1\") is accepted"]
@@ -555,7 +555,7 @@ fn runc_io_weight(w: u64) -> u64 {
 const DEVICES: &[(&str, &str)] = &[("/dev/null", "1:3"), ("/dev/zero", "1:5"), ("/dev/full", "1:7"), ("/dev/urandom", "1:9")];
 
 fn tmp_cgroup() -> PathBuf {
-    let d = std::env::temp_dir().join(format!("fdock-pbt-cg-{}", util::random_id()));
+    let d = std::env::temp_dir().join(format!("fast-docker-pbt-cg-{}", util::random_id()));
     fs::create_dir_all(&d).unwrap();
     d
 }
@@ -733,7 +733,7 @@ fn c09_example_device_cgroup_rule() {
 // ---------------------------------------------------------------------------
 // B-17: `update --pids-limit` with 0 or -1 lifts the limit
 
-/// Applies `updates` (API body or `fdock update` flag) to a container created
+/// Applies `updates` (API body or `fast-docker update` flag) to a container created
 /// with --pids-limit 7, writing its cgroup settings to a scratch directory as a
 /// running container's update does; returns pids.max after each update.
 fn b17_pids_max_after(updates: &[(bool, i64)]) -> Vec<String> {
@@ -745,7 +745,7 @@ fn b17_pids_max_after(updates: &[(bool, i64)]) -> Vec<String> {
         let u = if *api {
             api::update_from_api(&json!({"PidsLimit": v}))
         } else {
-            // `fdock update --pids-limit v` passes the flag's value through.
+            // `fast-docker update --pids-limit v` passes the flag's value through.
             Update { pids_limit: Some(*v), ..Default::default() }
         };
         update_spec(&mut spec, &u).unwrap();
@@ -783,12 +783,12 @@ proptest! {
         b17_check(&updates)?;
     }
 
-    /// B-17 (residual): `fdock update --pids-limit 0` stores 0, which
+    /// B-17 (residual): `fast-docker update --pids-limit 0` stores 0, which
     /// cgroup::apply treats as "leave pids.max alone", so the old limit stays;
     /// the docker CLI sends 0 and dockerd lifts the limit. Counterexample:
-    /// --pids-limit 7, then `fdock update --pids-limit 0`: pids.max stays 7.
+    /// --pids-limit 7, then `fast-docker update --pids-limit 0`: pids.max stays 7.
     #[test]
-    #[ignore = "fails at HEAD: fdock update --pids-limit 0 keeps the old limit"]
+    #[ignore = "fails at HEAD: fast-docker update --pids-limit 0 keeps the old limit"]
     fn b17_prop_cli_update_pids_limit_zero_lifts_the_limit(
         updates in proptest::collection::vec(select(vec![-1i64, 0, 5]).prop_map(|v| (false, v)), 1..5),
     ) {

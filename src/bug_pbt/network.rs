@@ -12,21 +12,21 @@ use proptest::test_runner::{Config, TestRunner};
 use std::collections::BTreeSet;
 
 // ---------------------------------------------------------------------------
-// Child-process store isolation (FDOCK_ROOT never changes in the parent).
+// Child-process store isolation (FAST_DOCKER_ROOT never changes in the parent).
 
 fn isolated_store_case(test: &str, body: impl FnOnce()) {
-    if std::env::var("FDOCK_NET_PBT_TEST").as_deref() == Ok(test) {
+    if std::env::var("FAST_DOCKER_NET_PBT_TEST").as_deref() == Ok(test) {
         body();
         return;
     }
-    let root = std::env::temp_dir().join(format!("fdock-net-pbt-{}", util::random_id()));
+    let root = std::env::temp_dir().join(format!("fast-docker-net-pbt-{}", util::random_id()));
     fs::create_dir_all(&root).unwrap();
     let result = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", test, "--nocapture", "--include-ignored"])
-        .env("FDOCK_NET_PBT_TEST", test)
-        .env("FDOCK_ROOT", &root)
-        .env_remove("FDOCK_BRIDGE_SUBNET")
-        .env_remove("FDOCK_BRIDGE_GATEWAY")
+        .env("FAST_DOCKER_NET_PBT_TEST", test)
+        .env("FAST_DOCKER_ROOT", &root)
+        .env_remove("FAST_DOCKER_BRIDGE_SUBNET")
+        .env_remove("FAST_DOCKER_BRIDGE_GATEWAY")
         .output()
         .unwrap();
     fs::remove_dir_all(&root).unwrap();
@@ -204,11 +204,11 @@ proptest! {
     #![proptest_config(ProptestConfig { cases: 1024, failure_persistence: None, ..ProptestConfig::default() })]
 
     /// C-29: the default bridge takes a 10.x.0.0/16 that overlaps no host route
-    /// (the default route and fdock0's own route excepted); only when every
+    /// (the default route and fast-docker0's own route excepted); only when every
     /// candidate is routed does it fall back to 10.88.0.0/16.
     #[test]
     fn c29_prop_default_bridge_subnet_avoids_host_routes(
-        routes in proptest::collection::vec((prop_oneof![Just("eth0"), Just("eth1"), Just("fdock0"), Just("wg0")], pool_neighbour()), 0..6),
+        routes in proptest::collection::vec((prop_oneof![Just("eth0"), Just("eth1"), Just("fast-docker0"), Just("wg0")], pool_neighbour()), 0..6),
         default_route in any::<bool>(),
         garbage in any::<bool>(),
     ) {
@@ -223,7 +223,7 @@ proptest! {
         if garbage {
             text.push_str("garbage line\n");
         }
-        let host: Vec<&String> = routes.iter().filter(|(i, c)| *i != "fdock0" && !c.ends_with("/0")).map(|(_, c)| c).collect();
+        let host: Vec<&String> = routes.iter().filter(|(i, c)| *i != "fast-docker0" && !c.ends_with("/0")).map(|(_, c)| c).collect();
         let free: Vec<String> = bridge_candidates().into_iter().filter(|c| !host.iter().any(|r| model_overlap(r, c))).collect();
         let s = pick_default_bridge_subnet(&text);
         if free.is_empty() {
@@ -235,7 +235,7 @@ proptest! {
 }
 
 #[test]
-fn c29_example_nested_fdock_on_10_88() {
+fn c29_example_nested_fast_docker_on_10_88() {
     let routes = "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\neth0\t0000580A\t00000000\t0001\t0\t0\t0\t0000FFFF\n";
     assert_eq!(pick_default_bridge_subnet(routes), "10.89.0.0/16");
 }

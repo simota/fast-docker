@@ -1,5 +1,5 @@
 //! Property tests for past bugs in the embedded DNS server (tests/bug_pbt/bugs:
-//! F-38, F-39). Stores are temp directories passed as `root` (no FDOCK_ROOT).
+//! F-38, F-39). Stores are temp directories passed as `root` (no FAST_DOCKER_ROOT).
 //! Expected answers come from a model of the documented contract: local records
 //! answer, absence forwards, and inability to read local records is SERVFAIL.
 
@@ -13,7 +13,7 @@ struct Store(PathBuf);
 
 impl Store {
     fn new() -> Self {
-        let root = std::env::temp_dir().join(format!("fdock-dns-pbt-{}", util::random_id()));
+        let root = std::env::temp_dir().join(format!("fast-docker-dns-pbt-{}", util::random_id()));
         std::fs::create_dir(&root).unwrap();
         Store(root)
     }

@@ -1,14 +1,14 @@
 # compose watch
 
-`fdock compose watch` keeps running service containers in step with source
+`fast-docker compose watch` keeps running service containers in step with source
 files on the host, following each service's `develop.watch` rules (the
 Compose Specification's `develop` section). Edits are copied into the
 containers, or trigger a restart, a command, or an image rebuild, without a
 manual `compose up` cycle.
 
 ```sh
-fdock compose watch [--no-up] [--prune=true|false] [--quiet] [SERVICE...]
-fdock compose up --watch [SERVICE...]        # same, with the services' logs
+fast-docker compose watch [--no-up] [--prune=true|false] [--quiet] [SERVICE...]
+fast-docker compose up --watch [SERVICE...]        # same, with the services' logs
 ```
 
 - `watch` first creates and starts the selected services and their
@@ -99,12 +99,12 @@ Configuration errors stop the command before anything is started (exit 1).
 
 ## Watching backends
 
-fdock uses inotify. It polls (every 500 ms; `Watch enabled (polling for
+fast-docker uses inotify. It polls (every 500 ms; `Watch enabled (polling for
 changes)`) when a watched path is on FUSE (including virtiofs, which is how
 the macOS VM sees the shared home directory), NFS, 9p or SMB — inotify does
 not report changes made on the other side of those — when inotify cannot be
 used (for example `fs.inotify.max_user_watches` is exhausted), or when
-`FDOCK_WATCH_POLL=1` is set.
+`FAST_DOCKER_WATCH_POLL=1` is set.
 
 ## Limits
 
@@ -114,9 +114,9 @@ used (for example `fs.inotify.max_user_watches` is exhausted), or when
 - Only running containers of the service are synced; one-off (`compose run`)
   containers are not.
 - `watch` exits on SIGINT/SIGTERM without stopping containers. A sync
-  interrupted mid-way leaves at most one temporary `.fdock-sync-*` file,
+  interrupted mid-way leaves at most one temporary `.fast-docker-sync-*` file,
   replaced by the next sync of that file.
-- The polling backend has been verified on Linux with `FDOCK_WATCH_POLL=1`;
+- The polling backend has been verified on Linux with `FAST_DOCKER_WATCH_POLL=1`;
   on macOS (virtiofs) it is selected automatically but has not been
   exercised end to end.
 

@@ -21,17 +21,17 @@ fn check_bind_volume(files: &[(String, String)], new_name: &str, ro: bool, rbind
     }
     let o = format!("o={}{}", if rbind { "rbind" } else { "bind" }, if ro { ",ro" } else { "" });
     let dev = format!("device={}", host.display());
-    let c = s.fdock(&["volume", "create", "-d", "local", "-o", "type=none", "-o", &o, "-o", &dev, "v"]);
+    let c = s.fast_docker(&["volume", "create", "-d", "local", "-o", "type=none", "-o", &o, "-o", &dev, "v"]);
     prop_assert!(c.ok(), "{:?}", c);
 
-    let ls = s.fdock(&["run", "--rm", "--network", "none", "-v", "v:/data", IMAGE, "ls", "-1", "/data"]);
+    let ls = s.fast_docker(&["run", "--rm", "--network", "none", "-v", "v:/data", IMAGE, "ls", "-1", "/data"]);
     prop_assert!(ls.ok(), "{:?}", ls);
     prop_assert_eq!(ls.stdout.lines().map(String::from).collect::<Vec<_>>(), files.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>(), "{} {}", o, dev);
     let (first, content) = &files[0];
-    let cat = s.fdock(&["run", "--rm", "--network", "none", "-v", "v:/data", IMAGE, "cat", &format!("/data/{}", first)]);
+    let cat = s.fast_docker(&["run", "--rm", "--network", "none", "-v", "v:/data", IMAGE, "cat", &format!("/data/{}", first)]);
     prop_assert_eq!(&cat.stdout, content, "{:?}", cat);
 
-    let w = s.fdock(&["run", "--rm", "--network", "none", "-v", "v:/data", IMAGE, "sh", "-c", &format!("echo hi > /data/{}", new_name)]);
+    let w = s.fast_docker(&["run", "--rm", "--network", "none", "-v", "v:/data", IMAGE, "sh", "-c", &format!("echo hi > /data/{}", new_name)]);
     if ro {
         prop_assert!(!w.ok(), "write to a ro bind volume succeeded: {:?}", w);
         prop_assert!(!host.join(new_name).exists());
@@ -40,7 +40,7 @@ fn check_bind_volume(files: &[(String, String)], new_name: &str, ro: bool, rbind
         prop_assert_eq!(std::fs::read_to_string(host.join(new_name)).unwrap_or_default(), "hi\n");
     }
 
-    let rm = s.fdock(&["volume", "rm", "v"]);
+    let rm = s.fast_docker(&["volume", "rm", "v"]);
     prop_assert!(rm.ok(), "{:?}", rm);
     for (n, c) in files {
         prop_assert_eq!(&std::fs::read_to_string(host.join(n)).unwrap_or_default(), c, "{} after volume rm", n);
@@ -62,7 +62,7 @@ proptest! {
 
     /// A-61 (fails at HEAD): with `o=bind,ro` the volume is read-only in the
     /// container, as with Docker's local driver (moby/sys/mount remounts a bind
-    /// read-only). fdock passes MS_BIND|MS_RDONLY to a single mount(2), where
+    /// read-only). fast-docker passes MS_BIND|MS_RDONLY to a single mount(2), where
     /// the kernel ignores MS_RDONLY, so writes reach the host directory.
     /// Counterexample: files = [("a", "")], new_name = "A", rbind = true:
     /// `sh -c 'echo hi > /data/A'` exits 0 and DIR/A is created.
@@ -82,7 +82,7 @@ fn a61_example_bind_volume_shows_host_dir() {
     std::fs::create_dir_all(&host).unwrap();
     std::fs::write(host.join("marker"), "x").unwrap();
     let dev = format!("device={}", host.display());
-    assert!(s.fdock(&["volume", "create", "-o", "type=none", "-o", "o=bind", "-o", &dev, "b"]).ok());
-    let o = s.fdock(&["run", "--rm", "--network", "none", "-v", "b:/data", IMAGE, "cat", "/data/marker"]);
+    assert!(s.fast_docker(&["volume", "create", "-o", "type=none", "-o", "o=bind", "-o", &dev, "b"]).ok());
+    let o = s.fast_docker(&["run", "--rm", "--network", "none", "-v", "b:/data", IMAGE, "cat", "/data/marker"]);
     assert_eq!(o.stdout, "x", "{:?}", o);
 }

@@ -1,6 +1,6 @@
-//! Shared harness for system property tests: an isolated FDOCK_ROOT per case, a tiny
-//! image built from host binaries (no registry access needed), the real fdock binary
-//! (FDOCK_PBT_BIN, set by scripts/bug_pbt_system.sh) and an Engine API socket.
+//! Shared harness for system property tests: an isolated FAST_DOCKER_ROOT per case, a tiny
+//! image built from host binaries (no registry access needed), the real fast-docker binary
+//! (FAST_DOCKER_PBT_BIN, set by scripts/bug_pbt_system.sh) and an Engine API socket.
 #![allow(dead_code)]
 
 use std::io::{Read, Write};
@@ -31,7 +31,7 @@ impl std::fmt::Debug for Out {
 }
 
 pub fn bin() -> PathBuf {
-    PathBuf::from(std::env::var("FDOCK_PBT_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_fdock").to_string()))
+    PathBuf::from(std::env::var("FAST_DOCKER_PBT_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_fast-docker").to_string()))
 }
 
 fn random_hex() -> String {
@@ -44,7 +44,7 @@ fn random_hex() -> String {
 pub fn rootfs_tar() -> &'static Path {
     static TAR: OnceLock<PathBuf> = OnceLock::new();
     TAR.get_or_init(|| {
-        let dir = std::env::temp_dir().join(format!("fdock-pbt-rootfs-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fast-docker-pbt-rootfs-{}", std::process::id()));
         let fs_dir = dir.join("fs");
         std::fs::create_dir_all(fs_dir.join("bin")).unwrap();
         for d in ["etc", "tmp", "proc", "sys", "dev", "root", "var", "data"] {
@@ -87,7 +87,7 @@ fn which(t: &str) -> Option<PathBuf> {
     None
 }
 
-/// One isolated fdock store. Dropping it removes every container and network it made.
+/// One isolated fast-docker store. Dropping it removes every container and network it made.
 pub struct Sys {
     pub root: PathBuf,
     service: Option<std::process::Child>,
@@ -96,26 +96,26 @@ pub struct Sys {
 
 impl Sys {
     pub fn new() -> Sys {
-        let root = PathBuf::from(format!("/tmp/fdock-pbt-{}", random_hex()));
+        let root = PathBuf::from(format!("/tmp/fast-docker-pbt-{}", random_hex()));
         std::fs::create_dir_all(&root).unwrap();
         let sock = root.join("api.sock");
         let s = Sys { root, service: None, sock };
-        let o = s.fdock(&["import", rootfs_tar().to_str().unwrap(), IMAGE]);
+        let o = s.fast_docker(&["import", rootfs_tar().to_str().unwrap(), IMAGE]);
         assert!(o.ok(), "import failed: {:?}", o);
         s
     }
 
     pub fn cmd(&self) -> Command {
         let mut c = Command::new(bin());
-        c.env("FDOCK_ROOT", &self.root);
+        c.env("FAST_DOCKER_ROOT", &self.root);
         c
     }
 
-    pub fn fdock(&self, args: &[&str]) -> Out {
-        self.fdock_in(args, None)
+    pub fn fast_docker(&self, args: &[&str]) -> Out {
+        self.fast_docker_in(args, None)
     }
 
-    pub fn fdock_in(&self, args: &[&str], stdin: Option<&[u8]>) -> Out {
+    pub fn fast_docker_in(&self, args: &[&str], stdin: Option<&[u8]>) -> Out {
         let mut c = self.cmd();
         c.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
         c.stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() });
@@ -134,7 +134,7 @@ impl Sys {
             }
             if Instant::now() > deadline {
                 let _ = child.kill();
-                panic!("fdock {:?} timed out", args);
+                panic!("fast-docker {:?} timed out", args);
             }
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -174,7 +174,7 @@ impl Sys {
     }
 
     pub fn ids(&self) -> Vec<String> {
-        self.fdock(&["ps", "-aq", "--no-trunc"]).stdout.lines().map(String::from).collect()
+        self.fast_docker(&["ps", "-aq", "--no-trunc"]).stdout.lines().map(String::from).collect()
     }
 }
 
@@ -242,10 +242,10 @@ impl Drop for Sys {
         if !ids.is_empty() {
             let mut a = vec!["rm", "-f", "-v"];
             a.extend(ids.iter().map(|s| s.as_str()));
-            let _ = self.fdock(&a);
+            let _ = self.fast_docker(&a);
         }
-        for n in self.fdock(&["network", "ls", "-q", "--filter", "type=custom"]).stdout.lines() {
-            let _ = self.fdock(&["network", "rm", n]);
+        for n in self.fast_docker(&["network", "ls", "-q", "--filter", "type=custom"]).stdout.lines() {
+            let _ = self.fast_docker(&["network", "rm", n]);
         }
         // Unmount anything left below the root before deleting it.
         if let Ok(m) = std::fs::read_to_string("/proc/self/mountinfo") {

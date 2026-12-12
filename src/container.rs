@@ -772,7 +772,7 @@ pub fn remove_with_in(root: &Path, handle: &Container, before: impl FnOnce(&Cont
 const GENERATION: &str = ".gen";
 
 /// A token that changes after every write of any container's config.json or
-/// state.json and after every container removal (by this version of fdock).
+/// state.json and after every container removal (by this version of fast-docker).
 /// A reader that reads the token before reading containers and later sees
 /// the same token knows that none of those writes completed in between.
 /// Empty if no write happened yet.
@@ -862,7 +862,7 @@ fn crash_point(_: u32) -> Result<()> {
 /// check. `write_config_in` adds entries before writing config.json, entries are
 /// removed only after the container directory is gone, and the marker is
 /// written only after every existing container was indexed. Only writers
-/// that maintain the index (this version of fdock onwards) may change the
+/// that maintain the index (this version of fast-docker onwards) may change the
 /// store once the marker exists; deleting `.idx` makes the next lookup
 /// rebuild it.
 pub mod index {
@@ -1167,14 +1167,14 @@ mod lookup_tests {
     use super::*;
     use proptest::prelude::*;
 
-    const NAMES: &[&str] = &["web", "db", "abc", "ab", "abcd", "abd", "a", "x1", "fdock-build-1", "web.1", "a-b_c"];
+    const NAMES: &[&str] = &["web", "db", "abc", "ab", "abcd", "abd", "a", "x1", "fast-docker-build-1", "web.1", "a-b_c"];
     const ID_PREFIXES: &[&str] = &["", "a", "ab", "abc", "abcd", "abd", "abc0", "f"];
 
     #[derive(Debug, Clone)]
     enum Op {
-        /// Old fdock (no index) creates a container; only before the index exists.
+        /// Old fast-docker (no index) creates a container; only before the index exists.
         Legacy { name: usize, prefix: usize, seed: u64 },
-        /// fdock with the name/ID index but no attribute index creates a
+        /// fast-docker with the name/ID index but no attribute index creates a
         /// container; only before the first attribute lookup.
         LegacyNoLabels { name: usize, prefix: usize, seed: u64 },
         /// First label lookup (builds the attribute index if missing).
@@ -1204,7 +1204,7 @@ mod lookup_tests {
         CrashRemove { snapshot: usize },
         /// Non-container entries in the containers directory.
         Junk { kind: usize },
-        /// First lookup by an index-aware fdock (builds the index if missing).
+        /// First lookup by an index-aware fast-docker (builds the index if missing).
         Lookup,
     }
 
@@ -1521,7 +1521,7 @@ mod lookup_tests {
         #![proptest_config(ProptestConfig { cases: 400, ..ProptestConfig::default() })]
         #[test]
         fn indexed_lookup_matches_full_scan(ops in proptest::collection::vec(op(), 1..40)) {
-            let dir = std::env::temp_dir().join(format!("fdock-lookup-{}-{}", std::process::id(), util::random_id()));
+            let dir = std::env::temp_dir().join(format!("fast-docker-lookup-{}-{}", std::process::id(), util::random_id()));
             let mut w = World { root: dir.join("containers"), clock: 1000, ids: Vec::new(), snapshots: Vec::new(), indexed: false, labels_indexed: false, running_indexed: false };
             fs::create_dir_all(&w.root).unwrap();
             for op in &ops {
@@ -1571,7 +1571,7 @@ mod lookup_tests {
 
     #[test]
     fn list_active_keeps_every_running_or_restarting_container() {
-        let dir = std::env::temp_dir().join(format!("fdock-active-{}", util::random_id()));
+        let dir = std::env::temp_dir().join(format!("fast-docker-active-{}", util::random_id()));
         let root = dir.join("containers");
         let me = std::process::id() as i32;
         let my_start = util::process_start_time(me).unwrap();
@@ -1614,7 +1614,7 @@ mod lookup_tests {
 
     #[test]
     fn every_store_write_changes_the_generation() {
-        let dir = std::env::temp_dir().join(format!("fdock-gen-{}", util::random_id()));
+        let dir = std::env::temp_dir().join(format!("fast-docker-gen-{}", util::random_id()));
         let root = dir.join("containers");
         let mut c = Container { id: hex_id("abc", 9), name: "web".into(), created: 1, ..Default::default() };
         let g0 = generation_in(&root);
@@ -1633,7 +1633,7 @@ mod lookup_tests {
 
     #[test]
     fn index_entries_follow_the_layout() {
-        let dir = std::env::temp_dir().join(format!("fdock-lookup-layout-{}", util::random_id()));
+        let dir = std::env::temp_dir().join(format!("fast-docker-lookup-layout-{}", util::random_id()));
         let root = dir.join("containers");
         let mut c = Container { id: hex_id("abc", 7), name: "web".into(), created: 1, ..Default::default() };
         c.create_in(&root).unwrap();
@@ -1651,7 +1651,7 @@ mod live_tests {
     //! `list_live_in` (live index) must equal `list_all_in` filtered by
     //! `Container::live` (the pre-index algorithm) on every store reachable
     //! through the store's writers, including crashes between their steps,
-    //! stores written by fdock versions without the live index, and
+    //! stores written by fast-docker versions without the live index, and
     //! processes that died without updating state.json.
     use super::*;
     use proptest::prelude::*;
@@ -1679,7 +1679,7 @@ mod live_tests {
         Remove { target: usize },
         CrashRemove { target: usize },
         Junk { kind: usize },
-        /// First `ps` by a live-index-aware fdock (builds the index if missing).
+        /// First `ps` by a live-index-aware fast-docker (builds the index if missing).
         List,
     }
 
@@ -1831,7 +1831,7 @@ mod live_tests {
         #![proptest_config(ProptestConfig { cases: 400, ..ProptestConfig::default() })]
         #[test]
         fn live_listing_matches_full_scan(ops in proptest::collection::vec(op(), 1..40)) {
-            let dir = std::env::temp_dir().join(format!("fdock-live-{}-{}", std::process::id(), util::random_id()));
+            let dir = std::env::temp_dir().join(format!("fast-docker-live-{}-{}", std::process::id(), util::random_id()));
             let mut w = World { root: dir.join("containers"), clock: 1000, ids: Vec::new(), indexed: false };
             fs::create_dir_all(&w.root).unwrap();
             for op in &ops {
@@ -1854,7 +1854,7 @@ mod live_tests {
 
     #[test]
     fn live_entries_follow_the_layout() {
-        let dir = std::env::temp_dir().join(format!("fdock-live-layout-{}", util::random_id()));
+        let dir = std::env::temp_dir().join(format!("fast-docker-live-layout-{}", util::random_id()));
         let root = dir.join("containers");
         let mut c = Container { id: format!("{:064x}", 7), name: "web".into(), created: 1, ..Default::default() };
         c.create_in(&root).unwrap();
@@ -1882,7 +1882,7 @@ mod store_tests {
 
     impl Store {
         fn new() -> Self {
-            let root = std::env::temp_dir().join(format!("fdock-store-{}", util::random_id()));
+            let root = std::env::temp_dir().join(format!("fast-docker-store-{}", util::random_id()));
             fs::create_dir_all(&root).unwrap();
             Self(root)
         }

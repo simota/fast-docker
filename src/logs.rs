@@ -696,7 +696,7 @@ mod tests {
         fn new() -> Self {
             static NEXT: AtomicU64 = AtomicU64::new(0);
             loop {
-                let dir = std::env::temp_dir().join(format!("fdock-logtest-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+                let dir = std::env::temp_dir().join(format!("fast-docker-logtest-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
                 match fs::create_dir(&dir) {
                     Ok(()) => return Self { path: dir.join("container-json.log"), dir },
                     Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
@@ -1116,7 +1116,7 @@ mod tests {
 
     #[test]
     fn follow_releases_history_reservations() {
-        const CHILD: &str = "FDOCK_TEST_FOLLOW_RESERVATION";
+        const CHILD: &str = "FAST_DOCKER_TEST_FOLLOW_RESERVATION";
         if std::env::var_os(CHILD).is_none() {
             // Isolate the process-wide budget from other parallel unit tests.
             let status = std::process::Command::new(std::env::current_exe().unwrap())
@@ -1208,8 +1208,8 @@ mod tests {
         // The old file denies the named user, while the parent's new default
         // ACL would grant read access if only the mode bits were restored.
         old.set_xattr(ACCESS_ACL, &named_user_acl(user, 0)).unwrap();
-        old.set_xattr("user.fdock.binary", &[0, 255, b'\n', 1]).unwrap();
-        old.set_xattr("user.fdock.empty", b"").unwrap();
+        old.set_xattr("user.fast-docker.binary", &[0, 255, b'\n', 1]).unwrap();
+        old.set_xattr("user.fast-docker.empty", b"").unwrap();
         let expected = log_xattrs(&old).unwrap();
         let metadata = old.metadata().unwrap();
         fs::File::open(&f.dir).unwrap().set_xattr("system.posix_acl_default", &named_user_acl(user, 4)).unwrap();
@@ -1287,16 +1287,16 @@ mod tests {
         let f = Fixture::new();
         f.write(0, b"");
         let file = fs::File::open(&f.path).unwrap();
-        file.set_xattr("user.fdock.test", b"unchanged").unwrap();
+        file.set_xattr("user.fast-docker.test", b"unchanged").unwrap();
         let expected = log_xattrs(&file).unwrap();
         let target = ReadOnlyAttrs(&file);
         // A matching security label must work even if changing it is forbidden.
         restore_log_xattrs(&expected, &target).unwrap();
         let mut changed = expected.clone();
-        changed.insert("user.fdock.test".into(), b"changed".to_vec());
+        changed.insert("user.fast-docker.test".into(), b"changed".to_vec());
         assert_eq!(restore_log_xattrs(&changed, &target).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
         let mut removed = expected.clone();
-        removed.remove(OsStr::new("user.fdock.test"));
+        removed.remove(OsStr::new("user.fast-docker.test"));
         assert_eq!(restore_log_xattrs(&removed, &target).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
         assert_eq!(log_xattrs(&file).unwrap(), expected);
     }
@@ -1332,7 +1332,7 @@ mod tests {
         assert!(log_access_acl(&unsupported).unwrap().is_none());
         restore_log_xattrs(&attributes, &unsupported).unwrap();
         let mut required = LogXattrs::new();
-        required.insert("user.fdock.required".into(), b"value".to_vec());
+        required.insert("user.fast-docker.required".into(), b"value".to_vec());
         assert_eq!(restore_log_xattrs(&required, &unsupported).unwrap_err().raw_os_error(), Some(libc::EOPNOTSUPP));
         for errno in [libc::EACCES, libc::EPERM, libc::EIO] {
             let denied = AttributeError(&file, errno);
@@ -1412,12 +1412,12 @@ mod tests {
     #[test]
     #[ignore = "stdin-driven LogWriter benchmark; used by scripts/bench_log_writer.py"]
     fn writer_benchmark() {
-        let Ok(path) = std::env::var("FDOCK_BENCH_WRITER_PATH") else {
+        let Ok(path) = std::env::var("FAST_DOCKER_BENCH_WRITER_PATH") else {
             return;
         };
-        let rows: u64 = std::env::var("FDOCK_BENCH_WRITER_ROWS").expect("writer rows").parse().expect("numeric writer rows");
-        let max_size: u64 = std::env::var("FDOCK_BENCH_WRITER_MAX_SIZE").expect("writer max size").parse().expect("numeric writer max size");
-        let max_file: u32 = std::env::var("FDOCK_BENCH_WRITER_MAX_FILE").expect("writer max files").parse().expect("numeric writer max files");
+        let rows: u64 = std::env::var("FAST_DOCKER_BENCH_WRITER_ROWS").expect("writer rows").parse().expect("numeric writer rows");
+        let max_size: u64 = std::env::var("FAST_DOCKER_BENCH_WRITER_MAX_SIZE").expect("writer max size").parse().expect("numeric writer max size");
+        let max_file: u32 = std::env::var("FAST_DOCKER_BENCH_WRITER_MAX_FILE").expect("writer max files").parse().expect("numeric writer max files");
         assert!(max_file > 0, "at least one retained log file");
         let io_before = fs::read_to_string("/proc/self/io").ok();
         let started = std::time::Instant::now();
@@ -1451,7 +1451,7 @@ mod tests {
         let io_after = fs::read_to_string("/proc/self/io").ok();
         let status_after = fs::read_to_string("/proc/self/status").ok();
         assert_eq!(input_rows, rows, "complete benchmark input");
-        println!("FDOCK_WRITER_RESULT {}", serde_json::json!({
+        println!("FAST_DOCKER_WRITER_RESULT {}", serde_json::json!({
             "input_rows": input_rows, "input_bytes": input_bytes,
             "writer_elapsed_ns": elapsed_ns, "io_before": io_before, "io_after": io_after,
             "status_after": status_after,

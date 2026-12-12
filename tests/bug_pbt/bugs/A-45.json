@@ -28,5 +28,5 @@
       "note": "pre-fix: out started as base.to_vec() and overrides replaced/appended in place (the base loop then adds nothing)"
     }
   ],
-  "note": "Docker keeps duplicate user keys verbatim while fdock collapses them (later wins in place); the property checks first-occurrence key order and the effective (last) value, which both satisfy. Image env with duplicate keys is not generated (fdock drops later duplicates; Docker keeps them) \u2014 not part of this bug."
+  "note": "Docker keeps duplicate user keys verbatim while fast-docker collapses them (later wins in place); the property checks first-occurrence key order and the effective (last) value, which both satisfy. Image env with duplicate keys is not generated (fast-docker drops later duplicates; Docker keeps them) \u2014 not part of this bug."
 }

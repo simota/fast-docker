@@ -105,7 +105,7 @@ struct TempRoot(PathBuf);
 
 impl TempRoot {
     fn new(tag: &str) -> Self {
-        let p = std::env::temp_dir().join(format!("fdock-bugpbt-{tag}-{}-{}", std::process::id(), util::random_id()));
+        let p = std::env::temp_dir().join(format!("fast-docker-bugpbt-{tag}-{}-{}", std::process::id(), util::random_id()));
         fs::create_dir_all(&p).unwrap();
         Self(p)
     }

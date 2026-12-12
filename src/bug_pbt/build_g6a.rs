@@ -5,7 +5,7 @@
 //! BuildKit vertex names, LRU pruning), not from this module's helpers.
 //!
 //! Builds run for real (`build_with_output`, `FROM scratch` / local images, no
-//! RUN) inside a child test process with its own FDOCK_ROOT, so no test here
+//! RUN) inside a child test process with its own FAST_DOCKER_ROOT, so no test here
 //! touches the user's store and none needs a registry.
 
 use super::*;
@@ -16,19 +16,19 @@ use std::sync::{Arc, Mutex};
 
 // ---------------------------------------------------------------- harness
 
-/// Runs `body` in a child process of this test binary with a fresh FDOCK_ROOT
+/// Runs `body` in a child process of this test binary with a fresh FAST_DOCKER_ROOT
 /// (the pattern of `ops::tests::isolated_store_case`).
 fn store_case(test: &str, body: impl FnOnce()) {
-    if std::env::var("FDOCK_G6A_STORE_TEST").as_deref() == Ok(test) {
+    if std::env::var("FAST_DOCKER_G6A_STORE_TEST").as_deref() == Ok(test) {
         body();
         return;
     }
-    let root = std::env::temp_dir().join(format!("fdock-g6a-store-{}", util::random_id()));
+    let root = std::env::temp_dir().join(format!("fast-docker-g6a-store-{}", util::random_id()));
     fs::create_dir_all(&root).unwrap();
     let result = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", test, "--nocapture", "--test-threads=1"])
-        .env("FDOCK_G6A_STORE_TEST", test)
-        .env("FDOCK_ROOT", &root)
+        .env("FAST_DOCKER_G6A_STORE_TEST", test)
+        .env("FAST_DOCKER_ROOT", &root)
         .output()
         .unwrap();
     let _ = fs::remove_dir_all(&root);
@@ -1111,7 +1111,7 @@ impl PruneModel {
             && self.id.as_ref().is_none_or(|i| rname(r.n).starts_with(i.as_str()))
             && self.kind.as_ref().is_none_or(|k| k == r.kind)
             && self.desc.as_ref().is_none_or(|d| r.desc.contains(d.as_str()))
-            // fdock records are never in use, never shared (so private) and have no parent
+            // fast-docker records are never in use, never shared (so private) and have no parent
             && self.inuse.is_none_or(|b| !b)
             && self.shared.is_none_or(|b| !b)
             && self.private.is_none_or(|b| b)

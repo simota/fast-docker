@@ -27,5 +27,5 @@
    ]
   }
  ],
- "note": "Observation, not asserted: Docker's pattern requires at least two characters, fdock accepts a single alphanumeric name."
+ "note": "Observation, not asserted: Docker's pattern requires at least two characters, fast-docker accepts a single alphanumeric name."
 }

@@ -3,19 +3,19 @@
 # user-defined network. Each busybox `nslookup NAME` sends an A and an AAAA
 # query to 127.0.0.11 and includes the nslookup process start.
 #
-# usage: FDOCK=path/to/fdock FDOCK_ROOT=store scripts/bench_dns.sh [LOOKUPS] [ROUNDS]
+# usage: FAST_DOCKER=path/to/fast-docker FAST_DOCKER_ROOT=store scripts/bench_dns.sh [LOOKUPS] [ROUNDS]
 # The store needs the `alpine` image. To measure with N stored containers,
 # populate the store first (e.g. like the fixture of scripts/bench_lifecycle.py).
 # Root, cgroup v2 at /sys/fs/cgroup.
-F=${FDOCK:-target/release/fdock}; L=${1:-1000}; R=${2:-3}
+F=${FAST_DOCKER:-target/release/fast-docker}; L=${1:-1000}; R=${2:-3}
 $F network create benchdns >/dev/null 2>&1
 $F rm -f benchdns-web benchdns-cli >/dev/null 2>&1
 $F run -d --name benchdns-web --network benchdns alpine sleep 100000 >/dev/null
 $F run -d --name benchdns-cli --network benchdns alpine sleep 100000 >/dev/null
 cpid=$($F inspect -f '{{.State.Pid}}' benchdns-cli)
-# The DNS server is the fdock process inside the client's network namespace.
+# The DNS server is the fast-docker process inside the client's network namespace.
 ns=$(readlink /proc/$cpid/ns/net); dpid=""
-for p in $(pgrep -f fdock); do [ "$(readlink /proc/$p/ns/net 2>/dev/null)" = "$ns" ] && dpid=$p; done
+for p in $(pgrep -f fast-docker); do [ "$(readlink /proc/$p/ns/net 2>/dev/null)" = "$ns" ] && dpid=$p; done
 cpu() { awk '{print $14+$15}' /proc/$dpid/stat; }
 echo "stored containers: $($F ps -aq | wc -l)"
 for r in $(seq $R); do

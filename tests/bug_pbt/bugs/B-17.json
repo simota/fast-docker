@@ -38,5 +38,5 @@
       ]
     }
   ],
-  "note": "Residual bug at HEAD, ignored test ops::bug_pbt::b17_prop_cli_update_pids_limit_zero_lifts_the_limit: `fdock update --pids-limit 0` stores 0, which cgroup::apply skips, so the old limit stays (the docker CLI sends 0 and dockerd lifts the limit). The CLI case of the adopted property therefore draws only negative values for 0-or-less. The system test (real cgroup, CLI and API, inspect) skips where cgroup2 has no pids controller (hybrid hosts, as on the machine used here), so the mutant runs against the unit property; refactor: ops::update_spec and api::update_from_api extracted (identical logic)."
+  "note": "Residual bug at HEAD, ignored test ops::bug_pbt::b17_prop_cli_update_pids_limit_zero_lifts_the_limit: `fast-docker update --pids-limit 0` stores 0, which cgroup::apply skips, so the old limit stays (the docker CLI sends 0 and dockerd lifts the limit). The CLI case of the adopted property therefore draws only negative values for 0-or-less. The system test (real cgroup, CLI and API, inspect) skips where cgroup2 has no pids controller (hybrid hosts, as on the machine used here), so the mutant runs against the unit property; refactor: ops::update_spec and api::update_from_api extracted (identical logic)."
 }

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 const NAMES: [&str; 3] = ["a", "b.txt", "d/c"];
 
-/// Raw stdout of `fdock exec CTR cat PATH`, or None when it fails.
+/// Raw stdout of `fast-docker exec CTR cat PATH`, or None when it fails.
 fn cat(s: &Sys, ctr: &str, path: &str) -> Option<Vec<u8>> {
     let o = s.cmd().args(["exec", ctr, "cat", path]).stdin(Stdio::null()).stderr(Stdio::null()).output().unwrap();
     o.status.success().then_some(o.stdout)
@@ -23,7 +23,7 @@ fn write_tree(dir: &Path, files: &[(usize, Vec<u8>)]) {
     }
 }
 
-/// Archive of `files` made by the host's tar (independent of fdock's archive code).
+/// Archive of `files` made by the host's tar (independent of fast-docker's archive code).
 fn host_tar(dir: &Path) -> Vec<u8> {
     let o = Command::new("tar").arg("-C").arg(dir).args(["-cf", "-", "."]).output().unwrap();
     assert!(o.status.success());
@@ -44,11 +44,11 @@ fn f59_case(files: &[(usize, Vec<u8>)], replicas: usize) {
     std::fs::write(proj.join("compose.yaml"), format!("services:\n  svc:\n    image: {}\n    command: [\"sleep\", \"1000\"]\n    network_mode: none\n    stop_grace_period: 1s\n    scale: {}\n", common::IMAGE, replicas)).unwrap();
     let f = proj.join("compose.yaml");
     let f = f.to_str().unwrap();
-    let o = s.fdock(&["compose", "-f", f, "-p", "g8cp", "up", "-d"]);
+    let o = s.fast_docker(&["compose", "-f", f, "-p", "g8cp", "up", "-d"]);
     assert!(o.ok(), "{:?}", o);
     write_tree(&src, files);
     let tar = host_tar(&src);
-    let o = s.fdock_in(&["compose", "-f", f, "-p", "g8cp", "cp", "-", "svc:/tmp"], Some(&tar));
+    let o = s.fast_docker_in(&["compose", "-f", f, "-p", "g8cp", "cp", "-", "svc:/tmp"], Some(&tar));
     assert!(o.ok(), "{:?}", o);
     for r in 1..=replicas {
         let ctr = format!("g8cp-svc-{}", r);
@@ -85,7 +85,7 @@ proptest! {
     /// Counterexample (seed 1): files = [(2 "d/c", <random bytes>)], replicas = 2; any
     /// content and replica count fail the same way:
     /// `unpack ./d/c: No such file or directory (os error 2) while canonicalizing
-    /// /proc/PID/root/tmp/d`. Same defect as plain `fdock cp -` into a running
+    /// /proc/PID/root/tmp/d`. Same defect as plain `fast-docker cp -` into a running
     /// container's directory that exists only in the container.
     #[test]
     #[ignore = "fails at HEAD: cp - into a running container cannot unpack a subdirectory missing on the host"]

@@ -5,7 +5,7 @@
 use super::*;
 use proptest::prelude::*;
 
-/// Docker's rule for names of two or more characters (fdock also accepts a
+/// Docker's rule for names of two or more characters (fast-docker also accepts a
 /// single alphanumeric character, which this model does not decide).
 fn docker_valid(n: &str) -> bool {
     let mut cs = n.chars();

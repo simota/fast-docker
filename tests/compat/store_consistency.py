@@ -48,7 +48,7 @@ class API:
         try:
             if test_binary:
                 pairs = [socket.socketpair() for _ in range(clients)]
-                server_env = dict(env, FDOCK_BENCH_FDS=",".join(str(s.fileno()) for _, s in pairs))
+                server_env = dict(env, FAST_DOCKER_BENCH_FDS=",".join(str(s.fileno()) for _, s in pairs))
                 try:
                     self.process = subprocess.Popen(
                         [test_binary, "--exact", "api::log_benchmark::serve_logs_benchmark", "--ignored", "--nocapture"],
@@ -119,7 +119,7 @@ class API:
 class Suite:
     def __init__(self, binary, test_binary, root, rounds):
         self.binary, self.root, self.rounds = binary, root, rounds
-        self.env = dict(os.environ, FDOCK_ROOT=str(root))
+        self.env = dict(os.environ, FAST_DOCKER_ROOT=str(root))
         archive = root / "empty.tar"
         with tarfile.open(archive, "w"):
             pass
@@ -392,7 +392,7 @@ def main():
               "running_containers_exercised": False, "rounds": args.rounds, "cases_requested": args.cases.split(","),
               "results": {}, "complete": False}
     suite = None
-    root = Path(tempfile.mkdtemp(prefix="fdock-store-api-"))
+    root = Path(tempfile.mkdtemp(prefix="fast-docker-store-api-"))
     try:
         suite = Suite(binary, test_binary, root, args.rounds)
         for case in report["cases_requested"]:

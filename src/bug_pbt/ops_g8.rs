@@ -16,25 +16,25 @@
 //! Code that reads `util::root()` runs in a child test process
 //! (`isolated`, the `ops::tests::isolated_store_case` pattern): the parent test
 //! only spawns the child, and the child is the only test in its process, so it
-//! may point FDOCK_ROOT at a fresh store per generated case.
+//! may point FAST_DOCKER_ROOT at a fresh store per generated case.
 
 use super::*;
 use proptest::prelude::*;
 use std::collections::BTreeSet;
 
 /// Runs `body` in a child test process (the only test there) whose
-/// FDOCK_ROOT is a fresh base directory; the parent only checks the child.
+/// FAST_DOCKER_ROOT is a fresh base directory; the parent only checks the child.
 pub(crate) fn isolated(test: &str, body: impl FnOnce()) {
-    if std::env::var("FDOCK_G8_STORE_TEST").as_deref() == Ok(test) {
+    if std::env::var("FAST_DOCKER_G8_STORE_TEST").as_deref() == Ok(test) {
         body();
         return;
     }
-    let base = std::env::temp_dir().join(format!("fdock-g8-store-{}", util::random_id()));
+    let base = std::env::temp_dir().join(format!("fast-docker-g8-store-{}", util::random_id()));
     fs::create_dir_all(&base).unwrap();
     let result = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", test, "--nocapture", "--test-threads=1", "--include-ignored"])
-        .env("FDOCK_G8_STORE_TEST", test)
-        .env("FDOCK_ROOT", &base)
+        .env("FAST_DOCKER_G8_STORE_TEST", test)
+        .env("FAST_DOCKER_ROOT", &base)
         .output()
         .unwrap();
     let _ = fs::remove_dir_all(&base);
@@ -42,14 +42,14 @@ pub(crate) fn isolated(test: &str, body: impl FnOnce()) {
     assert!(String::from_utf8_lossy(&result.stdout).contains("1 passed"), "the child ran no test: {}", String::from_utf8_lossy(&result.stdout));
 }
 
-/// In the child: points FDOCK_ROOT at a new empty store below the base.
+/// In the child: points FAST_DOCKER_ROOT at a new empty store below the base.
 pub(crate) fn fresh_root(base: &Path, tag: &str) -> PathBuf {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let r = base.join(format!("{}-{}", tag, NEXT.fetch_add(1, Ordering::Relaxed)));
     let _ = fs::remove_dir_all(&r);
     fs::create_dir_all(&r).unwrap();
-    std::env::set_var("FDOCK_ROOT", &r);
+    std::env::set_var("FAST_DOCKER_ROOT", &r);
     r
 }
 
@@ -156,7 +156,7 @@ fn damage(path: &Path, d: Damage) {
     }
 }
 
-/// Writes the store of `spec` below the current FDOCK_ROOT; returns the
+/// Writes the store of `spec` below the current FAST_DOCKER_ROOT; returns the
 /// containers' handles (as created).
 pub(crate) fn build_store(spec: &StoreSpec) -> Vec<Container> {
     let root = util::root();
@@ -384,7 +384,7 @@ fn vol_op() -> impl Strategy<Value = VolOp> {
 }
 
 fn f25_case(spec: StoreSpec, f: Fault, op: VolOp, atomic_prune: bool) -> std::result::Result<(), TestCaseError> {
-    let base = PathBuf::from(std::env::var_os("FDOCK_G8_BASE").unwrap());
+    let base = PathBuf::from(std::env::var_os("FAST_DOCKER_G8_BASE").unwrap());
     let used = spec.used_volumes();
     match op {
         VolOp::Remove(v) => {
@@ -402,10 +402,10 @@ fn f25_case(spec: StoreSpec, f: Fault, op: VolOp, atomic_prune: bool) -> std::re
     Ok(())
 }
 
-/// Runs a proptest body in the isolated child; FDOCK_G8_BASE keeps the base.
+/// Runs a proptest body in the isolated child; FAST_DOCKER_G8_BASE keeps the base.
 pub(crate) fn in_child(test: &str, body: impl FnOnce()) {
     isolated(test, || {
-        std::env::set_var("FDOCK_G8_BASE", util::root());
+        std::env::set_var("FAST_DOCKER_G8_BASE", util::root());
         body()
     });
 }
@@ -470,7 +470,7 @@ fn volume_filter(dangling: Option<bool>) -> crate::filters::VolumeFilter {
 fn f26_prop_volume_queries_fail_closed() {
     in_child("ops::bug_pbt_g8::f26_prop_volume_queries_fail_closed", || {
         proptest!(proptest_config(96), |(spec in store_spec(), f in fault(), dangling in proptest::option::of(any::<bool>()))| {
-            let base = PathBuf::from(std::env::var_os("FDOCK_G8_BASE").unwrap());
+            let base = PathBuf::from(std::env::var_os("FAST_DOCKER_G8_BASE").unwrap());
             let used = spec.used_volumes();
             // `volume ls --filter dangling=..` (CLI and API).
             let clean = fail_closed(&base, &spec, &f, &|_| {}, &|_| Ok(filtered_volumes(&volume_filter(dangling))?.into_iter().map(|v| v.name).collect::<Vec<_>>()))?;
@@ -505,7 +505,7 @@ fn f26_example_dangling_listing_with_unreadable_user() {
 fn f27_prop_local_volume_unmount_fails_closed() {
     in_child("ops::bug_pbt_g8::f27_prop_local_volume_unmount_fails_closed", || {
         proptest!(proptest_config(128), |(spec in store_spec(), f in fault())| {
-            let base = PathBuf::from(std::env::var_os("FDOCK_G8_BASE").unwrap());
+            let base = PathBuf::from(std::env::var_os("FAST_DOCKER_G8_BASE").unwrap());
             // For every container and volume it mounts: may its exit unmount it?
             let decide = |hs: &[Container]| -> Result<Vec<bool>> {
                 Ok(hs.iter().flat_map(|c| c.spec.mounts.iter().map(move |m| may_unmount_local(container::list_live(), c, &m.name))).collect())

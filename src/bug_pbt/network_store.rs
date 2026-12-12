@@ -1,6 +1,6 @@
 //! Property tests for past bugs in network connect/disconnect metadata
 //! updates (tests/bug_pbt/bugs/F-03.json, F-04.json). Runs in a child
-//! process with its own FDOCK_ROOT. Expected values come from a reference
+//! process with its own FAST_DOCKER_ROOT. Expected values come from a reference
 //! model of Docker's endpoint rules: one endpoint per (container, network);
 //! connecting an attached network fails ("endpoint ... already exists"),
 //! disconnecting a network the container is not on fails ("is not
@@ -12,16 +12,16 @@ use proptest::prelude::*;
 use proptest::test_runner::{Config, TestCaseError, TestRunner};
 
 fn isolated_store_case(test: &str, body: impl FnOnce()) {
-    if std::env::var("FDOCK_BUGPBT_NET_CASE").as_deref() == Ok(test) {
+    if std::env::var("FAST_DOCKER_BUGPBT_NET_CASE").as_deref() == Ok(test) {
         body();
         return;
     }
-    let root = std::env::temp_dir().join(format!("fdock-bugpbt-net-{}", util::random_id()));
+    let root = std::env::temp_dir().join(format!("fast-docker-bugpbt-net-{}", util::random_id()));
     fs::create_dir_all(&root).unwrap();
     let result = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", test, "--nocapture", "--test-threads=1"])
-        .env("FDOCK_BUGPBT_NET_CASE", test)
-        .env("FDOCK_ROOT", &root)
+        .env("FAST_DOCKER_BUGPBT_NET_CASE", test)
+        .env("FAST_DOCKER_ROOT", &root)
         .output()
         .unwrap();
     let _ = fs::remove_dir_all(&root);

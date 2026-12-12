@@ -1,16 +1,16 @@
 #!/bin/bash
-# Runs the same commands through fdock's own CLI and through the docker CLI
-# talking to fdock's Engine API, and fails on any difference. The two front
+# Runs the same commands through fast-docker's own CLI and through the docker CLI
+# talking to fast-docker's Engine API, and fails on any difference. The two front
 # ends share one implementation of list filters (src/filters.rs), prunes and
 # create validation (ops::validate_create); this keeps them from drifting.
 #
 # Run inside `scripts/dev.sh bash` (or any root shell with cgroup v2), with
-# fdock built. Uses an image that is already present or can be pulled.
-#   FDOCK=target/release/fdock DOCKER=docker-cli IMAGE=alpine tests/compat/cli_api_parity.sh
-F=${FDOCK:-target/release/fdock}
+# fast-docker built. Uses an image that is already present or can be pulled.
+#   FAST_DOCKER=target/release/fast-docker DOCKER=docker-cli IMAGE=alpine tests/compat/cli_api_parity.sh
+F=${FAST_DOCKER:-target/release/fast-docker}
 DOCKER=${DOCKER:-docker-cli}
 IMAGE=${IMAGE:-alpine}
-SOCK=${SOCK:-/run/fdock-parity.sock}
+SOCK=${SOCK:-/run/fast-docker-parity.sock}
 D="timeout -s KILL 60 $DOCKER -H unix://$SOCK"
 pass=0
 fail=0
@@ -55,7 +55,7 @@ same() {
   else
     fail=$((fail + 1))
     echo "DIFF: $name"
-    echo "  fdock CLI:  $a"
+    echo "  fast-docker CLI:  $a"
     echo "  docker CLI: $b"
   fi
 }
@@ -104,13 +104,13 @@ same "create publish with container network" create -l parity=1 -p 80 --network 
 same "create missing image" create -l parity=1 --pull never nosuch-image true
 
 # The docker CLI rejects a malformed --filter while parsing flags, with cobra's
-# usage text; fdock gives the same reason without that usage block.
+# usage text; fast-docker gives the same reason without that usage block.
 case "$($F ps -a --filter nokey 2>&1)" in
   *"bad format of filter (expected name=value)"*) pass=$((pass + 1)) ;;
   *) fail=$((fail + 1)); echo "FAIL: ps --filter without '=' is not rejected" ;;
 esac
 
-# A container created by `fdock create FLAGS` must look exactly like one the
+# A container created by `fast-docker create FLAGS` must look exactly like one the
 # docker CLI creates with the same FLAGS through the API, warnings included.
 n=0
 inspected() {
@@ -127,7 +127,7 @@ create_same() {
   else
     fail=$((fail + 1))
     echo "DIFF: create $*"
-    [ "$wa" == "$wb" ] || echo "  warnings: fdock=[$wa] docker=[$wb]"
+    [ "$wa" == "$wb" ] || echo "  warnings: fast-docker=[$wa] docker=[$wb]"
     diff <(echo "$a") <(echo "$b") | grep '^[<>]' | head -10 | sed 's/^/  /'
   fi
 }

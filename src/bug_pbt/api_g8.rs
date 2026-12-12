@@ -51,7 +51,7 @@ fn report() -> Result<Report> {
 fn f42_prop_reports_never_hide_container_read_errors() {
     crate::ops::bug_pbt_g8::in_child("api::bug_pbt_g8::f42_prop_reports_never_hide_container_read_errors", || {
         proptest!(proptest_config(96), |(spec in store_spec(), f in fault())| {
-            let base = std::path::PathBuf::from(std::env::var_os("FDOCK_G8_BASE").unwrap());
+            let base = std::path::PathBuf::from(std::env::var_os("FAST_DOCKER_G8_BASE").unwrap());
             let setup = |_: &StoreSpec| image_setup(&ReposSpec { tags: vec![], variants: vec![] });
             let cs = &spec.containers;
             let running = cs.iter().filter(|c| c.running && !c.paused).count() as i64;

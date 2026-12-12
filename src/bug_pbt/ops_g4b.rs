@@ -13,8 +13,8 @@ use faults::*;
 // ---------------------------------------------------------------------------------
 // A-45: env merge order.
 
-const SET_KEY: &str = "FDOCK_PBT_A45_SET";
-const UNSET_KEY: &str = "FDOCK_PBT_A45_UNSET";
+const SET_KEY: &str = "FAST_DOCKER_PBT_A45_SET";
+const UNSET_KEY: &str = "FAST_DOCKER_PBT_A45_UNSET";
 
 fn ensure_env() {
     // Unique names: no other test reads or writes them.

@@ -1,5 +1,5 @@
 //! System properties for create/update options (bugs B-17, C-08, C-09, D-30,
-//! D-32): what only a real `fdock` binary, its Engine API and real cgroups show.
+//! D-32): what only a real `fast-docker` binary, its Engine API and real cgroups show.
 
 use crate::common::{self, Sys};
 use proptest::prelude::*;
@@ -13,7 +13,7 @@ const OOM_WARNING: &str = "Your kernel does not support OomKillDisable. OomKillD
 const LINK_WARNING: &str = "Links on the default bridge network are deprecated and will be removed in a future release. Use a custom network instead.";
 
 fn inspect(s: &Sys, id: &str) -> Value {
-    let o = s.fdock(&["inspect", id]);
+    let o = s.fast_docker(&["inspect", id]);
     assert!(o.ok(), "{:?}", o);
     serde_json::from_str::<Value>(&o.stdout).unwrap()[0].clone()
 }
@@ -36,7 +36,7 @@ fn run_with_store<S: Strategy>(cases: u32, strategy: S, setup: impl FnOnce(&mut 
 }
 
 // ---------------------------------------------------------------------------
-// D-32 / D-30 / C-08: `fdock create` prints the warnings the API returns and
+// D-32 / D-30 / C-08: `fast-docker create` prints the warnings the API returns and
 // stores the same request
 
 #[derive(Debug, Clone)]
@@ -60,7 +60,7 @@ fn warn_case() -> impl Strategy<Value = WarnCase> {
         .prop_map(|(swappiness, oom, omit_oom, link, network)| WarnCase { swappiness, oom, omit_oom: omit_oom && !oom, link, network })
 }
 
-/// D-32: for any warning-relevant flag set, `fdock create` prints (as
+/// D-32: for any warning-relevant flag set, `fast-docker create` prints (as
 /// `WARNING: ...`) exactly the warnings `POST /containers/create` returns for
 /// the docker CLI's body, and both are dockerd's. D-30/C-08: both containers
 /// show the same HostConfig; OomKillDisable is false when sent, null when not.
@@ -71,7 +71,7 @@ fn d32_prop_cli_prints_the_create_warnings_the_api_returns() {
         16,
         warn_case(),
         |s| {
-            let o = s.fdock(&["create", "--name", "db", "--network", "none", common::IMAGE, "true"]);
+            let o = s.fast_docker(&["create", "--name", "db", "--network", "none", common::IMAGE, "true"]);
             assert!(o.ok(), "{:?}", o);
         },
         |s, c| {
@@ -90,7 +90,7 @@ fn d32_prop_cli_prints_the_create_warnings_the_api_returns() {
             }
             args.extend([common::IMAGE.to_string(), "true".into()]);
             let argv: Vec<&str> = args.iter().map(String::as_str).collect();
-            let cli = s.fdock(&argv);
+            let cli = s.fast_docker(&argv);
 
             let mut hc = json!({"NetworkMode": c.network.unwrap_or("default"), "Links": if c.link { json!(["db"]) } else { json!([]) }});
             if !c.omit_oom {
@@ -128,7 +128,7 @@ fn d32_prop_cli_prints_the_create_warnings_the_api_returns() {
             prop_assert_eq!(&ci["HostConfig"]["OomKillDisable"], &json!(false), "{:?}", argv);
             let api_oom = if c.omit_oom { Value::Null } else { json!(false) };
             prop_assert_eq!(&ai["HostConfig"]["OomKillDisable"], &api_oom, "{}", body);
-            let rm = s.fdock(&["rm", "-f", cli.stdout.trim(), resp["Id"].as_str().unwrap()]);
+            let rm = s.fast_docker(&["rm", "-f", cli.stdout.trim(), resp["Id"].as_str().unwrap()]);
             prop_assert!(rm.ok(), "{:?}", rm);
             Ok(())
         },
@@ -145,9 +145,9 @@ fn pids_max(s: &Sys, id: &str) -> String {
     std::fs::read_to_string(format!("/sys/fs/cgroup{}/pids.max", path)).unwrap().trim().to_string()
 }
 
-/// A sequence of pids-limit updates through the CLI (`fdock update`) or the API.
+/// A sequence of pids-limit updates through the CLI (`fast-docker update`) or the API.
 fn b17_case(s: &mut Sys, updates: &[(bool, i64)]) -> Result<(), TestCaseError> {
-    let run = s.fdock(&["run", "-d", "--network", "none", "--pids-limit", "7", common::IMAGE, "sleep", "300"]);
+    let run = s.fast_docker(&["run", "-d", "--network", "none", "--pids-limit", "7", common::IMAGE, "sleep", "300"]);
     prop_assert!(run.ok(), "{:?}", run);
     let id = run.stdout.trim().to_string();
     prop_assert_eq!(pids_max(s, &id), "7");
@@ -156,7 +156,7 @@ fn b17_case(s: &mut Sys, updates: &[(bool, i64)]) -> Result<(), TestCaseError> {
             let (status, resp) = api_json(s, "POST", &format!("/containers/{}/update", id), &json!({"PidsLimit": v}));
             prop_assert_eq!(status, 200, "{}", resp);
         } else {
-            let o = s.fdock(&["update", &format!("--pids-limit={}", v), &id]);
+            let o = s.fast_docker(&["update", &format!("--pids-limit={}", v), &id]);
             prop_assert!(o.ok(), "{:?}", o);
         }
         let want = if *v <= 0 { "max".to_string() } else { v.to_string() };
@@ -168,7 +168,7 @@ fn b17_case(s: &mut Sys, updates: &[(bool, i64)]) -> Result<(), TestCaseError> {
             prop_assert!(shown.is_null() || shown == json!(0), "PidsLimit {} after {:?}", shown, &updates[..=i]);
         }
     }
-    let rm = s.fdock(&["rm", "-f", &id]);
+    let rm = s.fast_docker(&["rm", "-f", &id]);
     prop_assert!(rm.ok(), "{:?}", rm);
     Ok(())
 }
@@ -198,7 +198,7 @@ fn b17_prop_update_pids_limit_zero_or_negative_lifts_the_limit() {
 // C-09: a container with device (GPU) requests does not start without them
 
 /// C-09: a container whose create asked for DeviceRequests fails to start
-/// (fdock cannot provide devices: no CDI vendor, or CDI injection unsupported);
+/// (fast-docker cannot provide devices: no CDI vendor, or CDI injection unsupported);
 /// without requests it starts.
 #[test]
 #[ignore = "system: needs root and cgroup2 (scripts/bug_pbt_system.sh)"]
@@ -222,7 +222,7 @@ fn c09_prop_device_requests_fail_start() {
                 msg
             );
         }
-        let rm = s.fdock(&["rm", "-f", &id]);
+        let rm = s.fast_docker(&["rm", "-f", &id]);
         prop_assert!(rm.ok(), "{:?}", rm);
         Ok(())
     });

@@ -1,5 +1,5 @@
 #!/bin/bash
-F=${FDOCK:-target/release/fdock}
+F=${FAST_DOCKER:-target/release/fast-docker}
 pass=0
 fail=0
 failed=()
@@ -34,7 +34,7 @@ check "plugin ls disabled" "false" "$($F plugin ls)"
 check "plugin enable" "testvol" "$($F plugin enable testvol 2>&1)"
 check "plugin ls enabled" "true" "$($F plugin ls --format '{{.Name}} {{.Enabled}}')"
 check "plugin inspect" "docker.volumedriver/1.0" "$($F plugin inspect -f '{{json .Config.Interface}}' testvol)"
-check "plugin hidden from ps" "" "$($F ps -a --format '{{.Names}}' | grep fdock-plugin)"
+check "plugin hidden from ps" "" "$($F ps -a --format '{{.Names}}' | grep fast-docker-plugin)"
 
 check "volume create via plugin" "pv1" "$($F volume create -d testvol pv1 2>&1)"
 check "volume ls driver" "testvol" "$($F volume ls --format '{{.Driver}} {{.Name}}' | grep pv1)"
@@ -58,15 +58,15 @@ $F run -d --name preg -p 5001:5000 registry:2 >/dev/null 2>&1
 sleep 1
 $F plugin disable testvol >/dev/null
 $F plugin rm testvol >/dev/null
-$F plugin create localhost:5001/fdock/testvol:1 $C >/dev/null
-check "plugin push" "digest: sha256:" "$($F plugin push localhost:5001/fdock/testvol:1 2>&1)"
-$F plugin rm localhost:5001/fdock/testvol:1 >/dev/null
-check "plugin install" "Installed plugin" "$($F plugin install --grant-all-permissions --alias tv2 localhost:5001/fdock/testvol:1 2>&1)"
+$F plugin create localhost:5001/fast-docker/testvol:1 $C >/dev/null
+check "plugin push" "digest: sha256:" "$($F plugin push localhost:5001/fast-docker/testvol:1 2>&1)"
+$F plugin rm localhost:5001/fast-docker/testvol:1 >/dev/null
+check "plugin install" "Installed plugin" "$($F plugin install --grant-all-permissions --alias tv2 localhost:5001/fast-docker/testvol:1 2>&1)"
 check "installed plugin enabled" "tv2 true" "$($F plugin ls --format '{{.Name}} {{.Enabled}}')"
 check "installed plugin works" "pv2" "$($F volume create -d tv2 pv2 2>&1)"
 $F volume rm pv2 >/dev/null
 
-SOCK=/run/fdock-plug.sock
+SOCK=/run/fast-docker-plug.sock
 $F system service --socket $SOCK >/dev/null 2>&1 &
 API=$!
 for i in $(seq 1 100); do [ -S $SOCK ] && break; sleep 0.05; done
@@ -106,7 +106,7 @@ $F network create --ipam-driver pipam inet >/dev/null
 check "ipam pool" "10.123.0.0/24" "$($F network inspect -f '{{json .IPAM}}' inet)"
 check "ipam address" "10.123.0.1" "$($F run --rm --network inet alpine ip -4 addr show eth0)"
 $F network rm inet >/dev/null
-SOCK2=/run/fdock-authz.sock
+SOCK2=/run/fast-docker-authz.sock
 $F system service --socket $SOCK2 --authorization-plugin pauthz >/dev/null 2>&1 &
 API2=$!
 for i in $(seq 1 100); do [ -S $SOCK2 ] && break; sleep 0.05; done

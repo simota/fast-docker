@@ -28,7 +28,7 @@ pub fn experimental() -> bool {
 }
 
 #[derive(Parser)]
-#[command(name = "fdock", version = VERSION, about = "A fast, daemonless, Docker-compatible container engine", disable_help_subcommand = true)]
+#[command(name = "fast-docker", version = VERSION, about = "A fast, daemonless, Docker-compatible container engine", disable_help_subcommand = true)]
 struct Cli {
     #[arg(long, global = true, hide = true)]
     debug: bool,
@@ -481,7 +481,7 @@ enum SystemCmd {
         format: Option<String>,
     },
     Service {
-        #[arg(long, default_value = "/var/run/fdock.sock")]
+        #[arg(long, default_value = "/var/run/fast-docker.sock")]
         socket: String,
         #[arg(long = "authorization-plugin")]
         authorization_plugin: Vec<String>,
@@ -959,7 +959,7 @@ pub fn prog() -> String {
     std::env::args()
         .next()
         .and_then(|a| std::path::Path::new(&a).file_name().map(|f| f.to_string_lossy().to_string()))
-        .unwrap_or_else(|| "fdock".into())
+        .unwrap_or_else(|| "fast-docker".into())
 }
 
 fn exit_on_closed_stdout() {
@@ -1770,12 +1770,12 @@ pub fn version_json() -> Value {
     let (arch, _) = image::host_platform();
     let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default().trim().to_string();
     let mut v = json!({
-        "Platform": {"Name": "fdock Engine"},
+        "Platform": {"Name": "fast-docker Engine"},
         "Components": [{"Name": "Engine", "Version": VERSION, "Details": {"ApiVersion": API_VERSION, "Arch": arch, "Os": "linux", "KernelVersion": kernel, "MinAPIVersion": "1.40", "Experimental": experimental().to_string()}}],
         "Version": VERSION,
         "ApiVersion": API_VERSION,
         "MinAPIVersion": "1.40",
-        "GitCommit": "fdock",
+        "GitCommit": "fast-docker",
         "GoVersion": "rust",
         "Os": "linux",
         "Arch": arch,
@@ -1802,7 +1802,7 @@ pub fn info_json() -> Result<Value> {
         .unwrap_or_else(|| "Linux".into());
     let ncpu = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
     let mut v = json!({
-        "ID": util::random_id_stable("fdock", &hostname),
+        "ID": util::random_id_stable("fast-docker", &hostname),
         "Containers": all.len(),
         "ContainersRunning": running,
         "ContainersPaused": paused,
@@ -1842,8 +1842,8 @@ pub fn info_json() -> Result<Value> {
         "Labels": [],
         "ExperimentalBuild": experimental(),
         "ServerVersion": VERSION,
-        "Runtimes": {"fdock": {"path": "fdock"}},
-        "DefaultRuntime": "fdock",
+        "Runtimes": {"fast-docker": {"path": "fast-docker"}},
+        "DefaultRuntime": "fast-docker",
         "Swarm": crate::swarm::info_json(),
         "LiveRestoreEnabled": true,
         "Isolation": "",
@@ -1877,7 +1877,7 @@ pub fn info_json() -> Result<Value> {
 fn cmd_version(fmt: Option<String>) -> Result<i32> {
     let server = version_json();
     let v = json!({
-        "Client": {"Version": VERSION, "ApiVersion": API_VERSION, "Os": "linux", "Arch": server["Arch"], "GoVersion": "rust", "GitCommit": "fdock", "Context": "default"},
+        "Client": {"Version": VERSION, "ApiVersion": API_VERSION, "Os": "linux", "Arch": server["Arch"], "GoVersion": "rust", "GitCommit": "fast-docker", "Context": "default"},
         "Server": server,
     });
     if let Some(f) = fmt {
@@ -1889,7 +1889,7 @@ fn cmd_version(fmt: Option<String>) -> Result<i32> {
     println!(" API version:       {}", API_VERSION);
     println!(" OS/Arch:           linux/{}", server["Arch"].as_str().unwrap_or_default());
     println!(" Context:           default\n");
-    println!("Server: fdock Engine (daemonless)");
+    println!("Server: fast-docker Engine (daemonless)");
     println!(" Engine:");
     println!("  Version:          {}", VERSION);
     println!("  API version:      {} (minimum version 1.24)", API_VERSION);
@@ -1952,7 +1952,7 @@ fn cmd_info(fmt: Option<String>) -> Result<i32> {
             }
         }
     }
-    println!(" Runtimes: fdock\n Default Runtime: fdock\n Init Binary: docker-init");
+    println!(" Runtimes: fast-docker\n Default Runtime: fast-docker\n Init Binary: docker-init");
     println!(" Security Options:\n  seccomp\n   Profile: builtin\n  cgroupns");
     println!(" Kernel Version: {}", v["KernelVersion"].as_str().unwrap_or_default());
     println!(" Operating System: {}", v["OperatingSystem"].as_str().unwrap_or_default());
@@ -2116,7 +2116,7 @@ fn df_items(df: &Value, key: &str) -> Vec<Value> {
 
 /// The `system df` summary rows from a `GET /system/df` body, with the totals
 /// the API's usage summaries report (`df_usage`), so this CLI and a docker CLI
-/// on fdock's API agree.
+/// on fast-docker's API agree.
 pub fn df_summary(df: &Value) -> Vec<Value> {
     let n = |v: &Value, k: &str| v[k].as_i64().unwrap_or(0);
     let images = df_items(df, "Images");
@@ -2651,8 +2651,8 @@ fn cmd_system(cmd: SystemCmd) -> Result<i32> {
         SystemCmd::Info { format: fmt } => cmd_info(fmt),
         SystemCmd::Service { socket, authorization_plugin, experimental } => {
             EXPERIMENTAL.store(experimental, std::sync::atomic::Ordering::Relaxed);
-            let socket = if crate::rootless::active() && socket == "/var/run/fdock.sock" {
-                crate::rootless::runtime_dir().join("fdock.sock").to_string_lossy().to_string()
+            let socket = if crate::rootless::active() && socket == "/var/run/fast-docker.sock" {
+                crate::rootless::runtime_dir().join("fast-docker.sock").to_string_lossy().to_string()
             } else {
                 socket
             };
@@ -2926,7 +2926,7 @@ mod tests {
 
     #[test]
     fn parse_run_flags() {
-        let cli = Cli::try_parse_from(["fdock", "run", "-it", "--rm", "-e", "A=1", "-p", "8080:80", "-h", "box", "alpine", "sh", "-c", "echo -n hi"]).unwrap();
+        let cli = Cli::try_parse_from(["fast-docker", "run", "-it", "--rm", "-e", "A=1", "-p", "8080:80", "-h", "box", "alpine", "sh", "-c", "echo -n hi"]).unwrap();
         match cli.cmd {
             Cmd::Run(a) => {
                 assert!(a.interactive && a.tty && a.rm);
@@ -2961,7 +2961,7 @@ mod tests {
 
     #[test]
     fn run_flags_only_the_api_used_to_accept() {
-        let cli = Cli::try_parse_from(["fdock", "create", "--cpuset-mems", "0", "--blkio-weight", "300", "--annotation", "a=b", "--link-local-ip", "169.254.1.1", "--oom-kill-disable", "--cap-add", "net_admin", "alpine"]).unwrap();
+        let cli = Cli::try_parse_from(["fast-docker", "create", "--cpuset-mems", "0", "--blkio-weight", "300", "--annotation", "a=b", "--link-local-ip", "169.254.1.1", "--oom-kill-disable", "--cap-add", "net_admin", "alpine"]).unwrap();
         let Cmd::Create(a) = cli.cmd else { panic!("not create") };
         let o = create_opts(&a).unwrap();
         assert_eq!(o.spec.cpuset_mems, "0");
@@ -2975,10 +2975,10 @@ mod tests {
 
     #[test]
     fn management_rewrite() {
-        let a = rewrite_args(vec!["fdock".into(), "container".into(), "ls".into(), "-a".into()]);
-        assert_eq!(a, vec!["fdock", "ps", "-a"]);
-        let a = rewrite_args(vec!["fdock".into(), "image".into(), "inspect".into(), "x".into()]);
-        assert_eq!(a, vec!["fdock", "inspect", "--type=image", "x"]);
+        let a = rewrite_args(vec!["fast-docker".into(), "container".into(), "ls".into(), "-a".into()]);
+        assert_eq!(a, vec!["fast-docker", "ps", "-a"]);
+        let a = rewrite_args(vec!["fast-docker".into(), "image".into(), "inspect".into(), "x".into()]);
+        assert_eq!(a, vec!["fast-docker", "inspect", "--type=image", "x"]);
     }
 
     #[test]

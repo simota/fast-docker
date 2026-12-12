@@ -59,7 +59,7 @@ pub struct Filter {
 }
 
 /// Keys moby accepts for events; `config`, `daemon`, `node`, `plugin`, `scope`,
-/// `secret` and `service` select event types fdock records no events for.
+/// `secret` and `service` select event types fast-docker records no events for.
 pub const KEYS: [&str; 14] = ["config", "container", "daemon", "event", "image", "label", "network", "node", "plugin", "scope", "secret", "service", "type", "volume"];
 
 impl Filter {

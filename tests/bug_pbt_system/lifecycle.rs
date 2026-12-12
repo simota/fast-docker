@@ -54,7 +54,7 @@ fn exists(s: &Sys, id: &str) -> bool {
 /// reach PID 1 without a handler and be dropped by the kernel.
 fn wait_ready(s: &Sys, id: &str, n: usize) {
     let deadline = Instant::now() + Duration::from_secs(15);
-    while s.fdock(&["logs", id]).stdout.lines().filter(|l| *l == "ready").count() < n && Instant::now() < deadline {
+    while s.fast_docker(&["logs", id]).stdout.lines().filter(|l| *l == "ready").count() < n && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));
     }
 }
@@ -160,14 +160,14 @@ fn canon(v: &[String], strict: bool) -> Vec<String> {
 /// Runs one generated sequence and checks the event stream and wait codes.
 fn lifecycle_case(p: &Prog, ops: &[Op], strict: bool) -> Result<(), TestCaseError> {
     let s = Sys::new();
-    let o = s.fdock(&["run", "-d", "--network", "none", common::IMAGE, "sh", "-c", &p.script()]);
+    let o = s.fast_docker(&["run", "-d", "--network", "none", common::IMAGE, "sh", "-c", &p.script()]);
     prop_assert!(o.ok(), "{:?}", o);
     let id = o.stdout.trim().to_string();
     let mut starts = 1;
     wait_ready(&s, &id, starts);
     let mut m = Model { running: true, code: 0, events: vec!["create".into(), "start".into()] };
     let wait = |m: &Model| {
-        let w = s.fdock(&["wait", &id]);
+        let w = s.fast_docker(&["wait", &id]);
         assert!(w.ok(), "{:?}", w);
         assert_eq!(w.stdout.trim(), m.code.to_string(), "wait printed a code the process did not exit with");
     };
@@ -175,14 +175,14 @@ fn lifecycle_case(p: &Prog, ops: &[Op], strict: bool) -> Result<(), TestCaseErro
         let t = if p.obeys_term { "10".to_string() } else { match op { Op::Stop(t) | Op::Restart(t) => t.to_string(), _ => "0".into() } };
         match op {
             Op::Stop(_) => {
-                let o = s.fdock(&["stop", "-t", &t, &id]);
+                let o = s.fast_docker(&["stop", "-t", &t, &id]);
                 prop_assert!(o.ok(), "{:?}", o);
                 if m.running {
                     m.stop_events(p);
                 }
             }
             Op::Restart(_) => {
-                let o = s.fdock(&["restart", "-t", &t, &id]);
+                let o = s.fast_docker(&["restart", "-t", &t, &id]);
                 prop_assert!(o.ok(), "{:?}", o);
                 if m.running {
                     m.stop_events(p);
@@ -195,7 +195,7 @@ fn lifecycle_case(p: &Prog, ops: &[Op], strict: bool) -> Result<(), TestCaseErro
             }
             Op::Kill9 | Op::Finish => {
                 let sig = if matches!(op, Op::Kill9) { "KILL" } else { "USR1" };
-                let o = s.fdock(&["kill", "-s", sig, &id]);
+                let o = s.fast_docker(&["kill", "-s", sig, &id]);
                 prop_assert_eq!(o.ok(), m.running, "{:?}", o);
                 if m.running {
                     let (n, code) = if matches!(op, Op::Kill9) { (9, 137) } else { (10, p.usr1_code as i32) };
@@ -207,7 +207,7 @@ fn lifecycle_case(p: &Prog, ops: &[Op], strict: bool) -> Result<(), TestCaseErro
                 }
             }
             Op::Start => {
-                let o = s.fdock(&["start", &id]);
+                let o = s.fast_docker(&["start", &id]);
                 prop_assert!(o.ok(), "{:?}", o);
                 if !m.running {
                     m.events.push("start".into());
@@ -226,7 +226,7 @@ fn lifecycle_case(p: &Prog, ops: &[Op], strict: bool) -> Result<(), TestCaseErro
         let got = settled_events(&s, &id, m.events.len());
         prop_assert_eq!(canon(&got, strict), canon(&m.events, strict), "after {:?} in {:?}", op, ops);
     }
-    let o = s.fdock(&["rm", "-f", &id]);
+    let o = s.fast_docker(&["rm", "-f", &id]);
     prop_assert!(o.ok(), "{:?}", o);
     if m.running {
         m.events.push("kill:9".into());
@@ -272,9 +272,9 @@ proptest! {
 #[ignore = "system: needs root and cgroup2 (scripts/bug_pbt_system.sh)"]
 fn b10_example_stop_escalates_kill_kill_stop_die() {
     let s = Sys::new();
-    let o = s.fdock(&["run", "-d", "--network", "none", common::IMAGE, "sleep", "1000"]);
+    let o = s.fast_docker(&["run", "-d", "--network", "none", common::IMAGE, "sleep", "1000"]);
     let id = o.stdout.trim().to_string();
-    assert!(s.fdock(&["stop", "-t", "1", &id]).ok());
+    assert!(s.fast_docker(&["stop", "-t", "1", &id]).ok());
     assert_eq!(settled_events(&s, &id, 6), ["create", "start", "kill:15", "kill:9", "stop", "die:137"]);
 }
 
@@ -282,10 +282,10 @@ fn b10_example_stop_escalates_kill_kill_stop_die() {
 #[ignore = "system: needs root and cgroup2 (scripts/bug_pbt_system.sh)"]
 fn b11_example_restart_emits_restart() {
     let s = Sys::new();
-    let o = s.fdock(&["run", "-d", "--network", "none", common::IMAGE, "sh", "-c", "trap 'exit 3' TERM; echo ready; while :; do sleep 0.05; done"]);
+    let o = s.fast_docker(&["run", "-d", "--network", "none", common::IMAGE, "sh", "-c", "trap 'exit 3' TERM; echo ready; while :; do sleep 0.05; done"]);
     let id = o.stdout.trim().to_string();
     wait_ready(&s, &id, 1);
-    assert!(s.fdock(&["restart", &id]).ok());
+    assert!(s.fast_docker(&["restart", &id]).ok());
     // start/restart order: see b11_prop_restart_reported_after_start (a race at HEAD).
     let got = canon(&settled_events(&s, &id, 7), false);
     assert_eq!(got, ["create", "start", "kill:15", "stop", "die:3", "start", "restart"]);
@@ -295,9 +295,9 @@ fn b11_example_restart_emits_restart() {
 #[ignore = "system: needs root and cgroup2 (scripts/bug_pbt_system.sh)"]
 fn b12_example_rm_force_emits_kill() {
     let s = Sys::new();
-    let o = s.fdock(&["run", "-d", "--network", "none", common::IMAGE, "sleep", "1000"]);
+    let o = s.fast_docker(&["run", "-d", "--network", "none", common::IMAGE, "sleep", "1000"]);
     let id = o.stdout.trim().to_string();
-    assert!(s.fdock(&["rm", "-f", &id]).ok());
+    assert!(s.fast_docker(&["rm", "-f", &id]).ok());
     assert_eq!(settled_events(&s, &id, 5), ["create", "start", "kill:9", "die:137", "destroy"]);
 }
 
@@ -306,10 +306,10 @@ fn b12_example_rm_force_emits_kill() {
 fn a47_example_wait_right_after_exit_reports_real_code() {
     let s = Sys::new();
     for _ in 0..20 {
-        let o = s.fdock(&["run", "-d", "--network", "none", common::IMAGE, "sh", "-c", "exit 42"]);
+        let o = s.fast_docker(&["run", "-d", "--network", "none", common::IMAGE, "sh", "-c", "exit 42"]);
         let id = o.stdout.trim().to_string();
-        assert_eq!(s.fdock(&["wait", &id]).stdout.trim(), "42");
-        s.fdock(&["rm", "-f", &id]);
+        assert_eq!(s.fast_docker(&["wait", &id]).stdout.trim(), "42");
+        s.fast_docker(&["rm", "-f", &id]);
     }
 }
 
@@ -354,7 +354,7 @@ proptest! {
         let mut s = Sys::new();
         s.api_start();
         let script = format!("trap 'exit {}' USR1; echo hi; echo ready; while :; do sleep 0.05; done", code);
-        let o = s.fdock(&["create", "--network", "none", common::IMAGE, "sh", "-c", &script]);
+        let o = s.fast_docker(&["create", "--network", "none", common::IMAGE, "sh", "-c", &script]);
         prop_assert!(o.ok(), "{:?}", o);
         let id = o.stdout.trim().to_string();
         let mut streams = Vec::new();
@@ -376,8 +376,8 @@ proptest! {
             std::thread::sleep(Duration::from_millis(10));
         }
         wait_ready(&s, &id, 1);
-        prop_assert!(s.fdock(&["kill", "-s", "USR1", &id]).ok());
-        let w = s.fdock(&["wait", &id]);
+        prop_assert!(s.fast_docker(&["kill", "-s", "USR1", &id]).ok());
+        let w = s.fast_docker(&["wait", &id]);
         prop_assert_eq!(w.stdout.trim(), code.to_string());
         let mut open = Vec::new();
         for h in streams {
@@ -408,7 +408,7 @@ proptest! {
 fn b03_example_attach_then_start() {
     let mut s = Sys::new();
     s.api_start();
-    let id = s.fdock(&["create", "--network", "none", common::IMAGE, "echo", "hi"]).stdout.trim().to_string();
+    let id = s.fast_docker(&["create", "--network", "none", common::IMAGE, "echo", "hi"]).stdout.trim().to_string();
     let h = attach_request(&s.sock, &id, "stream=1&stdout=1", true);
     let deadline = Instant::now() + Duration::from_secs(10);
     while !events(&s, &id).contains(&"attach".to_string()) && Instant::now() < deadline {
@@ -446,7 +446,7 @@ fn start_kind() -> impl Strategy<Value = Start> {
     ]
 }
 
-/// Runs `fdock run --rm [-d] ...` for a start kind; returns (output, container id
+/// Runs `fast-docker run --rm [-d] ...` for a start kind; returns (output, container id
 /// if one was printed or can be found by name).
 fn run_rm(s: &Sys, k: &Start, detach: bool, name: &str, port: u16) -> common::Out {
     let mut a: Vec<String> = vec!["run".into(), "--rm".into(), "--name".into(), name.into()];
@@ -470,7 +470,7 @@ fn run_rm(s: &Sys, k: &Start, detach: bool, name: &str, port: u16) -> common::Ou
         Start::MissingDevice(_) | Start::PortInUse => a.extend(["true".into()]),
     }
     let refs: Vec<&str> = a.iter().map(|x| x.as_str()).collect();
-    s.fdock(&refs)
+    s.fast_docker(&refs)
 }
 
 const OCI_PREFIX: &str = "failed to create task for container: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: error during container init: ";
@@ -517,14 +517,14 @@ proptest! {
                 let id = o.stdout.trim().to_string();
                 // The program exits at once, so `wait` may run after the auto-remove
                 // and then fails like Docker's with "No such container".
-                let w = s.fdock(&["wait", &id]);
+                let w = s.fast_docker(&["wait", &id]);
                 prop_assert!(w.ok() || w.stderr.contains("No such container"), "{:?}", w);
                 wait_shim_gone(&id);
             } else {
                 prop_assert!(!o.ok(), "{:?}", o);
                 expect_failure(k, &o)?;
             }
-            let left: Vec<String> = s.fdock(&["ps", "-a", "--format", "{{.Names}}"]).stdout.lines().map(String::from).collect();
+            let left: Vec<String> = s.fast_docker(&["ps", "-a", "--format", "{{.Names}}"]).stdout.lines().map(String::from).collect();
             prop_assert!(!left.contains(&name), "{} ({:?}) left behind: {:?}", name, k, left);
         }
         drop(busy);
@@ -553,7 +553,7 @@ proptest! {
             let deadline = Instant::now() + Duration::from_secs(10);
             let mut left: Vec<String>;
             loop {
-                left = s.fdock(&["ps", "-a", "--format", "{{.Names}}"]).stdout.lines().map(String::from).collect();
+                left = s.fast_docker(&["ps", "-a", "--format", "{{.Names}}"]).stdout.lines().map(String::from).collect();
                 if !left.contains(&name) || Instant::now() > deadline {
                     break;
                 }
@@ -601,7 +601,7 @@ proptest! {
         let mut pinned = Pinned(BTreeSet::new());
         for (fault, code) in &cases {
             let script = format!("trap 'exit {}' USR1; echo ready; while :; do sleep 0.05; done", code);
-            let o = s.fdock(&["run", "-d", "--rm", "--network", "none", common::IMAGE, "sh", "-c", &script]);
+            let o = s.fast_docker(&["run", "-d", "--rm", "--network", "none", common::IMAGE, "sh", "-c", &script]);
             prop_assert!(o.ok(), "{:?}", o);
             let id = o.stdout.trim().to_string();
             let config = s.root.join("containers").join(&id).join("config.json");
@@ -610,14 +610,14 @@ proptest! {
                 pinned.0.insert(config.clone());
             }
             wait_ready(&s, &id, 1);
-            prop_assert!(s.fdock(&["kill", "-s", "USR1", &id]).ok());
+            prop_assert!(s.fast_docker(&["kill", "-s", "USR1", &id]).ok());
             let deadline = Instant::now() + Duration::from_secs(15);
             while !events(&s, &id).iter().any(|e| e.starts_with("die:")) && Instant::now() < deadline {
                 std::thread::sleep(Duration::from_millis(20));
             }
             wait_shim_gone(&id);
             let destroyed = events(&s, &id).iter().any(|e| e == "destroy");
-            let present = s.fdock(&["inspect", &id]).ok();
+            let present = s.fast_docker(&["inspect", &id]).ok();
             prop_assert_eq!(destroyed, !present, "fault {}: events {:?}", fault, events(&s, &id));
             prop_assert_eq!(present, *fault);
         }

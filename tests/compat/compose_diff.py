@@ -7,7 +7,7 @@ import sys
 import tempfile
 
 REF = os.environ.get("REF_COMPOSE", "docker-cli compose")
-NEW = os.environ.get("NEW_COMPOSE", os.path.abspath("target/release/fdock") + " compose")
+NEW = os.environ.get("NEW_COMPOSE", os.path.abspath("target/release/fast-docker") + " compose")
 DOCKER = os.environ.get("DOCKER", "docker-cli")
 
 FILES = {
@@ -344,7 +344,7 @@ def main():
             bad += 1
             print(f"=== MISMATCH: {name}")
             import difflib
-            for l in difflib.unified_diff(a.splitlines(), b.splitlines(), "docker compose", "fdock compose", lineterm=""):
+            for l in difflib.unified_diff(a.splitlines(), b.splitlines(), "docker compose", "fast-docker compose", lineterm=""):
                 print(l)
     print(f"cases={total} mismatched={bad}")
     sys.exit(1 if bad else 0)

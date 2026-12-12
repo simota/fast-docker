@@ -4,7 +4,7 @@
     "ae1e044"
   ],
   "source": "commit message ('-p together with --network container:X'); git show ae1e044",
-  "title": "fdock run accepted -p/-P together with --network container:X (only the API checked it)",
+  "title": "fast-docker run accepted -p/-P together with --network container:X (only the API checked it)",
   "contract": "CLI/API agreement (D-22) for publish flags and network modes",
   "status": "pbt",
   "tests": [

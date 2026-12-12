@@ -3,8 +3,8 @@
   "commits": [
     "94aded9"
   ],
-  "source": "commit message ('fdock run had no --cpuset-mems, ... (clap took the flag for the image name)'); git show 94aded9 -- src/cli.rs",
-  "title": "fdock run lacked options the API took (--cpuset-mems, --blkio-weight[-device], --device-*-bps/iops, --device-cgroup-rule, --memory-swappiness, --annotation, --link-local-ip); clap took them for the image",
+  "source": "commit message ('fast-docker run had no --cpuset-mems, ... (clap took the flag for the image name)'); git show 94aded9 -- src/cli.rs",
+  "title": "fast-docker run lacked options the API took (--cpuset-mems, --blkio-weight[-device], --device-*-bps/iops, --device-cgroup-rule, --memory-swappiness, --annotation, --link-local-ip); clap took them for the image",
   "contract": "These flags parse as options with the docker CLI's client-side checks and give the request the API gets from the docker CLI's body; parse_weight_device accepts /dev/X:w iff w is 0 or 10..=1000",
   "status": "pbt",
   "tests": [
@@ -52,5 +52,5 @@
       ]
     }
   ],
-  "note": "Inventory marked it uncertain (new options); kept: `fdock run --cpuset-mems 0 alpine` was accepted by clap and misparsed (the flag became the image). The revert makes clap not know the flag again."
+  "note": "Inventory marked it uncertain (new options); kept: `fast-docker run --cpuset-mems 0 alpine` was accepted by clap and misparsed (the flag became the image). The revert makes clap not know the flag again."
 }

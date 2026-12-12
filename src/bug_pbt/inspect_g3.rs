@@ -2,7 +2,7 @@
 //! A-29, A-31, A-33, B-01). Expected shapes come from tables of Docker's
 //! Engine API types (field names, omitempty, version gates) written here,
 //! not from this module's serializers. Store-backed inspect properties
-//! (container, network) live in `api::bug_pbt_g3`, which isolates FDOCK_ROOT.
+//! (container, network) live in `api::bug_pbt_g3`, which isolates FAST_DOCKER_ROOT.
 
 use super::*;
 use crate::image::{ImageConfig, ImageMeta, RootFs, RunConfig};

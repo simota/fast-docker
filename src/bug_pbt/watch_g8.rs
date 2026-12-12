@@ -17,7 +17,7 @@ struct Tmp(PathBuf);
 impl Tmp {
     fn new(tag: &str) -> Tmp {
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        let d = std::env::temp_dir().join(format!("fdock-g8-watch-{}-{}-{}", tag, std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        let d = std::env::temp_dir().join(format!("fast-docker-g8-watch-{}-{}-{}", tag, std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         Tmp(d)

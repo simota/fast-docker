@@ -1,5 +1,5 @@
 #!/bin/bash
-F=${FDOCK:-target/release/fdock}
+F=${FAST_DOCKER:-target/release/fast-docker}
 pass=0
 fail=0
 failed=()
@@ -69,7 +69,7 @@ check "save/load" "Loaded image: rlimg:latest" "$($F load -i $D/s.tar)"
 check "loaded runs" "app" "$($F run --rm rlimg)"
 rm -rf $D
 
-SOCK=${XDG_RUNTIME_DIR}/fdock-e2e.sock
+SOCK=${XDG_RUNTIME_DIR}/fast-docker-e2e.sock
 $F system service --socket $SOCK >/dev/null 2>&1 &
 API=$!
 for i in $(seq 1 100); do [ -S $SOCK ] && break; sleep 0.05; done

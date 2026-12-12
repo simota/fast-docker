@@ -5,7 +5,7 @@
   ],
   "source": "commit message and diff",
   "title": "SizeRw counted apparent bytes, double-counted hardlinks and included init files",
-  "contract": "SizeRw is the disk usage of the container's writable layer (allocated blocks, each inode once, the root directory included, as du counts it), excluding fdock's init-layer files and the /etc that only holds them; adding a hardlink of an existing file does not change it",
+  "contract": "SizeRw is the disk usage of the container's writable layer (allocated blocks, each inode once, the root directory included, as du counts it), excluding fast-docker's init-layer files and the /etc that only holds them; adding a hardlink of an existing file does not change it",
   "status": "pbt",
   "tests": [
     "api::bug_pbt_g3::a51_prop_size_rw_is_disk_usage_without_init_files",

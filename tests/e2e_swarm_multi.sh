@@ -1,8 +1,8 @@
 #!/bin/bash
-F=${FDOCK:-target/release/fdock}
+F=${FAST_DOCKER:-target/release/fast-docker}
 F=$(cd "$(dirname "$F")" && pwd)/$(basename "$F")
 BR=fdswbr
-export FDOCK_DATAPATH_KEY_INTERVAL=15
+export FAST_DOCKER_DATAPATH_KEY_INTERVAL=15
 NET=192.168.77
 pass=0
 fail=0
@@ -33,7 +33,7 @@ wait_for() {
 node() {
   local i=$1
   shift
-  nsenter --net=/run/netns/fdsw$i unshare --uts sh -c 'hostname node'$i'; FDOCK_ROOT=/var/lib/fdsw'$i' exec "$@"' sh timeout -s KILL 120 "$F" "$@"
+  nsenter --net=/run/netns/fdsw$i unshare --uts sh -c 'hostname node'$i'; FAST_DOCKER_ROOT=/var/lib/fdsw'$i' exec "$@"' sh timeout -s KILL 120 "$F" "$@"
 }
 
 teardown() {
@@ -73,7 +73,7 @@ check "init" "is now a manager" "$(node 1 swarm init --advertise-addr $NET.11 2>
 WT=$(node 1 swarm join-token -q worker)
 check "join bad token" "A valid join token is necessary" "$(node 2 swarm join --token "${WT%?}$([ "${WT: -1}" = 0 ] && echo 1 || echo 0)" $NET.11:2377 2>&1)"
 for i in 1 2; do
-  nsenter --net=/run/netns/fdsw$i unshare --uts sh -c 'hostname node'$i'; FDOCK_ROOT=/var/lib/fdsw'$i' exec "$@"' sh "$F" system service --socket /run/fdsw$i.sock 2>/dev/null &
+  nsenter --net=/run/netns/fdsw$i unshare --uts sh -c 'hostname node'$i'; FAST_DOCKER_ROOT=/var/lib/fdsw'$i' exec "$@"' sh "$F" system service --socket /run/fdsw$i.sock 2>/dev/null &
   for k in $(seq 1 100); do [ -S /run/fdsw$i.sock ] && break; sleep 0.05; done
 done
 check "docker cli join" "This node joined a swarm as a worker." "$(DOCKER_HOST=unix:///run/fdsw2.sock timeout 60 docker-cli swarm join --token "$WT" $NET.11:2377 2>&1)"
@@ -169,10 +169,10 @@ wait_for "node 2 exec $ce nslookup tasks.eweb 2>&1 | grep -c '^Address: 10\.'" "
 check "encrypted overlay reaches all nodes" "3" "$(for k in 1 2 3 4 5 6; do node 2 exec $ce wget -qO- -T 3 http://eweb/; done | grep '^enc ' | sort -u | wc -l)"
 check "ipsec SAs programmed" "rfc4106(gcm(aes))" "$(nsenter --net=/run/netns/fdsw2 ip xfrm state 2>&1)"
 check "ipsec carries vxlan" "yes" "$(nsenter --net=/run/netns/fdsw2 ip -s xfrm state | awk '/lifetime current/{getline; if ($1+0 > 0) n++} END{print (n>0?"yes":"no")}')"
-check "plain vxlan dropped on encrypted vni" "DROP" "$(nsenter --net=/run/netns/fdsw2 iptables -S FDOCK-SWARM-ENC 2>&1)"
+check "plain vxlan dropped on encrypted vni" "DROP" "$(nsenter --net=/run/netns/fdsw2 iptables -S FAST-DOCKER-SWARM-ENC 2>&1)"
 EVNI=$(node 1 network inspect -f '{{index .Options "com.docker.network.driver.overlay.vxlanid_list"}}' enet)
 MVNI=$(node 1 network inspect -f '{{index .Options "com.docker.network.driver.overlay.vxlanid_list"}}' mnet)
-marks=$(nsenter --net=/run/netns/fdsw2 iptables -t mangle -S FDOCK-SWARM-ENC-MARK 2>&1)
+marks=$(nsenter --net=/run/netns/fdsw2 iptables -t mangle -S FAST-DOCKER-SWARM-ENC-MARK 2>&1)
 check "only encrypted vni marked" "yes" "$([[ $marks == *"=$(printf '0x%x' $EVNI)\""* && $marks != *"=$(printf '0x%x' $MVNI)\""* ]] && echo yes || echo "$marks")"
 check "ipsec policy keyed by mark" "mark 0xd0c4e3" "$(nsenter --net=/run/netns/fdsw2 ip xfrm policy 2>&1)"
 spis() { nsenter --net=/run/netns/fdsw2 ip xfrm state | grep -o 'spi 0x[0-9a-f]*' | sort | tr '\n' ' '; }

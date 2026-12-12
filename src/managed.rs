@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub const MT_PLUGIN_CONFIG: &str = "application/vnd.docker.plugin.v1+json";
-pub const INTERNAL_LABEL: &str = "io.fdock.plugin";
+pub const INTERNAL_LABEL: &str = "io.fast-docker.plugin";
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(default)]
@@ -58,7 +58,7 @@ pub fn run_dir(id: &str) -> PathBuf {
     if crate::rootless::active() {
         crate::rootless::runtime_dir().join("plugins").join(id)
     } else {
-        PathBuf::from("/run/fdock/plugins").join(id)
+        PathBuf::from("/run/fast-docker/plugins").join(id)
     }
 }
 
@@ -448,7 +448,7 @@ pub fn enable(name: &str, timeout: Duration) -> Result<Plugin> {
     if let Ok(old) = Container::load(&cid) {
         let _ = crate::ops::remove(&old, true, false);
     }
-    let mut c = Container { id: cid, name: format!("fdock-plugin-{}", &p.id[..12]), created: util::now_nanos(), spec, ..Default::default() };
+    let mut c = Container { id: cid, name: format!("fast-docker-plugin-{}", &p.id[..12]), created: util::now_nanos(), spec, ..Default::default() };
     c.create()?;
     c.update_state(|s| s.status = "created".into())?;
     crate::ops::start_detached(&c)?;
@@ -574,19 +574,19 @@ pub fn push(name: &str, out: &mut dyn Write) -> Result<()> {
 mod tests {
     use super::*;
 
-    // Keep FDOCK_ROOT fixed for the lifetime of each process, including the
+    // Keep FAST_DOCKER_ROOT fixed for the lifetime of each process, including the
     // other tests that may run concurrently in the parent test binary.
     fn isolated_store(test: &str, body: impl FnOnce()) {
-        if std::env::var("FDOCK_MANAGED_STORE_TEST").as_deref() == Ok(test) {
+        if std::env::var("FAST_DOCKER_MANAGED_STORE_TEST").as_deref() == Ok(test) {
             body();
             return;
         }
-        let root = std::env::temp_dir().join(format!("fdock-managed-store-{}", util::random_id()));
+        let root = std::env::temp_dir().join(format!("fast-docker-managed-store-{}", util::random_id()));
         fs::create_dir_all(&root).unwrap();
         let result = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", test, "--nocapture"])
-            .env("FDOCK_MANAGED_STORE_TEST", test)
-            .env("FDOCK_ROOT", &root)
+            .env("FAST_DOCKER_MANAGED_STORE_TEST", test)
+            .env("FAST_DOCKER_ROOT", &root)
             .output().unwrap();
         fs::remove_dir_all(&root).unwrap();
         assert!(result.status.success(), "child case failed: {}\n{}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
@@ -595,7 +595,7 @@ mod tests {
     fn fixture() -> (Plugin, Container) {
         let p = Plugin { id: format!("{:064x}", 7), name: "store-plugin:latest".into(), enabled: true, ..Default::default() };
         p.save().unwrap();
-        let mut c = Container { id: p.container_id(), name: "fdock-plugin-store".into(), created: 1, ..Default::default() };
+        let mut c = Container { id: p.container_id(), name: "fast-docker-plugin-store".into(), created: 1, ..Default::default() };
         c.create().unwrap();
         c.update_state(|s| s.status = "created".into()).unwrap();
         for (base, payload) in [(dir(&p.id), b"plugin data".as_slice()), (c.dir(), b"container data".as_slice())] {

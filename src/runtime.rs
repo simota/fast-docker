@@ -787,7 +787,7 @@ pub fn launch(c: &mut Container) -> Result<Launched> {
         if !vendor_spec {
             bail!("failed to discover GPU vendor from CDI: no known GPU vendor found");
         }
-        bail!("CDI device injection is not supported by fdock");
+        bail!("CDI device injection is not supported by fast-docker");
     }
     write_etc_files(c, &c.state.endpoints)?;
     let cg = if crate::rootless::active() {

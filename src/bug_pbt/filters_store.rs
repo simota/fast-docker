@@ -1,7 +1,7 @@
 //! Store-level properties for past filter/prune bugs (A-06, A-08, A-23, A-46,
-//! C-25, D-20): real stores under a private FDOCK_ROOT and the real Engine API
+//! C-25, D-20): real stores under a private FAST_DOCKER_ROOT and the real Engine API
 //! routes, driven in-process through `api::connect_in_process`. Each test runs
-//! its cases in one child process of the test binary (FDOCK_ROOT is per
+//! its cases in one child process of the test binary (FAST_DOCKER_ROOT is per
 //! process; tests run in parallel), wiping the store between cases.
 
 use super::model;
@@ -16,18 +16,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 
 /// `ops::tests::isolated_store_case`: runs `body` in a child of the test
-/// binary with its own FDOCK_ROOT.
+/// binary with its own FAST_DOCKER_ROOT.
 fn isolated_store_case(test: &str, body: impl FnOnce()) {
-    if std::env::var("FDOCK_G1_STORE_TEST").as_deref() == Ok(test) {
+    if std::env::var("FAST_DOCKER_G1_STORE_TEST").as_deref() == Ok(test) {
         body();
         return;
     }
-    let root = std::env::temp_dir().join(format!("fdock-g1-store-{}", util::random_id()));
+    let root = std::env::temp_dir().join(format!("fast-docker-g1-store-{}", util::random_id()));
     std::fs::create_dir_all(&root).unwrap();
     let result = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", test, "--nocapture", "--test-threads=1"])
-        .env("FDOCK_G1_STORE_TEST", test)
-        .env("FDOCK_ROOT", &root)
+        .env("FAST_DOCKER_G1_STORE_TEST", test)
+        .env("FAST_DOCKER_ROOT", &root)
         .output()
         .unwrap();
     let _ = std::fs::remove_dir_all(&root);
@@ -374,7 +374,7 @@ fn a23_prop_image_list_narrows_repo_tags_to_the_reference() {
 
 // ---------------------------------------------------------------- D-14
 
-/// D-14: `fdock images --filter` applies every image filter key (label,
+/// D-14: `fast-docker images --filter` applies every image filter key (label,
 /// before, since, until, dangling, reference) like `GET /images/json`, and a
 /// `reference` filter also hides the tag rows that do not match.
 #[test]
@@ -440,7 +440,7 @@ fn d14_prop_cli_image_rows_follow_filters() {
     });
 }
 
-/// D-14: `fdock images --filter reference=alpine` lists only alpine rows.
+/// D-14: `fast-docker images --filter reference=alpine` lists only alpine rows.
 #[test]
 fn d14_example_images_reference() {
     isolated_store_case_wiped("filters::bug_pbt::store::d14_example_images_reference", || {

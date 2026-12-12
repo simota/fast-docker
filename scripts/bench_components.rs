@@ -6,11 +6,11 @@
 //! Timed loops sample output length/first/last bytes, not full output equality.
 
 pub mod format {
-    include!(concat!(env!("FDOCK_BENCH_SOURCE"), "/src/format.rs"));
+    include!(concat!(env!("FAST_DOCKER_BENCH_SOURCE"), "/src/format.rs"));
 }
 
 pub mod vmproto {
-    include!(concat!(env!("FDOCK_BENCH_SOURCE"), "/src/vmproto.rs"));
+    include!(concat!(env!("FAST_DOCKER_BENCH_SOURCE"), "/src/vmproto.rs"));
 }
 
 use serde_json::{json, Map, Value};

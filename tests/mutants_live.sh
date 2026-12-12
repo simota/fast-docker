@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."
 REPO=$PWD
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
-export CARGO_TARGET_DIR="${FDOCK_MUTATION_TARGET_DIR:-$REPO/target/mutants}"
+export CARGO_TARGET_DIR="${FAST_DOCKER_MUTATION_TARGET_DIR:-$REPO/target/mutants}"
 
 mutate() { # name, old, new
   python3 - "$WORK/src/container.rs" "$2" "$3" <<'PY'

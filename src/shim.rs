@@ -60,7 +60,7 @@ pub fn attach_socket_path(c: &Container) -> std::path::PathBuf {
 pub fn spawn(id: &str, attach: Option<AttachIo>, wait_clients: usize, restore: Option<&std::path::Path>) -> Result<Handle> {
     let exe = std::fs::read_link("/proc/self/exe")?;
     let args = [
-        "fdock-shim".to_string(),
+        "fast-docker-shim".to_string(),
         "__shim".to_string(),
         id.to_string(),
         match attach {

@@ -1,5 +1,5 @@
 {
-  "description": "fdock test volume plugin",
+  "description": "fast-docker test volume plugin",
   "documentation": "tests/plugin",
   "entrypoint": ["python3", "/volplugin.py", "/run/docker/plugins/vol.sock"],
   "env": [{"name": "VOL_ROOT", "description": "volume root", "settable": ["value"], "value": "/data/volumes"}],

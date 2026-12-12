@@ -54,7 +54,7 @@ fn derive(secret: &str, salt: &[u8], label: &[u8]) -> Result<LessSafeKey> {
 }
 
 pub fn seal(secret: &str, data: &[u8]) -> Result<Vec<u8>> {
-    let key = derive(secret, b"fdock-swarm-autolock", b"kek")?;
+    let key = derive(secret, b"fast-docker-swarm-autolock", b"kek")?;
     let mut n = [0u8; 12];
     SystemRandom::new().fill(&mut n).map_err(|_| anyhow!("randomness unavailable"))?;
     let mut buf = data.to_vec();
@@ -68,7 +68,7 @@ pub fn open(secret: &str, data: &[u8]) -> Option<Vec<u8>> {
     if data.len() < 12 {
         return None;
     }
-    let key = derive(secret, b"fdock-swarm-autolock", b"kek").ok()?;
+    let key = derive(secret, b"fast-docker-swarm-autolock", b"kek").ok()?;
     let nonce = Nonce::try_assume_unique_for_key(&data[..12]).ok()?;
     let mut buf = data[12..].to_vec();
     key.open_in_place(nonce, Aad::empty(), &mut buf).ok().map(|p| p.to_vec())

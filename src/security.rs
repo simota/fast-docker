@@ -434,7 +434,7 @@ mod tests {
 
     fn container_root(passwd: &[(&str, u32, u32)], getent: Getent) -> std::path::PathBuf {
         use std::os::unix::fs::{symlink, PermissionsExt};
-        let root = std::env::temp_dir().join(format!("fdock-owner-{}", util::random_id()));
+        let root = std::env::temp_dir().join(format!("fast-docker-owner-{}", util::random_id()));
         std::fs::create_dir_all(root.join("etc")).unwrap();
         std::fs::create_dir_all(root.join("bin")).unwrap();
         std::fs::create_dir_all(root.join("usr/bin")).unwrap();

@@ -34,7 +34,7 @@ from bench_logs import command_output, host_info, sha_file, trial_order
 
 
 TEST_NAME = "logs::tests::writer_benchmark"
-RESULT_MARKER = "FDOCK_WRITER_RESULT "
+RESULT_MARKER = "FAST_DOCKER_WRITER_RESULT "
 LINE_BYTES = 128
 CHUNK_BYTES = 64 * 1024
 TIME_PATTERN = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{9}Z\Z")
@@ -178,10 +178,10 @@ def run_writer(binary: Path, fixture_path: Path, fixture: dict[str, Any], trial_
     log_path = log_dir / "output.log"
     driver_log = trial_dir / "driver.log"
     env = dict(os.environ,
-               FDOCK_BENCH_WRITER_PATH=str(log_path),
-               FDOCK_BENCH_WRITER_ROWS=str(fixture["rows"]),
-               FDOCK_BENCH_WRITER_MAX_SIZE=str(max_size),
-               FDOCK_BENCH_WRITER_MAX_FILE=str(max_file))
+               FAST_DOCKER_BENCH_WRITER_PATH=str(log_path),
+               FAST_DOCKER_BENCH_WRITER_ROWS=str(fixture["rows"]),
+               FAST_DOCKER_BENCH_WRITER_MAX_SIZE=str(max_size),
+               FAST_DOCKER_BENCH_WRITER_MAX_FILE=str(max_file))
     command = [str(binary), "--exact", TEST_NAME, "--ignored", "--nocapture", "--test-threads=1"]
     # Warm the immutable input identically before each variant. Output files are
     # always new; there is no retained data from another trial.

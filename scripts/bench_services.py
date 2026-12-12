@@ -348,9 +348,9 @@ class Connection:
 def prepared_executable(binary: Path, root: Path):
     """Own one verified executable copy; cleanup also covers preparation errors."""
     started = time.perf_counter_ns()
-    directory = Path(tempfile.mkdtemp(prefix="fdock-executable-", dir=root.parent)).resolve()
+    directory = Path(tempfile.mkdtemp(prefix="fast-docker-executable-", dir=root.parent)).resolve()
     try:
-        destination = directory / "fdock-test"
+        destination = directory / "fast-docker-test"
         with binary.open("rb") as source, destination.open("xb") as output:
             for block in iter(lambda: source.read(64 * 1024), b""):
                 output.write(block)
@@ -421,8 +421,8 @@ class Server:
             # Preparation is parent-side work, outside startup and request measurements.
             started = time.perf_counter_ns()
             pairs = [socket.socketpair() for _ in range(clients + 1)]
-            env = dict(os.environ, FDOCK_ROOT=str(root), FDOCK_BENCH_FDS=",".join(str(child.fileno()) for _, child in pairs))
-            env.pop("FDOCK_BENCH_SOCKET", None)
+            env = dict(os.environ, FAST_DOCKER_ROOT=str(root), FAST_DOCKER_BENCH_FDS=",".join(str(child.fileno()) for _, child in pairs))
+            env.pop("FAST_DOCKER_BENCH_SOCKET", None)
             self.process = subprocess.Popen(
                 [str(self.executable_path), "--exact", TEST_NAME, "--ignored", "--nocapture", "--test-threads=1"],
                 env=env, pass_fds=tuple(child.fileno() for _, child in pairs),
@@ -847,7 +847,7 @@ def main() -> int:
     if parent is not None:
         parent.mkdir(parents=True, exist_ok=True)
         parent = parent.resolve()
-    work = Path(tempfile.mkdtemp(prefix="fdock-services-", dir=parent))
+    work = Path(tempfile.mkdtemp(prefix="fast-docker-services-", dir=parent))
     report: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION, "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "host": host_info(), "fixture_directory": str(work), "fixture_cleanup_requested": not args.keep_fixtures,

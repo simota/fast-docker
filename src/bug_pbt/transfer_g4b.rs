@@ -98,7 +98,7 @@ proptest! {
         dirs in proptest::collection::btree_set(empty_dir(), 0..3),
     ) {
         let (fset, dset) = tree(&files, &dirs);
-        let root = std::env::temp_dir().join(format!("fdock-g4b-a50-{}", util::random_id()));
+        let root = std::env::temp_dir().join(format!("fast-docker-g4b-a50-{}", util::random_id()));
         fs::create_dir_all(&root).unwrap();
         for d in &dset {
             fs::create_dir_all(root.join(d)).unwrap();
@@ -114,7 +114,7 @@ proptest! {
 
 #[test]
 fn a50_example_untouched_container_layer_is_empty() {
-    let root = std::env::temp_dir().join(format!("fdock-g4b-a50-{}", util::random_id()));
+    let root = std::env::temp_dir().join(format!("fast-docker-g4b-a50-{}", util::random_id()));
     for f in ["etc/hosts", "etc/hostname", "etc/resolv.conf", ".dockerenv"] {
         fs::create_dir_all(root.join(f).parent().unwrap()).unwrap();
         fs::write(root.join(f), b"").unwrap();
@@ -129,7 +129,7 @@ fn a50_example_untouched_container_layer_is_empty() {
 
 #[test]
 fn b15_example_dockerenv_not_committed() {
-    let root = std::env::temp_dir().join(format!("fdock-g4b-b15-{}", util::random_id()));
+    let root = std::env::temp_dir().join(format!("fast-docker-g4b-b15-{}", util::random_id()));
     fs::create_dir_all(&root).unwrap();
     fs::write(root.join(".dockerenv"), b"").unwrap();
     fs::write(root.join("app"), b"x").unwrap();

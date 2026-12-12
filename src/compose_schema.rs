@@ -14,17 +14,17 @@ use std::sync::OnceLock;
 
 const SCHEMA: &str = include_str!("compose-spec.json");
 
-/// fdock's own `develop.watch` rule properties, which compose-spec.json
+/// fast-docker's own `develop.watch` rule properties, which compose-spec.json
 /// does not declare.
-pub const FDOCK_WATCH_EXTENSIONS: [&str; 2] = ["initial_sync", "include"];
+pub const FAST_DOCKER_WATCH_EXTENSIONS: [&str; 2] = ["initial_sync", "include"];
 
 fn schema() -> &'static Value {
     static S: OnceLock<Value> = OnceLock::new();
     S.get_or_init(|| {
         let mut s: Value = serde_json::from_str(SCHEMA).expect("vendored compose-spec.json parses");
         let props = &mut s["definitions"]["development"]["properties"]["watch"]["items"]["properties"];
-        props[FDOCK_WATCH_EXTENSIONS[0]] = json!({"type": ["boolean", "string"]});
-        props[FDOCK_WATCH_EXTENSIONS[1]] = json!({"type": ["string", "array"], "items": {"type": "string"}});
+        props[FAST_DOCKER_WATCH_EXTENSIONS[0]] = json!({"type": ["boolean", "string"]});
+        props[FAST_DOCKER_WATCH_EXTENSIONS[1]] = json!({"type": ["string", "array"], "items": {"type": "string"}});
         s
     })
 }
@@ -318,7 +318,7 @@ mod tests {
     }
 
     #[test]
-    fn valid_projects_and_fdock_watch_extensions_pass() {
+    fn valid_projects_and_fast_docker_watch_extensions_pass() {
         validate(&json!({"name": "p", "x-a": 1, "services": {"a": {"image": "x", "ports": [80, "81:81", {"target": 82}], "environment": {"A": 5, "B": null}, "develop": {"watch": [{"path": "./s", "action": "sync", "target": "/s", "initial_sync": true, "include": ["*.go"]}]}}}})).unwrap();
     }
 }

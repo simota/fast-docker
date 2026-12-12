@@ -42,5 +42,5 @@
    "note": "pre-fix reported minimum"
   }
  ],
- "note": "FAILS AT HEAD (ignored example api::a02_example_cli_version_minimum_matches_api): `fdock version` still prints '(minimum version 1.24)' while the API reports and enforces 1.40."
+ "note": "FAILS AT HEAD (ignored example api::a02_example_cli_version_minimum_matches_api): `fast-docker version` still prints '(minimum version 1.24)' while the API reports and enforces 1.40."
 }

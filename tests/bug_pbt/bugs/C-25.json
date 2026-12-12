@@ -27,5 +27,5 @@
    ]
   }
  ],
- "note": "Unknown type strings are not generated: moby answers 400, fdock returns no section (not part of this fix)"
+ "note": "Unknown type strings are not generated: moby answers 400, fast-docker returns no section (not part of this fix)"
 }

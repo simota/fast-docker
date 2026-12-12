@@ -136,7 +136,7 @@ fn run_detached(s: &Sys, name: &str, extra: &[&str], cmd: &[&str]) -> String {
     a.extend_from_slice(extra);
     a.push(common::IMAGE);
     a.extend_from_slice(cmd);
-    let o = s.fdock(&a);
+    let o = s.fast_docker(&a);
     assert!(o.ok(), "{:?}", o);
     o.stdout.trim().to_string()
 }
@@ -158,11 +158,11 @@ fn uniq(base: &str) -> String {
 /// Fails at HEAD: cmd_version prints "(minimum version 1.24)" while GET
 /// /version reports and the server enforces MinAPIVersion 1.40.
 #[test]
-#[ignore = "fails at HEAD: `fdock version` prints minimum version 1.24, the API enforces 1.40"]
+#[ignore = "fails at HEAD: `fast-docker version` prints minimum version 1.24, the API enforces 1.40"]
 fn a02_example_cli_version_minimum_matches_api() {
     let mut s = Sys::new();
     let min = call(&mut s, "GET", "/version", b"").json()["MinAPIVersion"].as_str().unwrap().to_string();
-    let text = s.fdock(&["version"]).stdout;
+    let text = s.fast_docker(&["version"]).stdout;
     assert!(text.contains(&format!("(minimum version {})", min)), "{}", text);
 }
 
@@ -261,25 +261,25 @@ fn a15_prop_top_answers_only_running_containers() {
     check(6, prop::collection::vec(op, 1..6), |ops| {
         let mut s = s.borrow_mut();
         let name = uniq("a15-");
-        let o = s.fdock(&["create", "--network", "none", "--name", &name, common::IMAGE, "sleep", "1000"]);
+        let o = s.fast_docker(&["create", "--network", "none", "--name", &name, common::IMAGE, "sleep", "1000"]);
         prop_assert!(o.ok(), "{:?}", o);
         let mut running = false;
         for op in ops.iter().chain(std::iter::once(&"top")) {
             match *op {
                 "start" => {
-                    prop_assert!(s.fdock(&["start", &name]).ok());
+                    prop_assert!(s.fast_docker(&["start", &name]).ok());
                     running = true;
                 }
                 "stop" => {
-                    prop_assert!(s.fdock(&["stop", "-t", "0", &name]).ok());
+                    prop_assert!(s.fast_docker(&["stop", "-t", "0", &name]).ok());
                     running = false;
                 }
                 "kill" if running => {
-                    prop_assert!(s.fdock(&["kill", &name]).ok());
+                    prop_assert!(s.fast_docker(&["kill", &name]).ok());
                     running = false;
                 }
                 "restart" => {
-                    prop_assert!(s.fdock(&["restart", "-t", "0", &name]).ok());
+                    prop_assert!(s.fast_docker(&["restart", "-t", "0", &name]).ok());
                     running = true;
                 }
                 _ => {}
@@ -293,7 +293,7 @@ fn a15_prop_top_answers_only_running_containers() {
                 prop_assert!(r.message().contains("is not running"), "{}", r.message());
             }
         }
-        let _ = s.fdock(&["rm", "-f", &name]);
+        let _ = s.fast_docker(&["rm", "-f", &name]);
         Ok(())
     });
 }
@@ -303,7 +303,7 @@ fn a15_prop_top_answers_only_running_containers() {
 #[ignore = "system: needs root and cgroup2 (scripts/bug_pbt_system.sh)"]
 fn a15_example_top_of_created_container() {
     let mut s = Sys::new();
-    assert!(s.fdock(&["create", "--network", "none", "--name", "c", common::IMAGE, "true"]).ok());
+    assert!(s.fast_docker(&["create", "--network", "none", "--name", "c", common::IMAGE, "true"]).ok());
     assert_eq!(call(&mut s, "GET", "/containers/c/top", b"").status, 409);
 }
 
@@ -402,7 +402,7 @@ fn a17_put_archive_destination_kinds(states: Vec<bool>, cases: u32) {
     let s = RefCell::new(Sys::new());
     {
         let s = s.borrow();
-        assert!(s.fdock(&["create", "--network", "none", "--name", "a17-created", common::IMAGE, "sleep", "1000"]).ok());
+        assert!(s.fast_docker(&["create", "--network", "none", "--name", "a17-created", common::IMAGE, "sleep", "1000"]).ok());
         run_detached(&s, "a17-running", &[], &["sleep", "1000"]);
     }
     let dest = prop_oneof![
@@ -483,7 +483,7 @@ fn a18_prop_archive_describes_the_symlink_not_its_target() {
         for (i, t) in targets.iter().enumerate() {
             script.push_str(&format!(" && ln -s {} /data/l{}", t, i));
         }
-        let o = s.fdock(&["run", "--network", "none", "--name", &name, common::IMAGE, "sh", "-c", &script]);
+        let o = s.fast_docker(&["run", "--network", "none", "--name", &name, common::IMAGE, "sh", "-c", &script]);
         prop_assert!(o.ok(), "{:?}", o);
         let m = if head { "HEAD" } else { "GET" };
         for (i, t) in targets.iter().enumerate() {
@@ -537,11 +537,11 @@ fn a19_prop_exec_refused_while_paused() {
         for op in ops.iter().chain(["api", "cli"].iter()) {
             match *op {
                 "pause" if !paused => {
-                    prop_assert!(s.fdock(&["pause", &name]).ok());
+                    prop_assert!(s.fast_docker(&["pause", &name]).ok());
                     paused = true;
                 }
                 "unpause" if paused => {
-                    prop_assert!(s.fdock(&["unpause", &name]).ok());
+                    prop_assert!(s.fast_docker(&["unpause", &name]).ok());
                     paused = false;
                 }
                 "api" => {
@@ -553,7 +553,7 @@ fn a19_prop_exec_refused_while_paused() {
                     }
                 }
                 "cli" => {
-                    let o = s.fdock(&["exec", &name, "true"]);
+                    let o = s.fast_docker(&["exec", &name, "true"]);
                     if paused {
                         prop_assert!(!o.ok() && o.stderr.contains(&want), "{:?}", o);
                     } else {
@@ -564,9 +564,9 @@ fn a19_prop_exec_refused_while_paused() {
             }
         }
         if paused {
-            let _ = s.fdock(&["unpause", &name]);
+            let _ = s.fast_docker(&["unpause", &name]);
         }
-        let _ = s.fdock(&["rm", "-f", &name]);
+        let _ = s.fast_docker(&["rm", "-f", &name]);
         Ok(())
     });
 }
@@ -636,7 +636,7 @@ fn a21_prop_failed_exec_start_streams_error_and_records_exit_code() {
 }
 
 /// A-22: the exec failure text is runc's, with no ": unknown" suffix, both in
-/// the API stream and from `fdock exec` (which exits with the same code).
+/// the API stream and from `fast-docker exec` (which exits with the same code).
 #[test]
 #[ignore = "system: needs root and cgroup2 (scripts/bug_pbt_system.sh)"]
 fn a22_prop_exec_failure_text_ends_with_the_cause() {
@@ -645,7 +645,7 @@ fn a22_prop_exec_failure_text_ends_with_the_cause() {
     check(10, (failing_cmd(), any::<bool>()), |((cmd, code, cause), tty)| {
         let mut s = s.borrow_mut();
         let want = format!("{}{}", OCI, cause);
-        let o = s.fdock(&["exec", "a22", &cmd]);
+        let o = s.fast_docker(&["exec", "a22", &cmd]);
         prop_assert_eq!(o.code as i64, code);
         prop_assert_eq!(o.stderr.trim_end(), want.as_str());
         let r = call(&mut s, "POST", "/containers/a22/exec", json!({"Cmd": [cmd], "Tty": tty, "AttachStdout": true, "AttachStderr": true}).to_string().as_bytes());
@@ -687,13 +687,13 @@ fn a42_prop_port_bind_failure_message() {
             (l.local_addr().unwrap().port(), Some(l), None)
         };
         let spec = format!("{}{}:80{}", if loopback { "127.0.0.1:" } else { "" }, port, if udp { "/udp" } else { "" });
-        let o = s.fdock(&["create", "--name", &name, "-p", &spec, common::IMAGE, "sleep", "1000"]);
+        let o = s.fast_docker(&["create", "--name", &name, "-p", &spec, common::IMAGE, "sleep", "1000"]);
         prop_assert!(o.ok(), "{:?}", o);
         let r = call(&mut s, "POST", &format!("/containers/{}/start", name), b"");
         let addr = format!("{}:{}", ip, port);
         prop_assert!(r.status >= 400, "{}", r.status);
         prop_assert!(bind_failure_endpoint(&r.message(), &name, &addr).is_some(), "{:?}", r.message());
-        let _ = s.fdock(&["rm", "-f", &name]);
+        let _ = s.fast_docker(&["rm", "-f", &name]);
         Ok(())
     });
 }
@@ -709,7 +709,7 @@ fn a42_prop_failure_names_the_real_endpoint_id() {
     let mut s = Sys::new();
     let l = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
     let port = l.local_addr().unwrap().port();
-    assert!(s.fdock(&["create", "--name", "a42", "-p", &format!("{}:80", port), common::IMAGE, "sleep", "1000"]).ok());
+    assert!(s.fast_docker(&["create", "--name", "a42", "-p", &format!("{}:80", port), common::IMAGE, "sleep", "1000"]).ok());
     let r = call(&mut s, "POST", "/containers/a42/start", b"");
     let eid = bind_failure_endpoint(&r.message(), "a42", &format!("0.0.0.0:{}", port)).expect("message format");
     drop(l);
@@ -732,25 +732,25 @@ fn a43_prop_network_rm_names_an_active_endpoint() {
     check(4, ("[a-z][a-z0-9]{2,6}", prop::collection::vec(cname(), 1..3)), |(net, bases)| {
         let mut s = s.borrow_mut();
         let net = uniq(&format!("{}-", net));
-        let o = s.fdock(&["network", "create", &net]);
+        let o = s.fast_docker(&["network", "create", &net]);
         prop_assert!(o.ok(), "{:?}", o);
         let mut active = Vec::new();
         for b in &bases {
             let name = uniq(b);
-            let o = s.fdock(&["run", "-d", "--network", &net, "--name", &name, common::IMAGE, "sleep", "1000"]);
+            let o = s.fast_docker(&["run", "-d", "--network", &net, "--name", &name, common::IMAGE, "sleep", "1000"]);
             prop_assert!(o.ok(), "{:?}", o);
             active.push(format!("(name:\"{}\" id:\"{}\")", name, &o.stdout.trim()[..12]));
         }
         let head = format!("error while removing network: network {} has active endpoints ", net);
-        let o = s.fdock(&["network", "rm", &net]);
+        let o = s.fast_docker(&["network", "rm", &net]);
         prop_assert!(!o.ok());
         prop_assert!(active.iter().any(|a| o.stderr.contains(&format!("{}{}", head, a))), "{:?} not naming any of {:?}", o, active);
         let r = call(&mut s, "DELETE", &format!("/networks/{}", net), b"");
         prop_assert!(active.iter().any(|a| r.message() == format!("{}{}", head, a)), "{:?}", r.message());
         for b in s.ids() {
-            let _ = s.fdock(&["rm", "-f", &b]);
+            let _ = s.fast_docker(&["rm", "-f", &b]);
         }
-        let _ = s.fdock(&["network", "rm", &net]);
+        let _ = s.fast_docker(&["network", "rm", &net]);
         Ok(())
     });
 }
@@ -777,7 +777,7 @@ fn b13_prop_missing_device_error_names_the_host_path() {
                 spec.push_str(&format!(":{}", p));
             }
         }
-        let o = s.fdock(&["run", "--rm", "--network", "none", "--device", &spec, common::IMAGE, "true"]);
+        let o = s.fast_docker(&["run", "--rm", "--network", "none", "--device", &spec, common::IMAGE, "true"]);
         if exists {
             prop_assert!(o.ok(), "{} {:?}", spec, o);
         } else {
@@ -792,9 +792,9 @@ fn b13_prop_missing_device_error_names_the_host_path() {
 // ---------------------------------------------------------------- D-27
 
 /// D-27: `run`/`create` frame errors like docker 29: a flag error found by
-/// the client prints "fdock: <msg>" plus that subcommand's --help hint and
+/// the client prints "fast-docker: <msg>" plus that subcommand's --help hint and
 /// exits 125; a daemon error prints "Error response from daemon: <msg>" —
-/// for `run` prefixed with "fdock: ", with the `run` hint and exit 125, for
+/// for `run` prefixed with "fast-docker: ", with the `run` hint and exit 125, for
 /// `create` plainly with exit 1.
 #[test]
 #[ignore = "system: needs root and cgroup2 (scripts/bug_pbt_system.sh)"]
@@ -811,12 +811,12 @@ fn d27_prop_run_and_create_frame_errors_like_docker() {
         let mut a: Vec<&str> = vec![sub, "--network", "none"];
         a.extend(flags.iter().map(|x| x.as_str()));
         a.extend([image.as_str(), "true"]);
-        let o = s.fdock(&a);
-        let hint = |sub: &str| format!("\nRun 'fdock {} --help' for more information\n", sub);
+        let o = s.fast_docker(&a);
+        let hint = |sub: &str| format!("\nRun 'fast-docker {} --help' for more information\n", sub);
         let (stderr, code) = if client {
-            (format!("fdock: {}\n{}", msg, hint(sub)), 125)
+            (format!("fast-docker: {}\n{}", msg, hint(sub)), 125)
         } else if run {
-            (format!("fdock: Error response from daemon: {}\n{}", msg, hint("run")), 125)
+            (format!("fast-docker: Error response from daemon: {}\n{}", msg, hint("run")), 125)
         } else {
             (format!("Error response from daemon: {}\n", msg), 1)
         };
@@ -830,6 +830,6 @@ fn d27_prop_run_and_create_frame_errors_like_docker() {
 #[ignore = "system: needs root and cgroup2 (scripts/bug_pbt_system.sh)"]
 fn d27_example_create_missing_image() {
     let s = Sys::new();
-    let o = s.fdock(&["create", "--pull", "never", "nosuch"]);
+    let o = s.fast_docker(&["create", "--pull", "never", "nosuch"]);
     assert_eq!((o.code, o.stderr.as_str()), (1, "Error response from daemon: No such image: nosuch:latest\n"));
 }

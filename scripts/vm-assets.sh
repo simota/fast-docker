@@ -69,7 +69,7 @@ done <"$work/module-list" | grep . | sort -u | while read -r m; do
 	cp "$src/$m" "$dst/$m"
 done
 
-install -m 0755 "$guest" "$work/root/usr/bin/fdock"
-ln -sf /usr/bin/fdock "$work/root/init"
+install -m 0755 "$guest" "$work/root/usr/bin/fast-docker"
+ln -sf /usr/bin/fast-docker "$work/root/init"
 (cd "$work/root" && find . | cpio -o -H newc -R 0:0 2>/dev/null) | gzip -9 >"$out/initrd.gz"
 rm -rf "$work"

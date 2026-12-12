@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const FDOCK: &str = "/usr/bin/fdock";
+const FAST_DOCKER: &str = "/usr/bin/fast-docker";
 const PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 const DATA_DISK: &str = "/dev/vda";
 const API_SOCKET: &str = "/var/run/docker.sock";
@@ -36,7 +36,7 @@ pub fn init_main() -> i32 {
     match boot() {
         Ok(dhcp) => supervise(dhcp),
         Err(e) => {
-            eprintln!("fdock init: {:#}", e);
+            eprintln!("fast-docker init: {:#}", e);
             power_off()
         }
     }
@@ -51,11 +51,11 @@ struct BootParams {
 fn boot_params(cmdline: &str) -> BootParams {
     let mut p = BootParams { home: None, time: None, dns: Vec::new() };
     for word in cmdline.split_whitespace() {
-        if let Some(v) = word.strip_prefix("fdock.home=") {
+        if let Some(v) = word.strip_prefix("fast-docker.home=") {
             p.home = Some(v.to_string());
-        } else if let Some(v) = word.strip_prefix("fdock.time=") {
+        } else if let Some(v) = word.strip_prefix("fast-docker.time=") {
             p.time = v.parse().ok();
-        } else if let Some(v) = word.strip_prefix("fdock.dns=") {
+        } else if let Some(v) = word.strip_prefix("fast-docker.dns=") {
             p.dns = v.split(',').filter(|s| !s.is_empty()).map(String::from).collect();
         }
     }
@@ -101,7 +101,7 @@ fn boot() -> Result<Child> {
         let tv = libc::timeval { tv_sec: t, tv_usec: 0 };
         unsafe { libc::settimeofday(&tv, std::ptr::null()) };
     }
-    let name = b"fdock";
+    let name = b"fast-docker";
     unsafe { libc::sethostname(name.as_ptr() as *const libc::c_char, name.len()) };
     for m in MODULES {
         run("/sbin/modprobe", &[m])?;
@@ -124,7 +124,7 @@ fn boot() -> Result<Child> {
     if !has_ext4(DATA_DISK)? {
         run("/sbin/mkfs.ext4", &["-q", "-F", DATA_DISK])?;
     }
-    mount(DATA_DISK, "/var/lib/fdock", "ext4", 0, "")?;
+    mount(DATA_DISK, "/var/lib/fast-docker", "ext4", 0, "")?;
     if let Some(home) = params.home {
         mount("home", &home, "virtiofs", 0, "")?;
     }
@@ -158,7 +158,7 @@ fn spawn(program: &str, args: &[&str]) -> Option<Child> {
     match cmd.spawn() {
         Ok(c) => Some(c),
         Err(e) => {
-            eprintln!("fdock init: start {} {}: {}", program, args.join(" "), e);
+            eprintln!("fast-docker init: start {} {}: {}", program, args.join(" "), e);
             None
         }
     }
@@ -174,8 +174,8 @@ fn supervise(dhcp: Child) -> i32 {
     }
     let mut services = [
         Service { program: "/sbin/udhcpc", args: DHCP, child: Some(dhcp) },
-        Service { program: FDOCK, args: &["system", "service", "--socket", API_SOCKET], child: None },
-        Service { program: FDOCK, args: &["__vmagent"], child: None },
+        Service { program: FAST_DOCKER, args: &["system", "service", "--socket", API_SOCKET], child: None },
+        Service { program: FAST_DOCKER, args: &["__vmagent"], child: None },
     ];
     for s in services.iter_mut().filter(|s| s.child.is_none()) {
         s.child = spawn(s.program, s.args);
@@ -194,7 +194,7 @@ fn supervise(dhcp: Child) -> i32 {
             }
             for s in services.iter_mut() {
                 if s.child.as_ref().map(|c| c.id() as i32) == Some(pid) {
-                    eprintln!("fdock init: {} {} exited with status {}, restarting", s.program, s.args.join(" "), status);
+                    eprintln!("fast-docker init: {} {} exited with status {}, restarting", s.program, s.args.join(" "), status);
                     s.child = spawn(s.program, s.args);
                 }
             }
@@ -217,7 +217,7 @@ fn power_off() -> i32 {
     unsafe {
         libc::kill(-1, libc::SIGKILL);
         libc::sync();
-        let target = std::ffi::CString::new("/var/lib/fdock").unwrap();
+        let target = std::ffi::CString::new("/var/lib/fast-docker").unwrap();
         libc::umount2(target.as_ptr(), libc::MNT_DETACH);
         libc::sync();
         libc::reboot(libc::RB_POWER_OFF);
@@ -238,7 +238,7 @@ pub fn agent_main() -> i32 {
         let fd = match vsock_listen(port) {
             Ok(fd) => fd,
             Err(e) => {
-                eprintln!("fdock agent: {:#}", e);
+                eprintln!("fast-docker agent: {:#}", e);
                 return 1;
             }
         };
@@ -250,7 +250,7 @@ pub fn agent_main() -> i32 {
             let stream = unsafe { UnixStream::from_raw_fd(conn) };
             std::thread::spawn(move || {
                 if let Err(e) = handler(stream) {
-                    eprintln!("fdock agent: port {}: {:#}", port, e);
+                    eprintln!("fast-docker agent: port {}: {:#}", port, e);
                 }
             });
         }));
@@ -336,7 +336,7 @@ fn serve_exec(mut conn: UnixStream) -> Result<()> {
         unsafe { libc::kill(1, libc::SIGTERM) };
         return Ok(());
     }
-    let mut cmd = Command::new(FDOCK);
+    let mut cmd = Command::new(FAST_DOCKER);
     cmd.args(&req.args);
     for kv in &req.env {
         if let Some((k, v)) = kv.split_once('=') {
@@ -372,7 +372,7 @@ fn pump_output(mut from: impl Read, out: Arc<Mutex<UnixStream>>, wrap: fn(Vec<u8
 }
 
 fn exec_pipes(mut cmd: Command, mut conn: UnixStream, out: Arc<Mutex<UnixStream>>) -> Result<i32> {
-    let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().context("spawn fdock")?;
+    let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().context("spawn fast-docker")?;
     let pid = child.id() as i32;
     let mut stdin = child.stdin.take();
     let stdout = child.stdout.take().unwrap();
@@ -422,7 +422,7 @@ fn exec_tty(mut cmd: Command, req: &ExecRequest, mut conn: UnixStream, out: Arc<
     }
     let spawned = cmd.spawn();
     unsafe { libc::close(slave) };
-    let mut child = spawned.context("spawn fdock")?;
+    let mut child = spawned.context("spawn fast-docker")?;
     let pid = child.id() as i32;
     let reader = unsafe { libc::dup(master) };
     let exited = Arc::new(AtomicBool::new(false));
@@ -483,7 +483,7 @@ mod tests {
 
     #[test]
     fn boot_params_read_home_and_time() {
-        let p = boot_params("console=hvc0 fdock.home=/Users/me fdock.time=1765000000 fdock.dns=1.1.1.1,9.9.9.9 quiet");
+        let p = boot_params("console=hvc0 fast-docker.home=/Users/me fast-docker.time=1765000000 fast-docker.dns=1.1.1.1,9.9.9.9 quiet");
         assert_eq!(p.home.as_deref(), Some("/Users/me"));
         assert_eq!(p.time, Some(1765000000));
         assert_eq!(p.dns, vec!["1.1.1.1", "9.9.9.9"]);

@@ -4,8 +4,8 @@
     "94aded9"
   ],
   "source": "commit message ('dropped --oom-kill-disable'); git show 94aded9",
-  "title": "fdock run --oom-kill-disable was parsed and dropped (no warning, inspect null)",
-  "contract": "CLI/API agreement: for any flag set, the request, the warnings and the acceptance of `fdock run` equal the API's for the docker CLI's body",
+  "title": "fast-docker run --oom-kill-disable was parsed and dropped (no warning, inspect null)",
+  "contract": "CLI/API agreement: for any flag set, the request, the warnings and the acceptance of `fast-docker run` equal the API's for the docker CLI's body",
   "status": "pbt",
   "tests": [
     "cli::bug_pbt::d30_prop_oom_kill_disable_like_the_api",

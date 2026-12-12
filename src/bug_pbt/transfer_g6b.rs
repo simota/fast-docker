@@ -2,9 +2,9 @@
 //! (tests/bug_pbt/bugs/{A-52,B-02,B-33,B-34,C-02,C-22,C-23,F-52}.json).
 //! Inputs are generated images, Docker 29 style archives and registries
 //! (`support`); expected values come from those generated inputs or from
-//! independent models (path resolution, tag merging), never from fdock's own
+//! independent models (path resolution, tag merging), never from fast-docker's own
 //! transfer helpers. Store-backed cases run in a child process with a private
-//! FDOCK_ROOT (`support::isolated`).
+//! FAST_DOCKER_ROOT (`support::isolated`).
 
 #[path = "transfer_g6b_support.rs"]
 pub(crate) mod support;
@@ -129,7 +129,7 @@ fn a52_example_two_tags_of_one_image() {
 
 /// B-02: `docker save` writes the stored layer blobs as they are: every layer
 /// an archive manifest lists is the compressed blob the registry served
-/// (pulled images) or the blob fdock stored (imported layers), byte for byte,
+/// (pulled images) or the blob fast-docker stored (imported layers), byte for byte,
 /// under its own digest.
 #[test]
 fn b02_prop_save_writes_stored_compressed_layer_blobs() {
@@ -278,7 +278,7 @@ fn b33_prop_pull_then_push_and_save_keep_original_manifest_bytes() {
 /// empty store, a push still sends the registry's original bytes.
 ///
 /// Fails at HEAD: `load` unpacks the layers listed in manifest.json through
-/// a decompressing reader and stores them as fdock's own gzip, so the
+/// a decompressing reader and stores them as fast-docker's own gzip, so the
 /// original compressed layer blobs are lost and `original_manifest` no
 /// longer validates; push then regenerates the manifest. Counterexample: an
 /// OCI index [amd64 manifest with one zstd layer, its attestation]: pushed

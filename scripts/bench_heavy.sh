@@ -1,5 +1,5 @@
 #!/bin/sh
-CLI=${1:-fdock}
+CLI=${1:-fast-docker}
 IMAGE=${IMAGE:-python:3.12-slim}
 
 now_ms() { echo $(( $(date +%s%N) / 1000000 )); }

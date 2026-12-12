@@ -1,4 +1,4 @@
-# fdock
+# fast-docker
 
 Daemonless, Docker-compatible container engine.
 
@@ -17,26 +17,26 @@ Daemonless, Docker-compatible container engine.
 
 - Build (Linux, privileged dev container): `scripts/dev.sh cargo build --release`
 - Install (Linux): `make install` (`PREFIX`, default `/usr/local`; `DESTDIR` for staging), `make uninstall`
-- Install (macOS, Apple Silicon; needs `zig` and `rustup target add aarch64-unknown-linux-musl`): `make install`; then `fdock machine start|stop|status|rm` (`--cpus`, `--memory` MiB), Docker API at `unix://$HOME/.fdock/docker.sock`
-- Docker Engine API socket: `fdock system service --socket /var/run/fdock.sock`, then `DOCKER_HOST=unix:///var/run/fdock.sock docker ...`
+- Install (macOS, Apple Silicon; needs `zig` and `rustup target add aarch64-unknown-linux-musl`): `make install`; then `fast-docker machine start|stop|status|rm` (`--cpus`, `--memory` MiB), Docker API at `unix://$HOME/.fast-docker/docker.sock`
+- Docker Engine API socket: `fast-docker system service --socket /var/run/fast-docker.sock`, then `DOCKER_HOST=unix:///var/run/fast-docker.sock docker ...`
 
 ## Commands
 
-- Compose: `fdock compose --help`
-- Compose watch (`develop.watch`: `sync`, `sync+restart`, `sync+exec`, `restart`, `rebuild`): `fdock compose watch [--no-up] [--prune=false] [--quiet] [SERVICE...]` or `fdock compose up --watch`; rules, failure behavior and limits in [docs/compose-watch.md](docs/compose-watch.md)
-- Snapshots and volumes of a compose project: `fdock compose commit [-a AUTHOR] [-m MSG] [-c INSTR]... [-p=false] [--index N] SERVICE [REPO[:TAG]]` and `fdock compose volumes [-q] [--format table|json|TEMPLATE] [SERVICE...]`; `commit`, `compose commit` and `POST /commit` share `transfer::commit`
-- Disk usage and build cache: `fdock system df [-v] [--format json|TEMPLATE]` (same figures as `GET /system/df`); `fdock builder du [--verbose]`, `fdock builder prune [--filter ...] [--keep-storage SIZE]` (selection in `build::select_cache`, shared with `POST /build/prune`, BuildKit `Prune` and `system prune`)
+- Compose: `fast-docker compose --help`
+- Compose watch (`develop.watch`: `sync`, `sync+restart`, `sync+exec`, `restart`, `rebuild`): `fast-docker compose watch [--no-up] [--prune=false] [--quiet] [SERVICE...]` or `fast-docker compose up --watch`; rules, failure behavior and limits in [docs/compose-watch.md](docs/compose-watch.md)
+- Snapshots and volumes of a compose project: `fast-docker compose commit [-a AUTHOR] [-m MSG] [-c INSTR]... [-p=false] [--index N] SERVICE [REPO[:TAG]]` and `fast-docker compose volumes [-q] [--format table|json|TEMPLATE] [SERVICE...]`; `commit`, `compose commit` and `POST /commit` share `transfer::commit`
+- Disk usage and build cache: `fast-docker system df [-v] [--format json|TEMPLATE]` (same figures as `GET /system/df`); `fast-docker builder du [--verbose]`, `fast-docker builder prune [--filter ...] [--keep-storage SIZE]` (selection in `build::select_cache`, shared with `POST /build/prune`, BuildKit `Prune` and `system prune`)
 
 ## Tests
 
 - Unit tests: `cargo test` (any profile; also `scripts/dev.sh cargo test --release`)
 - CI (`.github/workflows/ci.yml`) runs `make check` and the CLI/API parity check
-- CLI/API parity (inside `scripts/dev.sh bash`, or any root shell with cgroup v2 and a docker CLI): `FDOCK=target/release/fdock DOCKER=docker-cli tests/compat/cli_api_parity.sh` runs the same commands through `fdock` and through the docker CLI against fdock's Engine API and fails on any difference
-- Compose differential check against docker compose on the same engine (inside `scripts/dev.sh bash`, with `fdock system service --socket /var/run/docker.sock` running): `tests/compat/compose_diff.py [CASE...]`
+- CLI/API parity (inside `scripts/dev.sh bash`, or any root shell with cgroup v2 and a docker CLI): `FAST_DOCKER=target/release/fast-docker DOCKER=docker-cli tests/compat/cli_api_parity.sh` runs the same commands through `fast-docker` and through the docker CLI against fast-docker's Engine API and fails on any difference
+- Compose differential check against docker compose on the same engine (inside `scripts/dev.sh bash`, with `fast-docker system service --socket /var/run/docker.sock` running): `tests/compat/compose_diff.py [CASE...]`
 - Past-bug property tests: `cargo test bug_pbt`; records, mutants and system tests in [tests/bug_pbt/README.md](tests/bug_pbt/README.md)
 - Container store (contract S1-S5 and index invariants in `src/container.rs`): `cargo test container::`
   - Mutation checks: `tests/mutants_lookup.sh`, `tests/mutants_live.sh`
-  - As root against a real binary: `tests/compat/lookup_stress.py`, `tests/compat/live_stress.py`, `tests/compat/dns_freshness.sh`, `python3 tests/compat/store_consistency.py --binary target/release/fdock --output store-consistency.json`
+  - As root against a real binary: `tests/compat/lookup_stress.py`, `tests/compat/live_stress.py`, `tests/compat/dns_freshness.sh`, `python3 tests/compat/store_consistency.py --binary target/release/fast-docker --output store-consistency.json`
 - CLI help parity between two binaries: `tests/compat/cli_help_diff.py OLD NEW`
 - Compose watch unit tests: `cargo test watch::`
 - macOS E2E: `tests/e2e_macos.sh`
@@ -48,9 +48,9 @@ Daemonless, Docker-compatible container engine.
   - `tests/e2e_swarm.sh` (drives swarm through `docker-cli`)
   - `tests/e2e_swarm_multi.sh` (nodes in network namespaces; external CA fixture in `tests/swarm/`)
   - `tests/e2e_compose_watch.sh`, `tests/e2e_compose_commit.sh`
-  - `tests/compat/diff.py REF_DOCKER_HOST FDOCK_DOCKER_HOST` (runs the same docker CLI cases against a reference Docker engine and fdock and diffs normalized output)
+  - `tests/compat/diff.py REF_DOCKER_HOST FAST_DOCKER_DOCKER_HOST` (runs the same docker CLI cases against a reference Docker engine and fast-docker and diffs normalized output)
   - `tests/e2e_rootless.sh` (run as a non-root user with `/etc/subuid` entries, `uidmap` and `slirp4netns`)
-- Benchmarks: `scripts/bench*` (each `--help` or header comment gives usage), e.g. `N=20 scripts/bench.sh fdock|docker`
+- Benchmarks: `scripts/bench*` (each `--help` or header comment gives usage), e.g. `N=20 scripts/bench.sh fast-docker|docker`
 
 ## Source map
 
@@ -72,7 +72,7 @@ Containers
 - `src/runtime.rs`, `src/mounts.rs`, `src/security.rs`, `src/cgroup.rs` — namespaces, rootfs, caps + seccomp, cgroup v2
 - `src/shim.rs` — per-container monitor (logs, attach socket, restart policy, health probes)
 - `src/exec.rs`, `src/health.rs`, `src/init.rs` — exec, HEALTHCHECK, `--init`
-- `init/docker_init.rs` — static `docker-init` (`--init`), compiled by `build.rs` and embedded in fdock
+- `init/docker_init.rs` — static `docker-init` (`--init`), compiled by `build.rs` and embedded in fast-docker
 - `src/term.rs`, `src/tty.rs` — PTY pumping, window size and signal forwarding; raw mode
 - `src/logs.rs` — json-file logs
 - `src/logdrivers.rs`, `src/logdrivers/cloud.rs` — log drivers (`DRIVERS`) and their option validation; Splunk, awslogs and gcplogs sinks
@@ -98,7 +98,7 @@ Compose
 - `src/compose.rs` — `compose` (project loading, interpolation, Engine API client over an in-process socketpair)
 - `src/compose_load.rs`, `src/compose_model.rs`, `src/compose_yaml.rs` — project loading, typed model and YAML as compose-go v2.4.7 does them
 - `src/compose_schema.rs`, `src/compose-spec.json` — validation of each file against the vendored compose-spec schema
-- `src/watch.rs` — `compose watch`: `develop.watch` rules, inotify watcher (polling on FUSE/virtiofs/NFS or with `FDOCK_WATCH_POLL=1`), host-to-container sync
+- `src/watch.rs` — `compose watch`: `develop.watch` rules, inotify watcher (polling on FUSE/virtiofs/NFS or with `FAST_DOCKER_WATCH_POLL=1`), host-to-container sync
 
 Swarm
 
@@ -112,7 +112,7 @@ macOS
 
 - `src/machine.rs` — macOS: Virtualization.framework VM host, command and API forwarding over vsock, port forwarding
 - `src/vmguest.rs`, `src/vmproto.rs` — VM guest init and vsock agent; frame protocol shared with the host
-- `scripts/vm-assets.sh` — VM kernel and initramfs (Alpine `linux-virt`, minirootfs, guest `fdock`)
+- `scripts/vm-assets.sh` — VM kernel and initramfs (Alpine `linux-virt`, minirootfs, guest `fast-docker`)
 
 Tests
 

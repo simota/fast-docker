@@ -47,7 +47,7 @@ fn plugin_setup(ctr: PluginCtr) {
     if let PluginCtr::Missing = ctr {
         return;
     }
-    let mut c = Container { id: p.container_id(), name: "fdock-plugin-g8".into(), created: 1, ..Default::default() };
+    let mut c = Container { id: p.container_id(), name: "fast-docker-plugin-g8".into(), created: 1, ..Default::default() };
     c.create().unwrap();
     let status = if let PluginCtr::Created = ctr { "created" } else { "exited" };
     c.update_state(|s| s.status = status.into()).unwrap();
@@ -86,7 +86,7 @@ fn inject_plugin(ctr: PluginCtr, f: &PFault) {
 fn f31_prop_plugin_disable_and_remove_fail_closed() {
     in_child("managed::bug_pbt_g8::f31_prop_plugin_disable_and_remove_fail_closed", || {
         proptest!(proptest_config(64), |(spec in store_spec(), ctr in prop_oneof![Just(PluginCtr::Missing), Just(PluginCtr::Created), Just(PluginCtr::Exited)], f in pfault(), rm in any::<bool>())| {
-            let base = std::path::PathBuf::from(std::env::var_os("FDOCK_G8_BASE").unwrap());
+            let base = std::path::PathBuf::from(std::env::var_os("FAST_DOCKER_G8_BASE").unwrap());
             // Store faults go through the harness; plugin-container faults
             // are injected by setup on the faulted store (built first) only.
             let store_fault = if let PFault::Store(sf) = &f { sf.clone() } else { Fault::Nothing };

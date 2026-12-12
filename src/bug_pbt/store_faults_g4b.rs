@@ -8,19 +8,19 @@ use proptest::prelude::*;
 use proptest::test_runner::{Config, TestRunner};
 use std::fs;
 
-/// Runs `body` in a child test process with its own FDOCK_ROOT (functions under
+/// Runs `body` in a child test process with its own FAST_DOCKER_ROOT (functions under
 /// test read the global store root). Copied from `ops::tests::isolated_store_case`.
 pub fn isolated_store_case(test: &str, body: impl FnOnce()) {
-    if std::env::var("FDOCK_G4B_STORE_TEST").as_deref() == Ok(test) {
+    if std::env::var("FAST_DOCKER_G4B_STORE_TEST").as_deref() == Ok(test) {
         body();
         return;
     }
-    let root = std::env::temp_dir().join(format!("fdock-g4b-store-{}", util::random_id()));
+    let root = std::env::temp_dir().join(format!("fast-docker-g4b-store-{}", util::random_id()));
     fs::create_dir_all(&root).unwrap();
     let result = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", test, "--nocapture"])
-        .env("FDOCK_G4B_STORE_TEST", test)
-        .env("FDOCK_ROOT", &root)
+        .env("FAST_DOCKER_G4B_STORE_TEST", test)
+        .env("FAST_DOCKER_ROOT", &root)
         .output()
         .unwrap();
     let _ = fs::remove_dir_all(&root);

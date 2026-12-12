@@ -123,7 +123,7 @@ def make_fixture(parent: Path, name: str, sizes: tuple[int, int], mixed: bool = 
         if mixed and index == 4:
             tags = []
         elif mixed and index == 5:
-            tags = ["fdock-internal/fixture:latest"]
+            tags = ["fast-docker-internal/fixture:latest"]
         elif mixed and index == 6:
             tags = []
             variants = [repository + ":latest"]
@@ -162,7 +162,7 @@ def oracle(fixture: Fixture, filters: dict[str, list[str]] | None, api_minor: in
     output = []
     for record in sorted(fixture.records, key=lambda item: item.created, reverse=True):
         # Internal scanner tags and variants without user tags are not listed.
-        if record.tags and all(tag.startswith("fdock-internal/") for tag in record.tags):
+        if record.tags and all(tag.startswith("fast-docker-internal/") for tag in record.tags):
             continue
         if not record.tags and record.variants:
             continue
@@ -382,7 +382,7 @@ def main() -> int:
     args = arguments()
     if args.tmpdir:
         args.tmpdir.mkdir(parents=True, exist_ok=True)
-    work = Path(tempfile.mkdtemp(prefix="fdock-image-filters-", dir=args.tmpdir))
+    work = Path(tempfile.mkdtemp(prefix="fast-docker-image-filters-", dir=args.tmpdir))
     report: dict[str, Any] = {
         "schema_version": common.SCHEMA_VERSION, "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "host": common.host_info(), "fixture_directory": str(work), "settings": {key: str(value) if isinstance(value, Path) else value for key, value in vars(args).items()},

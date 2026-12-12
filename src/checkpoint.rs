@@ -170,7 +170,7 @@ pub fn create(c: &Container, name: &str, dir: Option<&str>, leave_running: bool)
         external_net,
         endpoints: c.state.endpoints.clone(),
     };
-    util::write_json(&target.join("fdock-checkpoint.json"), &meta)?;
+    util::write_json(&target.join("fast-docker-checkpoint.json"), &meta)?;
     if !leave_running {
         crate::ops::wait_stopped(&c.id, std::time::Duration::from_secs(10))?;
     }
@@ -182,7 +182,7 @@ pub fn list(c: &Container, dir: Option<&str>) -> Vec<Meta> {
     let mut out = Vec::new();
     if let Ok(rd) = fs::read_dir(base_dir(c, dir)) {
         for e in rd.flatten() {
-            if let Ok(m) = util::read_json::<Meta>(&e.path().join("fdock-checkpoint.json")) {
+            if let Ok(m) = util::read_json::<Meta>(&e.path().join("fast-docker-checkpoint.json")) {
                 out.push(m);
             }
         }
@@ -193,12 +193,12 @@ pub fn list(c: &Container, dir: Option<&str>) -> Vec<Meta> {
 
 pub fn remove(c: &Container, name: &str, dir: Option<&str>) -> Result<()> {
     let p = path(c, name, dir)?;
-    if !p.join("fdock-checkpoint.json").exists() {
+    if !p.join("fast-docker-checkpoint.json").exists() {
         bail!("checkpoint {} does not exist for container {}", name, c.name);
     }
     crate::image::remove_tree(&p)
 }
 
 pub fn load(dir: &Path) -> Result<Meta> {
-    util::read_json(&dir.join("fdock-checkpoint.json")).with_context(|| format!("checkpoint not found at {}", dir.display()))
+    util::read_json(&dir.join("fast-docker-checkpoint.json")).with_context(|| format!("checkpoint not found at {}", dir.display()))
 }

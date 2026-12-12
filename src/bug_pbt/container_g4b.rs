@@ -28,7 +28,7 @@ fn procs() -> &'static Procs {
         while !std::fs::read_to_string(format!("/proc/{}/stat", zpid)).map(|s| s.contains(") Z ")).unwrap_or(false) {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
-        let dir = std::env::temp_dir().join(format!("fdock-g4b-a47-{}", util::random_id()));
+        let dir = std::env::temp_dir().join(format!("fast-docker-g4b-a47-{}", util::random_id()));
         fs::create_dir_all(&dir).unwrap();
         let exe = dir.join("x) Z (y");
         fs::copy("/bin/sleep", &exe).unwrap();
@@ -92,7 +92,7 @@ proptest! {
         finished in prop_oneof![Just(0i128), Just(5i128)],
         code in 0i32..256,
     ) {
-        let root = std::env::temp_dir().join(format!("fdock-g4b-a47-{}", util::random_id()));
+        let root = std::env::temp_dir().join(format!("fast-docker-g4b-a47-{}", util::random_id()));
         fs::create_dir_all(&root).unwrap();
         let mut c = Container { id: format!("{:064x}", 0xa47), name: "a47".into(), created: 1, ..Default::default() };
         c.create_in(&root).unwrap();
@@ -128,7 +128,7 @@ proptest! {
 
 #[test]
 fn a47_example_wait_racing_exit_keeps_real_code() {
-    let root = std::env::temp_dir().join(format!("fdock-g4b-a47-{}", util::random_id()));
+    let root = std::env::temp_dir().join(format!("fast-docker-g4b-a47-{}", util::random_id()));
     fs::create_dir_all(&root).unwrap();
     let mut c = Container { id: format!("{:064x}", 0xa48), name: "a47e".into(), created: 1, ..Default::default() };
     c.create_in(&root).unwrap();

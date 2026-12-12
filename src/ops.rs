@@ -29,7 +29,7 @@ pub struct CreateOpts {
     pub user: Option<String>,
     pub pull: String,
     pub platform: Option<String>,
-    /// Requested OCI runtime; only validated, fdock always runs containers itself.
+    /// Requested OCI runtime; only validated, fast-docker always runs containers itself.
     pub runtime: String,
     /// `OomKillDisable` / `MemorySwappiness` as requested. Neither is supported
     /// on cgroup v2: both are discarded with a warning, like Docker does.
@@ -61,7 +61,7 @@ pub fn create_warnings(opts: &CreateOpts) -> Vec<&'static str> {
 
 pub const RESTART_POLICIES: [&str; 4] = ["no", "always", "unless-stopped", "on-failure"];
 
-/// The daemon-side checks of a create request, applied to `fdock create/run`
+/// The daemon-side checks of a create request, applied to `fast-docker create/run`
 /// and `POST /containers/create` alike (moby's `verifyContainerSettings`).
 /// Every failure is an invalid parameter (HTTP 400).
 pub fn validate_create(opts: &CreateOpts) -> Result<()> {
@@ -71,7 +71,7 @@ pub fn validate_create(opts: &CreateOpts) -> Result<()> {
     if let Some(w) = opts.workdir.as_deref().filter(|w| !w.is_empty() && !w.starts_with('/')) {
         return Err(invalid_parameter(format!("the working directory '{}' is invalid, it needs to be an absolute path", w)));
     }
-    if !matches!(opts.runtime.as_str(), "" | "runc" | "io.containerd.runc.v2" | "fdock") {
+    if !matches!(opts.runtime.as_str(), "" | "runc" | "io.containerd.runc.v2" | "fast-docker") {
         return Err(invalid_parameter(format!("unknown or invalid runtime name: {}", opts.runtime)));
     }
     if (!opts.publish.is_empty() || s.publish_all) && s.network.starts_with("container:") {
@@ -1156,19 +1156,19 @@ pub fn prune_volumes(all: bool, pf: &crate::filters::PruneFilter) -> Result<(Vec
 mod tests {
     use super::*;
 
-    // Each child runs exactly one case. FDOCK_ROOT never changes underneath
+    // Each child runs exactly one case. FAST_DOCKER_ROOT never changes underneath
     // the other tests in the parent test process.
     fn isolated_store_case(test: &str, body: impl FnOnce()) {
-        if std::env::var("FDOCK_OPS_STORE_TEST").as_deref() == Ok(test) {
+        if std::env::var("FAST_DOCKER_OPS_STORE_TEST").as_deref() == Ok(test) {
             body();
             return;
         }
-        let root = std::env::temp_dir().join(format!("fdock-ops-store-{}", util::random_id()));
+        let root = std::env::temp_dir().join(format!("fast-docker-ops-store-{}", util::random_id()));
         fs::create_dir_all(&root).unwrap();
         let result = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", test, "--nocapture"])
-            .env("FDOCK_OPS_STORE_TEST", test)
-            .env("FDOCK_ROOT", &root)
+            .env("FAST_DOCKER_OPS_STORE_TEST", test)
+            .env("FAST_DOCKER_ROOT", &root)
             .output().unwrap();
         fs::remove_dir_all(&root).unwrap();
         assert!(result.status.success(), "child case failed: {}\n{}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));

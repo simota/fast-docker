@@ -46,5 +46,5 @@
   }
  ],
  "refactor": "build::select_entries: the sort/budget loop of build::select_cache over in-memory entries (select_cache now reads the cache dir and calls it)",
- "note": "Multiple values for one key are not generated: moby rejects them for build-cache pruning, fdock ORs them; that difference is outside this contract."
+ "note": "Multiple values for one key are not generated: moby rejects them for build-cache pruning, fast-docker ORs them; that difference is outside this contract."
 }

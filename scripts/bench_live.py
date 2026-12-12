@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Listing running containers among many stopped ones: baseline vs candidate fdock.
+"""Listing running containers among many stopped ones: baseline vs candidate fast-docker.
 
 Store: N containers, R of them running on one user network (half started by
 each binary), the rest exited. Measures the three paths that only need the
 running containers:
 
-  cli  `fdock ps` (a new process per call)
-  api  `GET /containers/json` against `fdock system service`
+  cli  `fast-docker ps` (a new process per call)
+  api  `GET /containers/json` against `fast-docker system service`
   dns  an A query for a running peer's name, sent to 127.0.0.11 from inside a
        running container (each binary's DNS server runs in the containers
        that binary started)
@@ -18,7 +18,7 @@ shuffled between binaries.
 
 Example (root, cgroup v2, ROOT_PARENT on a filesystem that supports overlay):
   scripts/bench_live.py --baseline OLD --candidate NEW --image alpine \
-      --root-parent /var/lib/fdock --containers 10000 --running 10 --output live.json
+      --root-parent /var/lib/fast-docker --containers 10000 --running 10 --output live.json
 """
 
 from __future__ import annotations
@@ -128,7 +128,7 @@ def main() -> int:
     ap.add_argument("--baseline", required=True)
     ap.add_argument("--candidate", required=True)
     ap.add_argument("--image", default="alpine", help="image with a `sleep` binary, pulled by the baseline")
-    ap.add_argument("--root-parent", required=True, help="directory for the isolated FDOCK_ROOT (overlay-capable)")
+    ap.add_argument("--root-parent", required=True, help="directory for the isolated FAST_DOCKER_ROOT (overlay-capable)")
     ap.add_argument("--containers", type=int, default=10000)
     ap.add_argument("--running", type=int, default=10)
     ap.add_argument("--base-runs", type=int, default=30)
@@ -141,8 +141,8 @@ def main() -> int:
     if a.running < 2:
         raise SystemExit("--running must be at least 2 (one container per binary)")
     rng = random.Random(a.seed)
-    root = tempfile.mkdtemp(prefix="fdock-live-", dir=a.root_parent)
-    env = dict(os.environ, FDOCK_ROOT=root)
+    root = tempfile.mkdtemp(prefix="fast-docker-live-", dir=a.root_parent)
+    env = dict(os.environ, FAST_DOCKER_ROOT=root)
     bins = {"baseline": a.baseline, "candidate": a.candidate}
     procs, dns = [], {}
     fx = {"started": {"baseline": [], "candidate": []}}
