@@ -677,6 +677,19 @@ impl Inotify {
         Ok(())
     }
 
+    /// Drops the watches of `dir` and every directory below it. A directory
+    /// moved out of the tree keeps its watch on the moved inode, so without
+    /// this a directory later created under the same name would be taken as
+    /// already watched and its changes never seen.
+    fn forget(&mut self, dir: &Path) {
+        let gone: Vec<(PathBuf, i32)> = self.by_path.iter().filter(|(p, _)| p.starts_with(dir)).map(|(p, wd)| (p.clone(), *wd)).collect();
+        for (p, wd) in gone {
+            unsafe { libc::inotify_rm_watch(self.fd, wd) };
+            self.by_path.remove(&p);
+            self.dirs.remove(&wd);
+        }
+    }
+
     fn add_tree(&mut self, dir: &Path, triggers: &[Trigger]) -> Result<()> {
         let mut stack = vec![dir.to_path_buf()];
         while let Some(d) = stack.pop() {
@@ -733,6 +746,9 @@ impl Inotify {
                     continue;
                 }
                 let p = if name.is_empty() { dir.clone() } else { dir.join(name) };
+                if ev.mask & libc::IN_ISDIR != 0 && ev.mask & (libc::IN_DELETE | libc::IN_MOVED_FROM) != 0 {
+                    self.forget(&p);
+                }
                 if ev.mask & libc::IN_ISDIR != 0 && ev.mask & (libc::IN_CREATE | libc::IN_MOVED_TO) != 0 {
                     // A new directory: watch it, and treat it as changed so
                     // files created before the watch existed are synced too.
@@ -740,6 +756,7 @@ impl Inotify {
                 }
                 if ev.mask & (libc::IN_DELETE_SELF | libc::IN_MOVE_SELF) != 0 {
                     // Its parent's event (or the root's) reports the change.
+                    self.forget(&dir);
                     changed.insert(dir);
                     continue;
                 }
