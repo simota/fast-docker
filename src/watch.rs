@@ -1007,8 +1007,9 @@ mod tests {
         let writer = std::thread::spawn(move || {
             let mut done = Vec::new();
             for i in 0..6 {
+                let before = Instant::now();
                 fs::write(&f, format!("part {}", i)).unwrap();
-                done.push(Instant::now());
+                done.push((before, Instant::now()));
                 std::thread::sleep(Duration::from_millis(150));
             }
             done
@@ -1016,11 +1017,12 @@ mod tests {
         let got = w.next_batch(&t, Some(Duration::from_secs(5))).unwrap();
         let returned = Instant::now();
         let done = writer.join().unwrap();
-        // A loaded machine can delay the writer past QUIET; the batch may then
-        // rightly end at that gap, so check the writes before it.
-        let burst = 1 + done.windows(2).take_while(|p| p[1] - p[0] < QUIET).count();
+        // A loaded machine can delay the writer past QUIET and the batch may
+        // then rightly end there: check up to the first gap that may have
+        // reached QUIET (each write happened between its two instants).
+        let burst = 1 + done.windows(2).take_while(|p| p[1].1 - p[0].0 < QUIET).count();
         assert!(got.contains(&d.join("src/a.txt")));
-        assert!(returned >= done[burst - 1], "batch ended while the file was still being written");
+        assert!(returned >= done[burst - 1].0, "batch ended while the file was still being written");
         fs::remove_dir_all(&d).unwrap();
     }
 

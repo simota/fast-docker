@@ -481,8 +481,9 @@ proptest! {
             let mut done = Vec::new();
             for (k, (p, gap)) in writes.iter().enumerate() {
                 std::thread::sleep(Duration::from_millis(*gap));
+                let before = Instant::now();
                 fs::write(p, format!("part {}", k)).unwrap();
-                done.push((p.clone(), Instant::now()));
+                done.push((p.clone(), before, Instant::now()));
             }
             done
         });
@@ -490,12 +491,14 @@ proptest! {
         let returned = Instant::now();
         let done = writer.join().unwrap();
         // The planned gaps are below QUIET, but a loaded machine can delay the
-        // writer past it; the batch may then rightly end at that real gap, so
-        // the contract is checked up to the first write that followed one.
-        let burst = 1 + done.windows(2).take_while(|p| p[1].1 - p[0].1 < QUIET).count();
+        // writer past it, and the batch may then rightly end there. Each write
+        // happened between its two instants, so the burst ends at the first gap
+        // that may have reached QUIET, and the batch must outlast the start of
+        // the burst's last write.
+        let burst = 1 + done.windows(2).take_while(|p| p[1].2 - p[0].1 < QUIET).count();
         let last = done[burst - 1].1;
         prop_assert!(returned >= last, "the batch ended {:?} before the last write", last - returned);
-        for (n, _) in &done[..burst] {
+        for (n, _, _) in &done[..burst] {
             prop_assert!(got.contains(n), "{:?} missing from {:?}", n, got);
         }
     }
