@@ -851,7 +851,7 @@ pub fn go_format_g(x: f64, single: bool) -> String {
         return "NaN".into();
     }
     let (neg, digits, exp) = shortest(x, single);
-    let body = if exp < -4 || exp >= 6 { exponent(&digits, exp) } else { fixed(&digits, exp) };
+    let body = if !(-4..6).contains(&exp) { exponent(&digits, exp) } else { fixed(&digits, exp) };
     if neg {
         format!("-{}", body)
     } else {

@@ -8,7 +8,7 @@ use serde_json::{Map, Number, Value};
 use std::collections::HashMap;
 use std::ffi::CStr;
 use std::mem::MaybeUninit;
-use unsafe_libyaml as sys;
+use unsafe_libyaml as unsafe_sys;
 
 #[derive(Clone, Debug)]
 enum Node {
@@ -26,15 +26,15 @@ impl Node {
 }
 
 struct Parser {
-    sys: *mut sys::yaml_parser_t,
+    sys: *mut unsafe_sys::yaml_parser_t,
     _input: Vec<u8>,
 }
 
 impl Drop for Parser {
     fn drop(&mut self) {
         unsafe {
-            sys::yaml_parser_delete(self.sys);
-            drop(Box::from_raw(self.sys as *mut MaybeUninit<sys::yaml_parser_t>));
+            unsafe_sys::yaml_parser_delete(self.sys);
+            drop(Box::from_raw(self.sys as *mut MaybeUninit<unsafe_sys::yaml_parser_t>));
         }
     }
 }
@@ -62,11 +62,11 @@ unsafe fn c_string(p: *const u8) -> Option<String> {
 impl Parser {
     fn new(input: &[u8]) -> Parser {
         let input = input.to_vec();
-        let raw = Box::into_raw(Box::new(MaybeUninit::<sys::yaml_parser_t>::uninit())) as *mut sys::yaml_parser_t;
+        let raw = Box::into_raw(Box::new(MaybeUninit::<unsafe_sys::yaml_parser_t>::uninit())) as *mut unsafe_sys::yaml_parser_t;
         unsafe {
-            assert!(!sys::yaml_parser_initialize(raw).fail, "libyaml parser initialisation failed");
-            sys::yaml_parser_set_encoding(raw, sys::YAML_UTF8_ENCODING);
-            sys::yaml_parser_set_input_string(raw, input.as_ptr(), input.len() as u64);
+            assert!(!unsafe_sys::yaml_parser_initialize(raw).fail, "libyaml parser initialisation failed");
+            unsafe_sys::yaml_parser_set_encoding(raw, unsafe_sys::YAML_UTF8_ENCODING);
+            unsafe_sys::yaml_parser_set_input_string(raw, input.as_ptr(), input.len() as u64);
         }
         Parser { sys: raw, _input: input }
     }
@@ -81,34 +81,34 @@ impl Parser {
     }
 
     fn next(&mut self) -> Result<Event> {
-        let mut ev = MaybeUninit::<sys::yaml_event_t>::uninit();
+        let mut ev = MaybeUninit::<unsafe_sys::yaml_event_t>::uninit();
         unsafe {
-            if sys::yaml_parser_parse(self.sys, ev.as_mut_ptr()).fail {
+            if unsafe_sys::yaml_parser_parse(self.sys, ev.as_mut_ptr()).fail {
                 return Err(self.error());
             }
             let e = &*ev.as_ptr();
             let out = match e.type_ {
-                sys::YAML_DOCUMENT_END_EVENT => Event::DocumentEnd,
-                sys::YAML_STREAM_END_EVENT => Event::StreamEnd,
-                sys::YAML_ALIAS_EVENT => Event::Alias(c_string(e.data.alias.anchor).unwrap_or_default()),
-                sys::YAML_SCALAR_EVENT => {
+                unsafe_sys::YAML_DOCUMENT_END_EVENT => Event::DocumentEnd,
+                unsafe_sys::YAML_STREAM_END_EVENT => Event::StreamEnd,
+                unsafe_sys::YAML_ALIAS_EVENT => Event::Alias(c_string(e.data.alias.anchor).unwrap_or_default()),
+                unsafe_sys::YAML_SCALAR_EVENT => {
                     let s = e.data.scalar;
                     let bytes = std::slice::from_raw_parts(s.value, s.length as usize);
                     Event::Scalar {
                         anchor: c_string(s.anchor),
                         tag: c_string(s.tag),
                         value: String::from_utf8_lossy(bytes).into_owned(),
-                        plain: s.style == sys::YAML_PLAIN_SCALAR_STYLE,
+                        plain: s.style == unsafe_sys::YAML_PLAIN_SCALAR_STYLE,
                         line: e.start_mark.line as usize + 1,
                     }
                 }
-                sys::YAML_SEQUENCE_START_EVENT => Event::SeqStart { anchor: c_string(e.data.sequence_start.anchor), tag: c_string(e.data.sequence_start.tag) },
-                sys::YAML_SEQUENCE_END_EVENT => Event::SeqEnd,
-                sys::YAML_MAPPING_START_EVENT => Event::MapStart { anchor: c_string(e.data.mapping_start.anchor), tag: c_string(e.data.mapping_start.tag) },
-                sys::YAML_MAPPING_END_EVENT => Event::MapEnd,
+                unsafe_sys::YAML_SEQUENCE_START_EVENT => Event::SeqStart { anchor: c_string(e.data.sequence_start.anchor), tag: c_string(e.data.sequence_start.tag) },
+                unsafe_sys::YAML_SEQUENCE_END_EVENT => Event::SeqEnd,
+                unsafe_sys::YAML_MAPPING_START_EVENT => Event::MapStart { anchor: c_string(e.data.mapping_start.anchor), tag: c_string(e.data.mapping_start.tag) },
+                unsafe_sys::YAML_MAPPING_END_EVENT => Event::MapEnd,
                 _ => Event::Other,
             };
-            sys::yaml_event_delete(ev.as_mut_ptr());
+            unsafe_sys::yaml_event_delete(ev.as_mut_ptr());
             Ok(out)
         }
     }

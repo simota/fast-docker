@@ -593,8 +593,8 @@ fn apply_include(working_dir: &str, env: Option<&Env>, cfg: &mut Value, opts: &O
             o => (string_list(&o["path"]), o.get("project_directory").map(go_sprint).unwrap_or_default(), string_list(&o["env_file"])),
         };
         let mut relworkingdir = String::new();
-        for i in 0..paths.len() {
-            let path = loader_abs(&opts.loader_dir, &paths[i]);
+        for (i, entry) in paths.iter_mut().enumerate() {
+            let path = loader_abs(&opts.loader_dir, entry);
             if i == 0 {
                 if project_dir.is_empty() {
                     relworkingdir = loader_dir_of(&opts.loader_dir, &path);
@@ -611,7 +611,7 @@ fn apply_include(working_dir: &str, env: Option<&Env>, cfg: &mut Value, opts: &O
                     bail!("include cycle detected:\n{}\n include {}", chain[0], chain[1..].join("\n include "));
                 }
             }
-            paths[i] = path;
+            *entry = path;
         }
         let env_files: Vec<String> = if env_files.is_empty() {
             let f = go_join(&project_dir, ".env");
@@ -1232,15 +1232,13 @@ fn transform(v: Value, p: &mut Path) -> Result<Value> {
             Value::Null => Value::Null,
             Value::Object(_) => {
                 let mut r = transform_children(v, p)?;
-                if let Some(ext) = r.get("external").cloned() {
-                    if let Value::Object(em) = ext {
-                        r["external"] = json!(true);
-                        if let Some(extname) = em.get("name") {
-                            match r.get("name") {
-                                Some(n) if n != extname => bail!("{}: name and external.name conflict; only use name", ps(p)),
-                                Some(_) => {}
-                                None => r["name"] = extname.clone(),
-                            }
+                if let Some(Value::Object(em)) = r.get("external").cloned() {
+                    r["external"] = json!(true);
+                    if let Some(extname) = em.get("name") {
+                        match r.get("name") {
+                            Some(n) if n != extname => bail!("{}: name and external.name conflict; only use name", ps(p)),
+                            Some(_) => {}
+                            None => r["name"] = extname.clone(),
                         }
                     }
                 }
@@ -1278,7 +1276,7 @@ fn is_file_path(source: &str) -> bool {
     if matches!(first, '.' | '/' | '~') || source.starts_with("\\\\") {
         return true;
     }
-    let next = source[first.len_utf8()..].as_bytes().first();
+    let next = source.as_bytes().get(first.len_utf8());
     first.is_alphabetic() && next == Some(&b':')
 }
 

@@ -2760,6 +2760,11 @@ fn run(a: ComposeArgs) -> Result<i32> {
     if let ComposeCmd::Ls { all, quiet, format, filter } = &a.cmd {
         return cmd_ls(*all, *quiet, format.as_deref(), filter);
     }
+    if let ComposeCmd::Up { watch: true, detach, wait, no_start, .. } = &a.cmd {
+        if *detach || *wait || *no_start {
+            bail!("--watch cannot be combined with {}", if *detach { "--detach" } else if *wait { "--wait" } else { "--no-start" });
+        }
+    }
     let p = Project::load(&a)?;
     let mut c = Compose { p, api: Api, out: Mutex::new(()) };
     match a.cmd {
@@ -2769,9 +2774,6 @@ fn run(a: ComposeArgs) -> Result<i32> {
             // Watch rules are checked before anything is created, so a
             // misconfigured `develop` section fails without side effects.
             let triggers = if watch {
-                if detach || wait || no_start {
-                    bail!("--watch cannot be combined with {}", if detach { "--detach" } else if wait { "--wait" } else { "--no-start" });
-                }
                 Some(c.watch_triggers(&services)?)
             } else {
                 None
