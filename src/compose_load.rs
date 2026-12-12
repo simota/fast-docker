@@ -22,8 +22,6 @@ struct Opts {
     lookup: Env,
 }
 
-/// A loaded project: `dict` is compose-go's normalized model with every
-/// service; `enabled` the services the active profiles select.
 pub struct Model {
     pub dict: Value,
     pub enabled: BTreeSet<String>,
@@ -115,8 +113,6 @@ impl Model {
         Ok(())
     }
 
-    /// The JSON model every other command reads: all services, typed as
-    /// `config --format json` prints them.
     pub fn runtime_doc(&self) -> Result<Value> {
         Ok(compose_model::out_to_value(&compose_model::encode_project(&self.dict, Fmt::Json)?))
     }
@@ -267,6 +263,7 @@ fn load_yaml_file(file: &str, opts: &Opts, working_dir: &str, env: Option<&Env>,
         dict = merge_yaml(dict, cfg, &mut Vec::new())?;
         enforce_unicity(&mut dict, &mut Vec::new())?;
         if !opts.skip_validation {
+            check_unique_items(&dict, &mut Vec::new(), &mut Vec::new()).map_err(|e| anyhow!("validating {}: {}", file, e))?;
             if let Value::Object(m) = &mut dict {
                 m.remove("version");
             }
@@ -277,6 +274,90 @@ fn load_yaml_file(file: &str, opts: &Opts, working_dir: &str, env: Option<&Env>,
         last = resets;
     }
     Ok((dict, last))
+}
+
+const UNIQUE_ITEMS: &[&str] = &[
+    "configs.*.labels",
+    "include.[].env_file",
+    "include.[].path",
+    "networks.*.labels",
+    "secrets.*.labels",
+    "services.*.annotations",
+    "services.*.build.additional_contexts",
+    "services.*.build.args",
+    "services.*.build.extra_hosts",
+    "services.*.build.labels",
+    "services.*.build.ssh",
+    "services.*.cap_add",
+    "services.*.cap_drop",
+    "services.*.depends_on",
+    "services.*.deploy.labels",
+    "services.*.deploy.resources.reservations.devices.[].capabilities",
+    "services.*.deploy.resources.reservations.devices.[].device_ids",
+    "services.*.deploy.resources.reservations.devices.[].options",
+    "services.*.develop.watch.[].exec.environment",
+    "services.*.device_cgroup_rules",
+    "services.*.dns",
+    "services.*.dns_opt",
+    "services.*.dns_search",
+    "services.*.environment",
+    "services.*.expose",
+    "services.*.external_links",
+    "services.*.extra_hosts",
+    "services.*.gpus.[].capabilities",
+    "services.*.gpus.[].device_ids",
+    "services.*.gpus.[].options",
+    "services.*.group_add",
+    "services.*.labels",
+    "services.*.links",
+    "services.*.networks",
+    "services.*.networks.*.aliases",
+    "services.*.networks.*.link_local_ips",
+    "services.*.ports",
+    "services.*.post_start.[].environment",
+    "services.*.pre_stop.[].environment",
+    "services.*.profiles",
+    "services.*.security_opt",
+    "services.*.sysctls",
+    "services.*.tmpfs",
+    "services.*.volumes",
+    "services.*.volumes_from",
+    "volumes.*.labels",
+];
+
+/// The `uniqueItems` constraints of compose-go's compose-spec.json schema.
+fn check_unique_items(v: &Value, pattern: &mut Path, shown: &mut Path) -> Result<()> {
+    match v {
+        Value::Object(m) => {
+            for (k, e) in m {
+                pattern.push(k.clone());
+                shown.push(k.clone());
+                let r = check_unique_items(e, pattern, shown);
+                pattern.pop();
+                shown.pop();
+                r?;
+            }
+        }
+        Value::Array(a) => {
+            if UNIQUE_ITEMS.iter().any(|p| path_matches(pattern, p)) {
+                for i in 0..a.len() {
+                    if let Some(j) = (i + 1..a.len()).find(|&j| a[i] == a[j]) {
+                        bail!("{} array items[{},{}] must be unique", path_string(shown), i, j);
+                    }
+                }
+            }
+            for (i, e) in a.iter().enumerate() {
+                pattern.push("[]".into());
+                shown.push(i.to_string());
+                let r = check_unique_items(e, pattern, shown);
+                pattern.pop();
+                shown.pop();
+                r?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 type Cast = fn(&str) -> Result<Value>;
@@ -1523,7 +1604,7 @@ fn is_windows_abs(p: &str) -> bool {
     p.starts_with("\\\\") || (b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/'))
 }
 
-fn maybe_unix_path(dir: &str, v: &str) -> String {
+fn abs_unix_path(dir: &str, v: &str) -> String {
     let v = expand_user(v);
     if !v.starts_with('/') && !is_windows_abs(&v) {
         go_join(dir, &v)
@@ -1644,7 +1725,7 @@ fn resolve_paths_at(v: &mut Value, p: &mut Path, dir: &str) -> Result<()> {
             }
             "services.*.build.ssh.*" | "configs.*.file" | "secrets.*.file" => {
                 if let Value::String(s) = v {
-                    *s = maybe_unix_path(dir, s);
+                    *s = abs_unix_path(dir, s);
                 }
             }
             "services.*.env_file.*.path" | "services.*.label_file.*" | "services.*.extends.file" => match v {
@@ -1668,7 +1749,7 @@ fn resolve_paths_at(v: &mut Value, p: &mut Path, dir: &str) -> Result<()> {
                     if m.get("type").and_then(Value::as_str) == Some("bind") {
                         let src = m.get("source").ok_or_else(|| anyhow!("invalid mount config for type \"bind\": field Source must not be empty"))?;
                         if let Value::String(s) = src {
-                            let r = maybe_unix_path(dir, s);
+                            let r = abs_unix_path(dir, s);
                             m.insert("source".into(), json!(r));
                         }
                     }
@@ -1680,7 +1761,7 @@ fn resolve_paths_at(v: &mut Value, p: &mut Path, dir: &str) -> Result<()> {
                         if let Some(Value::Object(o)) = m.get_mut("driver_opts") {
                             if o.get("o").and_then(Value::as_str) == Some("bind") {
                                 if let Some(Value::String(dev)) = o.get("device").cloned() {
-                                    o.insert("device".into(), json!(maybe_unix_path(dir, &dev)));
+                                    o.insert("device".into(), json!(abs_unix_path(dir, &dev)));
                                 }
                             }
                         }
@@ -2056,6 +2137,48 @@ fn check_cycle(all: &Map<String, Value>, enabled: &BTreeSet<String>) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn config_yaml(name: &str, files: &[(&str, &str)], main: &[&str]) -> (String, String) {
+        let dir = std::env::temp_dir().join(format!("fdock-compose-load-{}-{}", std::process::id(), name)).join(name);
+        for (rel, text) in files {
+            let p = dir.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, text).unwrap();
+        }
+        let d = dir.display().to_string();
+        let paths: Vec<String> = main.iter().map(|m| format!("{}/{}", d, m)).collect();
+        let mut model = load(&paths, &d, &Env::new(), name, &[]).unwrap();
+        (d, model.config(&[], &[], Fmt::Yaml).unwrap())
+    }
+
+    #[test]
+    fn extends_in_one_file_merge_by_compose_spec_merge_rules() {
+        let files: &[(&str, &str)] = &[("compose.yaml", "services:\n  base:\n    image: alpine\n    command: echo base\n    environment: {A: \"1\", B: \"2\"}\n    ports: [\"80:80\"]\n    labels: [x=1]\n    depends_on: [other]\n    volumes: [\"./d:/d\"]\n  mid:\n    extends: base\n    environment: [B=3, C=4]\n    ports: [\"81:81\", \"80:80\"]\n    command: [echo, mid]\n  top:\n    extends: {service: mid}\n    labels: {y: \"2\"}\n    healthcheck: {test: [CMD, a], interval: 5s}\n  other: {image: alpine}\n")];
+        let (dir, got) = config_yaml("ext_same", files, &["compose.yaml"]);
+        assert_eq!(got, "name: ext_same\nservices:\n  base:\n    command:\n      - echo\n      - base\n    depends_on:\n      other:\n        condition: service_started\n        required: true\n    environment:\n      A: \"1\"\n      B: \"2\"\n    image: alpine\n    labels:\n      x: \"1\"\n    networks:\n      default: null\n    ports:\n      - mode: ingress\n        target: 80\n        published: \"80\"\n        protocol: tcp\n    volumes:\n      - type: bind\n        source: /w/ext_same/d\n        target: /d\n        bind:\n          create_host_path: true\n  mid:\n    command:\n      - echo\n      - mid\n    environment:\n      A: \"1\"\n      B: \"3\"\n      C: \"4\"\n    image: alpine\n    labels:\n      x: \"1\"\n    networks:\n      default: null\n    ports:\n      - mode: ingress\n        target: 80\n        published: \"80\"\n        protocol: tcp\n      - mode: ingress\n        target: 81\n        published: \"81\"\n        protocol: tcp\n    volumes:\n      - type: bind\n        source: /w/ext_same/d\n        target: /d\n        bind:\n          create_host_path: true\n  other:\n    image: alpine\n    networks:\n      default: null\n  top:\n    command:\n      - echo\n      - mid\n    environment:\n      A: \"1\"\n      B: \"3\"\n      C: \"4\"\n    healthcheck:\n      test:\n        - CMD\n        - a\n      interval: 5s\n    image: alpine\n    labels:\n      x: \"1\"\n      \"y\": \"2\"\n    networks:\n      default: null\n    ports:\n      - mode: ingress\n        target: 80\n        published: \"80\"\n        protocol: tcp\n      - mode: ingress\n        target: 81\n        published: \"81\"\n        protocol: tcp\n    volumes:\n      - type: bind\n        source: /w/ext_same/d\n        target: /d\n        bind:\n          create_host_path: true\nnetworks:\n  default:\n    name: ext_same_default\n".replace("/w/ext_same", &dir));
+    }
+
+    #[test]
+    fn reset_and_override_tags_drop_and_replace_extended_values() {
+        let files: &[(&str, &str)] = &[("compose.yaml", "services:\n  base: {image: x, ports: [\"80:80\"], environment: {A: \"1\"}, command: [a]}\n  web:\n    extends: base\n    ports: !reset []\n    command: !reset null\n    environment: !override {B: \"2\"}\n")];
+        let (dir, got) = config_yaml("ext_reset", files, &["compose.yaml"]);
+        assert_eq!(got, "name: ext_reset\nservices:\n  base:\n    command:\n      - a\n    environment:\n      A: \"1\"\n    image: x\n    networks:\n      default: null\n    ports:\n      - mode: ingress\n        target: 80\n        published: \"80\"\n        protocol: tcp\n  web:\n    environment:\n      B: \"2\"\n    image: x\n    networks:\n      default: null\nnetworks:\n  default:\n    name: ext_reset_default\n".replace("/w/ext_reset", &dir));
+    }
+
+    #[test]
+    fn override_file_merges_by_compose_go_merge_rules() {
+        let files: &[(&str, &str)] = &[("compose.override.yaml", "services:\n  a:\n    command: [echo, two]\n    ports: [\"80:80\", \"81:81\"]\n    environment: [B=2, A=3]\n    labels: {l2: b}\n    volumes: [\"./b:/a\", \"./c:/c\"]\n    dns: [1.1.1.1]\n    networks: {n2: {aliases: [x]}}\n    logging: {options: {c: d}}\n    ulimits: {nofile: 5}\n    healthcheck: {test: [CMD, b]}\n    depends_on: {c: {condition: service_healthy}}\n    extra_hosts: {h2: 2.2.2.2}\n    deploy: {resources: {limits: {cpus: \"0.5\"}}}\n  c: {image: z}\n"), ("compose.yaml", "services:\n  a:\n    image: x\n    command: echo one\n    ports: [\"80:80\"]\n    environment: {A: \"1\"}\n    labels: [l1=a]\n    volumes: [\"./a:/a\", \"v:/v\"]\n    dns: 8.8.8.8\n    networks: [n1]\n    logging: {driver: json-file, options: {a: b}}\n    ulimits: {nofile: {soft: 1, hard: 2}}\n    healthcheck: {test: [CMD, a], interval: 5s}\n    depends_on: [b]\n    extra_hosts: [\"h:1.1.1.1\"]\n    deploy: {resources: {limits: {memory: 10M}}}\n  b: {image: y}\nnetworks: {n1: {}, n2: {}}\nvolumes: {v: {}}\n")];
+        let (dir, got) = config_yaml("merge_extra", files, &["compose.yaml", "compose.override.yaml"]);
+        assert_eq!(got, "name: merge_extra\nservices:\n  a:\n    command:\n      - echo\n      - two\n    depends_on:\n      b:\n        condition: service_started\n        required: true\n      c:\n        condition: service_healthy\n        required: true\n    deploy:\n      resources:\n        limits:\n          cpus: 0.5\n          memory: \"10485760\"\n    dns:\n      - 8.8.8.8\n      - 1.1.1.1\n    environment:\n      A: \"3\"\n      B: \"2\"\n    extra_hosts:\n      - h2=2.2.2.2\n      - h=1.1.1.1\n    healthcheck:\n      test:\n        - CMD\n        - b\n      interval: 5s\n    image: x\n    labels:\n      l1: a\n      l2: b\n    logging:\n      driver: json-file\n      options:\n        a: b\n        c: d\n    networks:\n      n1: null\n      n2:\n        aliases:\n          - x\n    ports:\n      - mode: ingress\n        target: 80\n        published: \"80\"\n        protocol: tcp\n      - mode: ingress\n        target: 81\n        published: \"81\"\n        protocol: tcp\n    ulimits:\n      nofile: 5\n    volumes:\n      - type: bind\n        source: /w/merge_extra/b\n        target: /a\n        bind:\n          create_host_path: true\n      - type: volume\n        target: v:/v\n        volume: {}\n      - type: bind\n        source: /w/merge_extra/c\n        target: /c\n        bind:\n          create_host_path: true\n  b:\n    image: \"y\"\n    networks:\n      default: null\n  c:\n    image: z\n    networks:\n      default: null\nnetworks:\n  default:\n    name: merge_extra_default\n  n1:\n    name: merge_extra_n1\n  n2:\n    name: merge_extra_n2\n".replace("/w/merge_extra", &dir));
+    }
+
+    #[test]
+    fn include_resolves_paths_and_env_from_the_included_directory() {
+        let files: &[(&str, &str)] = &[("compose.yaml", "include:\n  - inc/compose.yaml\nservices:\n  main: {image: alpine, depends_on: [incsvc]}\n"), ("inc/.env", "INC_TAG=3.19\nFROM_INC=yes\n"), ("inc/compose.yaml", "services:\n  incsvc:\n    image: \"alpine:${INC_TAG:-latest}\"\n    volumes: [\"./data:/data\"]\n    env_file: e.env\n    environment: [FROM_INC]\nvolumes:\n  incvol: {}\n"), ("inc/e.env", "E=1\n")];
+        let (dir, got) = config_yaml("include_short", files, &["compose.yaml"]);
+        assert_eq!(got, "name: include_short\nservices:\n  incsvc:\n    environment:\n      E: \"1\"\n      FROM_INC: \"yes\"\n    image: alpine:3.19\n    networks:\n      default: null\n    volumes:\n      - type: bind\n        source: /w/include_short/inc/data\n        target: /data\n        bind:\n          create_host_path: true\n  main:\n    depends_on:\n      incsvc:\n        condition: service_started\n        required: true\n    image: alpine\n    networks:\n      default: null\nnetworks:\n  default:\n    name: include_short_default\n".replace("/w/include_short", &dir));
+    }
+
 
     #[test]
     fn go_paths() {

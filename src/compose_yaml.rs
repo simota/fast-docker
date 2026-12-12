@@ -188,8 +188,7 @@ pub fn path_string(path: &[String]) -> String {
     path.join(".")
 }
 
-/// The paths tagged `!reset` or `!override` in one document; `apply`
-/// removes them from what was merged before the document.
+/// compose-go `ResetProcessor`.
 #[derive(Clone, Default, Debug)]
 pub struct Resets(Vec<Path>);
 
@@ -288,11 +287,14 @@ pub fn load_documents(text: &[u8]) -> Result<Vec<(Value, Resets)>> {
     Ok(out)
 }
 
-const STR_TAG: &str = "tag:yaml.org,2002:str";
+/// yaml.v3 `resolvableTag`: other tags keep the scalar a string.
+fn resolvable(tag: Option<&str>) -> bool {
+    matches!(tag, None | Some("tag:yaml.org,2002:bool" | "tag:yaml.org,2002:null" | "tag:yaml.org,2002:int" | "tag:yaml.org,2002:float" | "tag:yaml.org,2002:timestamp"))
+}
 
 fn decode(node: &Node, prefix: &str) -> Result<Value> {
     match node {
-        Node::Scalar { value, tag, plain, .. } => Ok(if *plain && tag.as_deref() != Some(STR_TAG) { resolve_plain(value) } else { Value::String(value.clone()) }),
+        Node::Scalar { value, tag, plain, .. } => Ok(if *plain && resolvable(tag.as_deref()) { resolve_plain(value) } else { Value::String(value.clone()) }),
         Node::Seq { items, .. } => {
             let mut out = Vec::with_capacity(items.len());
             for (i, it) in items.iter().enumerate() {
@@ -312,7 +314,7 @@ fn decode(node: &Node, prefix: &str) -> Result<Value> {
                         continue;
                     }
                     Node::Scalar { value, tag, plain, line } => {
-                        let resolved = if *plain && tag.as_deref() != Some(STR_TAG) { resolve_plain(value) } else { Value::String(value.clone()) };
+                        let resolved = if *plain && resolvable(tag.as_deref()) { resolve_plain(value) } else { Value::String(value.clone()) };
                         match resolved {
                             Value::String(s) => (s, *line),
                             other => {
@@ -644,7 +646,6 @@ fn is_base60_float(s: &str) -> bool {
     i == b.len()
 }
 
-/// A tree to print, with mapping entries already in output order.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Out {
     Null,
@@ -1057,6 +1058,12 @@ mod tests {
     fn merge_keys_keep_explicit_and_earlier_values() {
         let docs = load_documents(b"x: &a {p: 1, q: 1}\ny: &b {q: 2, r: 2}\nz:\n  <<: [*a, *b]\n  p: 0\n").unwrap();
         assert_eq!(docs[0].0["z"], json!({"p": 0, "q": 1, "r": 2}));
+    }
+
+    #[test]
+    fn scalars_under_custom_tags_stay_strings_as_in_yaml_v3() {
+        let docs = load_documents(b"a: !override -1\nb: !!str 1\nc: !!int 7\n").unwrap();
+        assert_eq!(docs[0].0, json!({"a": "-1", "b": "1", "c": 7}));
     }
 
     #[test]

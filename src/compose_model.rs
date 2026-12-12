@@ -665,7 +665,6 @@ pub fn unit_bytes(v: &Value) -> i64 {
     }
 }
 
-/// A resource map of the project, typed as compose-go types it.
 #[derive(Clone, Copy)]
 pub enum Kind {
     Service,
@@ -815,7 +814,6 @@ fn go_json_string(x: &str, s: &mut String) {
     s.push('"');
 }
 
-/// Shortest decimal digits and exponent of `x` (`d.ddd` × 10^exp).
 fn shortest(x: f64, single: bool) -> (bool, String, i32) {
     let e = if single { format!("{:e}", x as f32) } else { format!("{:e}", x) };
     let neg = e.starts_with('-');
