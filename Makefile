@@ -11,9 +11,15 @@ GUEST_BIN := target/$(GUEST_TARGET)/release/fdock
 VM_DIR := target/release/vm
 GUEST_ENV := CC_aarch64_unknown_linux_musl=$(CURDIR)/scripts/zig-cc AR_aarch64_unknown_linux_musl="zig ar" CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld
 
-.PHONY: all build install uninstall guest vm
+.PHONY: all build install uninstall guest vm check
 
 all: build
+
+check:
+	python3 scripts/check_refs.py
+	python3 tests/bug_pbt/ledger.py
+	$(CARGO) clippy --all-targets -- -D warnings
+	$(CARGO) test
 
 ifeq ($(UNAME_S),Linux)
 build:

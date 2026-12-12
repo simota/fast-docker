@@ -13,10 +13,7 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      - run: python3 scripts/check_refs.py
-      - run: python3 tests/bug_pbt/ledger.py
-      - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test
+      - run: make check
 
   # fdock's CLI and the docker CLI driving fdock's Engine API must agree.
   cli-api-parity:
