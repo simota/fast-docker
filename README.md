@@ -2,6 +2,13 @@
 
 Daemonless, Docker-compatible container engine.
 
+## Requirements
+
+- Rust stable with clippy: `rust-toolchain.toml` (rustup installs it on the first `cargo` run)
+- `python3` for `scripts/check_refs.py` and `tests/bug_pbt/ledger.py`
+- Linux containers: `docker` on the host for `scripts/dev.sh` (`scripts/Dockerfile.dev`: Rust, docker CLI 27.5.1, compose v2.32.4, buildx v0.20.1)
+- macOS install: `zig`, `rustup target add aarch64-unknown-linux-musl`
+
 ## Build and install
 
 - Build (Linux, privileged dev container): `scripts/dev.sh cargo build --release`
