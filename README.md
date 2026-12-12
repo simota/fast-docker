@@ -2,6 +2,17 @@
 
 Daemonless, Docker-compatible container engine.
 
+## Requirements
+
+- Rust stable with clippy: `rust-toolchain.toml` (rustup installs it on the first `cargo` run)
+- `python3` for `make check`
+- Linux containers: `docker` on the host for `scripts/dev.sh` (`scripts/Dockerfile.dev`: Rust, docker CLI 27.5.1, compose v2.32.4, buildx v0.20.1)
+- macOS install: `zig`, `rustup target add aarch64-unknown-linux-musl`
+
+## Verify
+
+- `make check` on Linux, `scripts/dev.sh make check` elsewhere (the `tests/bug_pbt_system` target needs Linux-only crates): `scripts/check_refs.py`, `tests/bug_pbt/ledger.py`, `cargo clippy --all-targets -- -D warnings`, `cargo test`; passes when it exits 0. CI runs the same target.
+
 ## Build and install
 
 - Build (Linux, privileged dev container): `scripts/dev.sh cargo build --release`
@@ -19,7 +30,7 @@ Daemonless, Docker-compatible container engine.
 ## Tests
 
 - Unit tests: `cargo test` (any profile; also `scripts/dev.sh cargo test --release`)
-- CI (`.github/workflows/ci.yml`) runs `scripts/check_refs.py`, `tests/bug_pbt/ledger.py`, `cargo clippy --all-targets -- -D warnings`, `cargo test` and the CLI/API parity check
+- CI (`.github/workflows/ci.yml`) runs `make check` and the CLI/API parity check
 - CLI/API parity (inside `scripts/dev.sh bash`, or any root shell with cgroup v2 and a docker CLI): `FDOCK=target/release/fdock DOCKER=docker-cli tests/compat/cli_api_parity.sh` runs the same commands through `fdock` and through the docker CLI against fdock's Engine API and fails on any difference
 - Compose differential check against docker compose on the same engine (inside `scripts/dev.sh bash`, with `fdock system service --socket /var/run/docker.sock` running): `tests/compat/compose_diff.py [CASE...]`
 - Past-bug property tests: `cargo test bug_pbt`; records, mutants and system tests in [tests/bug_pbt/README.md](tests/bug_pbt/README.md)

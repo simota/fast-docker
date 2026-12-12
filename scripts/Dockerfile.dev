@@ -1,4 +1,5 @@
 FROM rust:1-bookworm
+RUN rustup toolchain install stable --profile minimal --component clippy
 RUN apt-get update && apt-get install -y --no-install-recommends iptables time procps iproute2 curl jq && rm -rf /var/lib/apt/lists/*
 RUN arch=$(uname -m) \
  && curl -fsSL https://download.docker.com/linux/static/stable/${arch}/docker-27.5.1.tgz | tar -xz -C /tmp \
