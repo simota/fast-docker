@@ -750,18 +750,13 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
         ("PUT", ["containers", id, "archive"]) if find_container(id).is_ok_and(|c| c.running()) => {
             let c = find_container(id)?;
             let path = req.q("path").unwrap_or("/").to_string();
+            let copy_uid_gid = go_bool(req.q("copyUIDGID"));
             let root = std::path::PathBuf::from(format!("/proc/{}/root", c.state.pid));
-            let dst = crate::mounts::secure_join(&root, &path);
-            if !dst.exists() {
-                return Err(not_found(format!("Could not find the file {} in container {}", path, c.name)));
-            }
-            if !dst.is_dir() {
-                bail!("extraction point is not a directory");
-            }
             {
                 let mut body = conn.body_reader(req);
-                image::unpack_tar(&mut body, &dst)?;
+                let extracted = extract_archive(&c, &root, &path, copy_uid_gid, &mut body);
                 io::copy(&mut body, &mut io::sink())?;
+                extracted?;
             }
             conn.empty(200)?;
         }
@@ -774,18 +769,14 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
                 io::copy(&mut conn.body_reader(req), &mut f)?;
             }
             let tp = tmp.path().to_path_buf();
-            let cname = c.name.clone();
-            crate::transfer::with_rootfs(&c, move |root| {
-                let dst = crate::mounts::secure_join(root, &path);
-                if !dst.exists() {
-                    bail!("Could not find the file {} in container {}", path, cname);
-                }
-                if !dst.is_dir() {
-                    bail!("extraction point is not a directory");
-                }
-                image::unpack_tar(std::fs::File::open(&tp)?, &dst)
-            })
-            .map_err(|e| if e.to_string().starts_with("Could not find") { not_found(e.to_string()) } else { e })?;
+            let copy_uid_gid = go_bool(req.q("copyUIDGID"));
+            let target = c.clone();
+            crate::transfer::with_rootfs(&c, move |root| extract_archive(&target, root, &path, copy_uid_gid, std::fs::File::open(&tp)?))
+                .map_err(|e| match e.to_string() {
+                    message if message.starts_with("Could not find") => not_found(message),
+                    message if message == ROOTFS_READ_ONLY || message == VOLUME_READ_ONLY => anyhow::Error::new(HttpError(400, message)),
+                    _ => e,
+                })?;
             conn.empty(200)?;
         }
         ("GET", ["containers", id, "export"]) => {
@@ -1688,6 +1679,31 @@ fn attach(conn: &mut Conn, req: &Request, c: &Container, st: &Shared) -> Result<
     }
     pump(conn.stream.try_clone()?, up);
     Ok(())
+}
+
+const ROOTFS_READ_ONLY: &str = "container rootfs is marked read-only";
+const VOLUME_READ_ONLY: &str = "mounted volume is marked read-only";
+
+fn go_bool(value: Option<&str>) -> bool {
+    !matches!(value.unwrap_or_default().trim().to_lowercase().as_str(), "" | "0" | "no" | "false" | "none")
+}
+
+fn extract_archive(c: &Container, root: &std::path::Path, path: &str, copy_uid_gid: bool, tar: impl Read) -> Result<()> {
+    let dst = crate::mounts::secure_join(root, path);
+    if !dst.exists() {
+        return Err(not_found(format!("Could not find the file {} in container {}", path, c.name)));
+    }
+    if !dst.is_dir() {
+        bail!("extraction point is not a directory");
+    }
+    let inside = std::path::Path::new("/").join(dst.strip_prefix(root)?);
+    match c.spec.mounts.iter().find(|m| inside.starts_with(&m.destination)) {
+        Some(m) if m.readonly => return Err(anyhow::Error::new(HttpError(400, VOLUME_READ_ONLY.into()))),
+        None if c.spec.read_only => return Err(anyhow::Error::new(HttpError(400, ROOTFS_READ_ONLY.into()))),
+        _ => {}
+    }
+    let owner = if copy_uid_gid && !c.spec.user.is_empty() { Some(crate::security::archive_owner(root, &c.spec.user)?) } else { None };
+    image::unpack_tar_as(tar, &dst, owner)
 }
 
 fn exec_start(conn: &mut Conn, req: &Request, st: &Shared, id: &str, detach: bool) -> Result<()> {

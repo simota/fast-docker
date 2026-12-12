@@ -720,6 +720,10 @@ pub fn set_opaque(dir: &Path) -> Result<()> {
 }
 
 pub fn unpack_tar<R: Read>(reader: R, dest: &Path) -> Result<()> {
+    unpack_tar_as(reader, dest, None)
+}
+
+pub fn unpack_tar_as<R: Read>(reader: R, dest: &Path, owner: Option<(u32, u32)>) -> Result<()> {
     let mut ar = tar::Archive::new(reader);
     ar.set_preserve_permissions(true);
     ar.set_preserve_ownerships(true);
@@ -750,9 +754,28 @@ pub fn unpack_tar<R: Read>(reader: R, dest: &Path) -> Result<()> {
             mknod_whiteout(&target)?;
             continue;
         }
-        entry
+        let unpacked = entry
             .unpack_in(dest)
             .with_context(|| format!("unpack {}", path.display()))?;
+        if let Some((uid, gid)) = owner.filter(|_| unpacked) {
+            let inside: PathBuf = path.components().filter(|c| matches!(c, std::path::Component::Normal(_))).collect();
+            change_owner(&dest.join(inside), uid, gid).with_context(|| format!("chown {}", path.display()))?;
+        }
+    }
+    Ok(())
+}
+
+fn change_owner(path: &Path, uid: u32, gid: u32) -> Result<()> {
+    let before = fs::symlink_metadata(path)?;
+    if before.is_symlink() {
+        std::os::unix::fs::lchown(path, Some(uid), Some(gid))?;
+        return Ok(());
+    }
+    let capability = xattr::get(path, "security.capability")?;
+    std::os::unix::fs::lchown(path, Some(uid), Some(gid))?;
+    fs::set_permissions(path, before.permissions())?;
+    if let Some(value) = capability {
+        xattr::set(path, "security.capability", &value)?;
     }
     Ok(())
 }
