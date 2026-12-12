@@ -56,6 +56,34 @@ $D cp /tmp/cpf apiweb:/tmp/cpf >/dev/null 2>&1
 check "docker cp in" "cpdata" "$($D exec apiweb cat /tmp/cpf 2>&1)"
 rm -f /tmp/cpout; $D cp apiweb:/tmp/cpf /tmp/cpout >/dev/null 2>&1
 check "docker cp out" "cpdata" "$(cat /tmp/cpout 2>&1)"
+
+owned_tar() { tar --owner=12 --group=34 --numeric-owner -C /tmp -cf - cpf; }
+owner_in() { $D cp "$1:$2" - 2>/dev/null | tar --numeric-owner -tvf - 2>&1; }
+for spec in "guest|405/100" "405|405/100" "|12/34"; do
+  c=$($D create --user "${spec%|*}" alpine true)
+  owned_tar | $D cp -a - "$c:/tmp" >/dev/null 2>&1
+  check "cp -a owner for user '${spec%|*}'" "${spec#*|}" "$(owner_in "$c" /tmp/cpf)"
+  $D rm "$c" >/dev/null 2>&1
+done
+c=$($D create --user guest alpine true)
+owned_tar | $D cp - "$c:/tmp" >/dev/null 2>&1
+check "cp keeps archive owner" "12/34" "$(owner_in "$c" /tmp/cpf)"
+$D rm "$c" >/dev/null 2>&1
+for user in 1000 1000:1000 guest:users nosuch; do
+  c=$($D create --user "$user" alpine true)
+  check "cp -a rejects user $user" "getent unable to find entry \"$user\" in passwd database" "$(owned_tar | $D cp -a - "$c:/tmp" 2>&1)"
+  $D rm "$c" >/dev/null 2>&1
+done
+c=$($D create --read-only alpine true)
+check "cp into read-only rootfs (created)" "container rootfs is marked read-only" "$($D cp /tmp/cpf "$c:/tmp" 2>&1)"
+$D rm "$c" >/dev/null 2>&1
+c=$($D run -d --read-only -v cpro:/etc/apk:ro -v cprw:/tmp alpine sleep 60)
+check "cp into read-only rootfs (running)" "container rootfs is marked read-only" "$($D cp /tmp/cpf "$c:/home" 2>&1)"
+check "cp into read-only volume" "mounted volume is marked read-only" "$($D cp /tmp/cpf "$c:/etc/apk" 2>&1)"
+$D cp /tmp/cpf "$c:/tmp" >/dev/null 2>&1
+check "cp into volume of a read-only rootfs" "cpdata" "$($D exec "$c" cat /tmp/cpf 2>&1)"
+$D rm -f "$c" >/dev/null 2>&1
+$D volume rm cpro cprw >/dev/null 2>&1
 check "docker diff" "/tmp/cpf" "$($D diff apiweb 2>&1)"
 $D stop -t 1 apiweb >/dev/null 2>&1
 check "docker stop" "exited" "$($D inspect -f '{{.State.Status}}' apiweb 2>&1)"

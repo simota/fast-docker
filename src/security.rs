@@ -1,6 +1,8 @@
 use crate::util;
 use anyhow::{anyhow, bail, Result};
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 
 pub const CAP_NAMES: [&str; 41] = [
     "CHOWN", "DAC_OVERRIDE", "DAC_READ_SEARCH", "FOWNER", "FSETID", "KILL", "SETGID", "SETUID",
@@ -300,6 +302,41 @@ fn parse_db(path: &str) -> Vec<Vec<String>> {
         .collect()
 }
 
+fn passwd_ids(passwd: &str, matches: impl Fn(&str, u32) -> bool) -> Option<(u32, u32)> {
+    passwd.lines().map(str::trim).filter(|l| !l.is_empty()).find_map(|line| {
+        let fields: Vec<&str> = line.split(':').collect();
+        let id = |i: usize| fields.get(i).and_then(|f| f.parse().ok()).unwrap_or(0);
+        matches(fields[0], id(2)).then(|| (id(2), id(3)))
+    })
+}
+
+fn require_getent(root: &Path) -> Result<()> {
+    for dir in ["usr/local/sbin", "usr/local/bin", "usr/sbin", "usr/bin", "sbin", "bin"] {
+        let binary = crate::mounts::secure_join(root, &format!("{}/getent", dir));
+        if !fs::metadata(&binary).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0) {
+            continue;
+        }
+        if binary.file_name().is_some_and(|n| n == "getent") {
+            return Ok(());
+        }
+        let resolved = Path::new("/").join(binary.strip_prefix(root)?);
+        bail!("unable to find getent command: Binary \"getent\" does not resolve to a binary of that name in $PATH ({:?})", resolved.display().to_string());
+    }
+    bail!("unable to find getent command: exec: \"getent\": executable file not found in $PATH")
+}
+
+pub fn archive_owner(root: &Path, user: &str) -> Result<(u32, u32)> {
+    let passwd = fs::read_to_string(crate::mounts::secure_join(root, "etc/passwd")).unwrap_or_default();
+    if let Some(ids) = passwd_ids(&passwd, |name, _| name == user) {
+        return Ok(ids);
+    }
+    require_getent(root)?;
+    user.parse()
+        .ok()
+        .and_then(|wanted: u32| passwd_ids(&passwd, |_, uid| uid == wanted))
+        .ok_or_else(|| anyhow!("getent unable to find entry {:?} in passwd database", user))
+}
+
 pub fn resolve_user(spec: &str, group_add: &[String]) -> Result<User> {
     let passwd = parse_db("/etc/passwd");
     let groups = parse_db("/etc/group");
@@ -369,6 +406,71 @@ pub fn switch_user(u: &User) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[derive(Debug, Clone, Copy)]
+    enum Getent {
+        Absent,
+        Binary,
+        LinkToMultiCall,
+    }
+
+    fn moby_owner(user: &str, passwd: &[(&str, u32, u32)], getent: Getent) -> std::result::Result<(u32, u32), String> {
+        if let Some(e) = passwd.iter().find(|e| e.0 == user) {
+            return Ok((e.1, e.2));
+        }
+        match getent {
+            Getent::Absent => Err("unable to find getent command: exec: \"getent\": executable file not found in $PATH".into()),
+            Getent::LinkToMultiCall => Err("unable to find getent command: Binary \"getent\" does not resolve to a binary of that name in $PATH (\"/bin/multicall\")".into()),
+            Getent::Binary => {
+                let numeric = !user.is_empty() && user.bytes().all(|b| b.is_ascii_digit());
+                passwd
+                    .iter()
+                    .find(|e| numeric && user.parse() == Ok(e.1))
+                    .map(|e| (e.1, e.2))
+                    .ok_or_else(|| format!("getent unable to find entry \"{}\" in passwd database", user))
+            }
+        }
+    }
+
+    fn container_root(passwd: &[(&str, u32, u32)], getent: Getent) -> std::path::PathBuf {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let root = std::env::temp_dir().join(format!("fdock-owner-{}", util::random_id()));
+        std::fs::create_dir_all(root.join("etc")).unwrap();
+        std::fs::create_dir_all(root.join("bin")).unwrap();
+        std::fs::create_dir_all(root.join("usr/bin")).unwrap();
+        let lines: String = passwd.iter().map(|(n, u, g)| format!("{}:x:{}:{}::/:/bin/sh\n", n, u, g)).collect();
+        std::fs::write(root.join("etc/passwd"), lines).unwrap();
+        std::fs::write(root.join("etc/group"), "app:x:77:\nstaff:x:50:app,guest\n").unwrap();
+        let executable = |path: &str| {
+            std::fs::write(root.join(path), "").unwrap();
+            std::fs::set_permissions(root.join(path), std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        match getent {
+            Getent::Absent => {}
+            Getent::Binary => executable("usr/bin/getent"),
+            Getent::LinkToMultiCall => {
+                executable("bin/multicall");
+                symlink("/bin/multicall", root.join("usr/bin/getent")).unwrap();
+            }
+        }
+        root
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn archive_owner_follows_moby(
+            passwd in proptest::collection::vec((proptest::sample::select(vec!["root", "app", "guest", "1000"]), proptest::sample::select(vec![0u32, 405, 1000, 1001]), proptest::sample::select(vec![0u32, 50, 100])), 0..4),
+            name in proptest::sample::select(vec!["root", "app", "guest", "nosuch", "0", "405", "1000", "1001", "4242"]),
+            group in proptest::sample::select(vec!["", ":0", ":1000", ":app", ":staff", ":nosuch"]),
+            getent in proptest::sample::select(vec![Getent::Absent, Getent::Binary, Getent::LinkToMultiCall]),
+        ) {
+            let user = format!("{}{}", name, group);
+            let root = container_root(&passwd, getent);
+            let actual = archive_owner(&root, &user).map_err(|e| e.to_string());
+            std::fs::remove_dir_all(&root).unwrap();
+            proptest::prop_assert_eq!(actual, moby_owner(&user, &passwd, getent));
+        }
+    }
 
     #[test]
     fn caps() {

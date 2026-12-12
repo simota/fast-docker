@@ -29,6 +29,7 @@ pub struct ExecProcess {
 pub enum ExecIo {
     Inherit,
     Pipes,
+    Null,
 }
 
 pub fn spawn(c: &Container, o: &ExecOpts, io: ExecIo) -> Result<ExecProcess> {
@@ -132,6 +133,14 @@ pub fn spawn(c: &Container, o: &ExecOpts, io: ExecIo) -> Result<ExecProcess> {
                 Err(e) => {
                     let _ = util::write_all_fd(err_w, format!("125\n{:#}", e).as_bytes());
                     unsafe { libc::_exit(125) };
+                }
+            }
+        } else if let ExecIo::Null = io {
+            let n = cstr("/dev/null");
+            unsafe {
+                let fd = libc::open(n.as_ptr(), libc::O_RDWR);
+                for std in 0..3 {
+                    libc::dup2(fd, std);
                 }
             }
         } else if !inherit {

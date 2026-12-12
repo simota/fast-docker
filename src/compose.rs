@@ -7,6 +7,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -530,15 +531,19 @@ impl<R: BufRead> Read for Chunked<R> {
 
 impl Api {
     fn send(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Response> {
+        let payload = body.map(|b| b.to_string());
+        self.send_bytes(method, path, payload.as_ref().map(|p| ("application/json", p.as_bytes())))
+    }
+
+    fn send_bytes(&self, method: &str, path: &str, body: Option<(&str, &[u8])>) -> Result<Response> {
         let mut s = api::connect_in_process()?;
-        let payload = body.map(|b| b.to_string()).unwrap_or_default();
         let mut head = format!("{} {} HTTP/1.1\r\nHost: compose\r\nConnection: close\r\n", method, path);
-        if body.is_some() {
-            head.push_str(&format!("Content-Type: application/json\r\nContent-Length: {}\r\n", payload.len()));
+        if let Some((kind, payload)) = body {
+            head.push_str(&format!("Content-Type: {}\r\nContent-Length: {}\r\n", kind, payload.len()));
         }
         head.push_str("\r\n");
         s.write_all(head.as_bytes())?;
-        s.write_all(payload.as_bytes())?;
+        s.write_all(body.map(|b| b.1).unwrap_or_default())?;
         let mut r = BufReader::new(s);
         let mut status = String::new();
         r.read_line(&mut status)?;
@@ -568,7 +573,14 @@ impl Api {
     }
 
     fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value> {
-        let mut resp = self.send(method, path, body)?;
+        Self::decode(self.send(method, path, body)?)
+    }
+
+    fn put_archive(&self, path: &str, tar: &[u8]) -> Result<Value> {
+        Self::decode(self.send_bytes("PUT", path, Some(("application/x-tar", tar)))?)
+    }
+
+    fn decode(mut resp: Response) -> Result<Value> {
         let mut text = String::new();
         resp.body.read_to_string(&mut text)?;
         let v: Value = if text.trim().is_empty() { Value::Null } else { serde_json::from_str(&text).unwrap_or(Value::String(text.clone())) };
@@ -1411,11 +1423,159 @@ fn mounts_for(p: &Project, s: &Value) -> Result<(Vec<String>, Vec<Value>)> {
                 }
             };
             let def = &p.doc[kind][&src];
+            if kind == "secrets" && def["environment"].is_string() {
+                continue;
+            }
             let file = def["file"].as_str().ok_or_else(|| anyhow!("{} {:?} must be a file for local projects", &kind[..kind.len() - 1], src))?;
             mounts.push(json!({"Type": "bind", "Source": p.resolve_path(file), "Target": target, "ReadOnly": true, "BindOptions": {"CreateMountpoint": true}}));
         }
     }
     Ok((binds, mounts))
+}
+
+struct SecretFile {
+    target: String,
+    mode: u32,
+    uid: Option<u64>,
+    gid: Option<u64>,
+    content: String,
+}
+
+impl SecretFile {
+    fn archive(&self) -> Result<Vec<u8>> {
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(tar::EntryType::Regular);
+        header.set_size(self.content.len() as u64);
+        header.set_mode(self.mode);
+        header.set_uid(self.uid.unwrap_or(0));
+        header.set_gid(self.gid.unwrap_or(0));
+        header.set_mtime(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs());
+        let mut builder = tar::Builder::new(Vec::new());
+        builder.append_data(&mut header, self.target.trim_start_matches('/'), self.content.as_bytes())?;
+        Ok(builder.into_inner()?)
+    }
+}
+
+fn file_mode(v: &Value) -> Result<u32> {
+    let parsed = match v {
+        Value::Null => Some(0o444),
+        Value::Number(n) => n.as_u64().and_then(|n| u32::try_from(n).ok()),
+        Value::String(s) => match s.strip_prefix("0o").or_else(|| s.strip_prefix('0').filter(|r| !r.is_empty())) {
+            Some(octal) => u32::from_str_radix(octal, 8).ok(),
+            None => s.parse().ok(),
+        },
+        _ => None,
+    };
+    parsed.ok_or_else(|| anyhow!("invalid file mode: {}", scalar(v)))
+}
+
+fn environment_secrets(p: &Project, s: &Value) -> Result<Vec<SecretFile>> {
+    let mut out = Vec::new();
+    for item in s["secrets"].as_array().into_iter().flatten() {
+        let source = item.as_str().map(String::from).unwrap_or_else(|| scalar(&item["source"]));
+        let def = &p.doc["secrets"][&source];
+        let Some(variable) = def["environment"].as_str() else {
+            continue;
+        };
+        let target = match scalar(&item["target"]) {
+            t if t.is_empty() => format!("/run/secrets/{}", source),
+            t if t.starts_with('/') => t,
+            t => format!("/run/secrets/{}", t),
+        };
+        let content = p.lookup_env(variable).ok_or_else(|| {
+            let name = def["name"].as_str().map(String::from).unwrap_or_else(|| format!("{}_{}", p.name, source));
+            anyhow!("environment variable {:?} required by file {:?} is not set", variable, name)
+        })?;
+        let id = |key: &str| -> Result<Option<u64>> {
+            match scalar(&item[key]) {
+                v if v.is_empty() => Ok(None),
+                v => Ok(Some(v.parse().with_context(|| format!("invalid {}: {:?}", key, v))?)),
+            }
+        };
+        out.push(SecretFile { mode: file_mode(&item["mode"])?, uid: id("uid")?, gid: id("gid")?, target, content });
+    }
+    Ok(out)
+}
+
+fn device_request(v: &Value, path: &str, implied: Option<&str>) -> Result<Value> {
+    let (count, ids) = (&v["count"], &v["device_ids"]);
+    if !count.is_null() && !ids.is_null() {
+        bail!("{}: \"count\" and \"device_ids\" attributes are exclusive", path);
+    }
+    let count = match count {
+        Value::Null if ids.is_null() => -1,
+        Value::Null => 0,
+        Value::String(s) if s.eq_ignore_ascii_case("all") => -1,
+        other => scalar(other).parse::<i64>().map_err(|_| anyhow!("invalid value {:?}, the only value allowed is 'all' or a number", scalar(other)))?,
+    };
+    let mut capabilities = v["capabilities"].as_array().map(|a| a.iter().map(scalar).collect::<Vec<_>>());
+    if let Some(c) = implied {
+        capabilities.get_or_insert_with(Vec::new).push(c.to_string());
+    }
+    let options: BTreeMap<String, String> = kv_list(&v["options"], '=').into_iter().map(|(k, v)| (k, v.unwrap_or_default())).collect();
+    Ok(json!({
+        "Driver": scalar(&v["driver"]),
+        "Count": count,
+        "DeviceIDs": ids.as_array().map(|a| a.iter().map(scalar).collect::<Vec<_>>()),
+        "Capabilities": [capabilities],
+        "Options": if options.is_empty() { Value::Null } else { json!(options) },
+    }))
+}
+
+fn device_requests(service: &str, s: &Value) -> Result<Vec<Value>> {
+    let mut out = Vec::new();
+    let path = format!("services.{}.deploy.resources.reservations.devices.[]", service);
+    for d in s["deploy"]["resources"]["reservations"]["devices"].as_array().into_iter().flatten() {
+        out.push(device_request(d, &path, None)?);
+    }
+    if !s["gpus"].is_null() {
+        let gpus = s["gpus"].as_array().ok_or_else(|| anyhow!("services.{}.gpus must be a list", service))?;
+        let path = format!("services.{}.gpus.[]", service);
+        for d in gpus {
+            out.push(device_request(d, &path, Some("gpu"))?);
+        }
+    }
+    Ok(out)
+}
+
+fn hook_exec(hook: &Value, attached: bool) -> Result<Value> {
+    let env: Vec<String> = kv_list(&hook["environment"], '=').into_iter().map(|(k, v)| match v {
+        Some(v) => format!("{}={}", k, v),
+        None => k,
+    }).collect();
+    Ok(json!({
+        "User": scalar(&hook["user"]),
+        "Privileged": scalar(&hook["privileged"]) == "true",
+        "Env": env,
+        "WorkingDir": scalar(&hook["working_dir"]),
+        "Cmd": command(&hook["command"])?,
+        "AttachStdout": attached,
+        "AttachStderr": attached,
+        "Detach": !attached,
+    }))
+}
+
+fn demux_lines(mut stream: impl Read, mut line: impl FnMut(&str)) -> Result<()> {
+    let mut pending: Vec<u8> = Vec::new();
+    let mut header = [0u8; 8];
+    loop {
+        match stream.read_exact(&mut header) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+            Err(e) => return Err(e.into()),
+        }
+        let size = u32::from_be_bytes([header[4], header[5], header[6], header[7]]);
+        (&mut stream).take(u64::from(size)).read_to_end(&mut pending)?;
+        while let Some(end) = pending.iter().position(|b| *b == b'\n') {
+            let rest = pending.split_off(end + 1);
+            line(&String::from_utf8_lossy(&pending[..end]));
+            pending = rest;
+        }
+    }
+    if !pending.is_empty() {
+        line(&String::from_utf8_lossy(&pending));
+    }
+    Ok(())
 }
 
 fn healthcheck(v: &Value) -> Result<Option<Value>> {
@@ -1460,6 +1620,7 @@ struct Compose {
     p: Project,
     api: Api,
     out: Mutex<()>,
+    hook_prefix_width: AtomicUsize,
 }
 
 #[derive(Clone)]
@@ -1874,6 +2035,7 @@ impl Compose {
             let ctr = parts.get(1).map(|x| x.to_string()).unwrap_or_else(|| host.clone());
             json!({"PathOnHost": host, "PathInContainer": ctr, "CgroupPermissions": parts.get(2).copied().unwrap_or("rwm")})
         }).collect();
+        let device_requests = device_requests(service, s)?;
         let limits = &s["deploy"]["resources"]["limits"];
         let reservations = &s["deploy"]["resources"]["reservations"];
         let nano_cpus = match s["cpus"].as_f64().or_else(|| s["cpus"].as_str().and_then(|c| c.parse().ok())).or_else(|| limits["cpus"].as_f64().or_else(|| limits["cpus"].as_str().and_then(|c| c.parse().ok()))) {
@@ -1999,6 +2161,7 @@ impl Compose {
                 "CgroupParent": s["cgroup_parent"].as_str().unwrap_or(""),
                 "CpusetCpus": scalar(&s["cpuset"]),
                 "Devices": devices,
+                "DeviceRequests": if device_requests.is_empty() { Value::Null } else { json!(device_requests) },
                 "PidsLimit": s["pids_limit"].as_i64().or_else(|| limits["pids"].as_i64()),
                 "Ulimits": ulimits,
                 "OomKillDisable": s["oom_kill_disable"].as_bool().unwrap_or(false),
@@ -2025,6 +2188,56 @@ impl Compose {
         Ok(())
     }
 
+    fn inject_secrets(&self, id: &str, service: &str) -> Result<()> {
+        for secret in environment_secrets(&self.p, &self.p.services()[service])? {
+            let owner = if secret.uid.is_some() || secret.gid.is_some() { "&copyUIDGID=true" } else { "" };
+            self.api.put_archive(&format!("/containers/{}/archive?path=%2F{}", id, owner), &secret.archive()?).map_err(|e| anyhow!("Error response from daemon: {}", e))?;
+        }
+        Ok(())
+    }
+
+    fn hooks(&self, service: &str, kind: &str) -> &[Value] {
+        self.p.services().get(service).and_then(|s| s[kind].as_array()).map(Vec::as_slice).unwrap_or_default()
+    }
+
+    fn needs_stop(&self, c: &Ctr) -> bool {
+        c.running() || (!c.oneoff && !self.hooks(&c.service, "pre_stop").is_empty())
+    }
+
+    fn run_hook(&self, id: &str, container: &str, service: &str, hook: &Value, attached: bool) -> Result<()> {
+        let daemon = |e: anyhow::Error| anyhow!("Error response from daemon: {}", e);
+        let exec = self.api.post(&format!("/containers/{}/exec", id), Some(&hook_exec(hook, attached)?)).map_err(daemon)?;
+        let exec = scalar(&exec["Id"]);
+        let tty = self.p.services()[service]["tty"].as_bool().unwrap_or(false);
+        let start = format!("/exec/{}/start", exec);
+        let options = json!({"Detach": !attached, "Tty": tty});
+        if attached {
+            let response = self.api.send("POST", &start, Some(&options))?;
+            if response.status >= 400 {
+                Api::decode(response).map_err(daemon)?;
+                return Ok(());
+            }
+            let source = format!("{} ->", short_name(&self.p.name, container));
+            self.hook_prefix_width.fetch_max(source.len(), Ordering::SeqCst);
+            demux_lines(response.body, |line| {
+                let _g = self.out.lock().unwrap();
+                println!("{:<w$} | {}", source, line, w = source.len() + 1);
+            })?;
+        } else if self.api.post(&start, Some(&options)).is_err() {
+            return Ok(());
+        }
+        loop {
+            let state = self.api.get(&format!("/exec/{}/json", exec))?;
+            if state["Running"].as_bool() != Some(true) {
+                return match state["ExitCode"].as_i64() {
+                    Some(code) if code != 0 => Err(anyhow!("{} hook exited with status {}", service, code)),
+                    _ => Ok(()),
+                };
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
     fn create_container(&self, service: &str, number: usize, image_id: &str) -> Result<String> {
         let name = self.p.container_name(service, number);
         let (body, _) = self.create_body(service, number, image_id, None)?;
@@ -2033,6 +2246,7 @@ impl Compose {
         let v = self.api.post(&format!("/containers/create?name={}{}", enc(&name), platform), Some(&body)).map_err(|e| anyhow!("Error response from daemon: {}", e))?;
         let id = scalar(&v["Id"]);
         self.connect_extra_networks(&id, service, &name)?;
+        self.inject_secrets(&id, service)?;
         self.progress("Container", &name, "Created");
         Ok(id)
     }
@@ -2050,6 +2264,9 @@ impl Compose {
 
     fn stop_container(&self, c: &Ctr, timeout: Option<i64>) -> Result<()> {
         self.progress("Container", &c.name, "Stopping");
+        for hook in self.hooks(&c.service, "pre_stop") {
+            self.run_hook(&c.id, &c.name, &c.service, hook, false)?;
+        }
         let t = timeout.map(|t| format!("?t={}", t)).unwrap_or_default();
         match self.api.post(&format!("/containers/{}/stop{}", c.id, t), None) {
             Ok(_) => {}
@@ -2106,7 +2323,7 @@ impl Compose {
         Ok(())
     }
 
-    fn start_service(&self, service: &str, only: Option<&BTreeSet<String>>) -> Result<()> {
+    fn start_service(&self, service: &str, only: Option<&BTreeSet<String>>, attached: bool) -> Result<()> {
         for (dep, cond, _, required) in self.p.deps(service) {
             if self.p.services().contains_key(&dep) {
                 self.wait_condition(&dep, &cond, required)?;
@@ -2118,6 +2335,9 @@ impl Compose {
             }
             self.progress("Container", &c.name, "Starting");
             self.api.post(&format!("/containers/{}/start", c.id), None).map_err(|e| anyhow!("Error response from daemon: {}", e))?;
+            for hook in self.hooks(service, "post_start") {
+                self.run_hook(&c.id, &c.name, service, hook, attached)?;
+            }
             self.progress("Container", &c.name, "Started");
         }
         Ok(())
@@ -2134,7 +2354,7 @@ impl Compose {
         if !orphans.is_empty() {
             if remove_orphans {
                 for c in &orphans {
-                    if c.running() {
+                    if self.needs_stop(c) {
                         self.stop_container(c, None)?;
                     }
                     self.remove_container(c, false, false)?;
@@ -2154,7 +2374,7 @@ impl Compose {
             let existing = self.service_containers(svc, true)?;
             let hash = config_hash(&self.p.services()[svc]);
             for c in existing.iter().filter(|c| c.number > want) {
-                if c.running() {
+                if self.needs_stop(c) {
                     self.stop_container(c, None)?;
                 }
                 self.remove_container(c, false, false)?;
@@ -2175,6 +2395,7 @@ impl Compose {
                             let v = self.api.post(&format!("/containers/create?name={}", enc(&name)), Some(&body))?;
                             let id = scalar(&v["Id"]);
                             self.connect_extra_networks(&id, svc, &name)?;
+                            self.inject_secrets(&id, svc)?;
                             self.progress("Container", &c.name, "Recreated");
                             touched.insert(id);
                         } else {
@@ -2400,11 +2621,20 @@ impl Compose {
         Ok(())
     }
 
+    fn announce_attach(&self, services: &[String]) -> Result<()> {
+        let names: Vec<String> = self.selected_containers(services, true)?.iter().map(|c| short_name(&self.p.name, &c.name)).collect();
+        println!("Attaching to {}", names.join(", "));
+        Ok(())
+    }
+
+    fn attach_width(&self, ctrs: &[Ctr]) -> usize {
+        let hooks = self.hook_prefix_width.load(Ordering::SeqCst);
+        ctrs.iter().map(|c| short_name(&self.p.name, &c.name).len()).fold(hooks, usize::max)
+    }
+
     fn attach_and_wait(&self, services: &[String], no_prefix: bool, abort: bool, exit_code_from: Option<&str>, timeout: Option<i64>) -> Result<i32> {
         let ctrs = self.selected_containers(services, true)?;
-        let names: Vec<String> = ctrs.iter().map(|c| short_name(&self.p.name, &c.name)).collect();
-        println!("Attaching to {}", names.join(", "));
-        let width = names.iter().map(|n| n.len()).max().unwrap_or(0);
+        let width = self.attach_width(&ctrs);
         let lock = Arc::new(Mutex::new(()));
         let exits: Arc<Mutex<Vec<(String, String, i64)>>> = Arc::new(Mutex::new(Vec::new()));
         let (tx, rx) = std::sync::mpsc::channel::<std::result::Result<(String, String, i64), String>>();
@@ -2440,8 +2670,8 @@ impl Compose {
             }
             if abort {
                 println!("Aborting on container exit...");
-                for c in self.selected_containers(services, false)? {
-                    let _ = self.stop_container(&c, timeout);
+                for c in self.selected_containers(services, true)?.iter().filter(|c| self.needs_stop(c)) {
+                    self.stop_container(c, timeout)?;
                 }
                 break;
             }
@@ -2482,9 +2712,7 @@ impl Compose {
     /// attached as they appear. Runs until the watch session fails.
     fn attach_and_watch(&self, services: &[String], no_prefix: bool, triggers: Vec<crate::watch::Trigger>, quiet: bool, prune: bool) -> Result<i32> {
         let ctrs = self.selected_containers(services, true)?;
-        let names: Vec<String> = ctrs.iter().map(|c| short_name(&self.p.name, &c.name)).collect();
-        println!("Attaching to {}", names.join(", "));
-        let width = names.iter().map(|n| n.len()).max().unwrap_or(0);
+        let width = self.attach_width(&ctrs);
         let lock = Arc::new(Mutex::new(()));
         let attach = |c: &Ctr| -> Result<()> {
             let ct = Container::load(&c.id)?;
@@ -2764,7 +2992,7 @@ impl WatchSession<'_> {
         let res = (|| -> Result<()> {
             let touched = self.c.converge(&names, &scale, false, true, false, false, false, None, true)?;
             for s in &names {
-                self.c.start_service(s, Some(&touched))?;
+                self.c.start_service(s, Some(&touched), self.attach.is_some())?;
             }
             if let Some(tx) = &self.attach {
                 for ct in self.c.selected_containers(&names, false)? {
@@ -2843,7 +3071,7 @@ fn run(a: ComposeArgs) -> Result<i32> {
         return cmd_ls(*all, *quiet, format.as_deref(), filter);
     }
     let p = Project::load(&a)?;
-    let c = Compose { p, api: Api, out: Mutex::new(()) };
+    let c = Compose { p, api: Api, out: Mutex::new(()), hook_prefix_width: AtomicUsize::new(0) };
     match a.cmd {
         ComposeCmd::Up { detach, build, no_build, force_recreate, no_recreate, no_deps, no_start, remove_orphans, scale, wait, wait_timeout, timeout, abort_on_container_exit, exit_code_from, pull, quiet_pull, no_log_prefix, no_color: _, always_recreate_deps: _, watch, services } => {
             let selected = c.p.select(&services, !no_deps)?;
@@ -2864,21 +3092,23 @@ fn run(a: ComposeArgs) -> Result<i32> {
             }
             if let Some(triggers) = triggers {
                 let attach: Vec<String> = if services.is_empty() { selected.clone() } else { services.clone() };
+                c.announce_attach(&attach)?;
                 for s in &selected {
-                    c.start_service(s, Some(&touched))?;
+                    c.start_service(s, Some(&touched), true)?;
                 }
                 return c.attach_and_watch(&attach, no_log_prefix, triggers, false, true);
             }
             if !detach && !wait {
                 let attach: Vec<String> = if services.is_empty() { selected.clone() } else { services.clone() };
+                c.announce_attach(&attach)?;
                 for s in &selected {
-                    c.start_service(s, Some(&touched))?;
+                    c.start_service(s, Some(&touched), true)?;
                 }
                 let abort = abort_on_container_exit || exit_code_from.is_some();
                 return c.attach_and_wait(&attach, no_log_prefix, abort, exit_code_from.as_deref(), timeout);
             }
             for s in &selected {
-                c.start_service(s, Some(&touched))?;
+                c.start_service(s, Some(&touched), false)?;
             }
             if wait {
                 let deadline = wait_timeout.map(|t| Instant::now() + Duration::from_secs(t));
@@ -2921,7 +3151,7 @@ fn run(a: ComposeArgs) -> Result<i32> {
                 bail!("service {:?} has no container to start", selected.first().cloned().unwrap_or_default());
             }
             for s in &selected {
-                c.start_service(s, None)?;
+                c.start_service(s, None, false)?;
             }
             Ok(0)
         }
@@ -2930,7 +3160,7 @@ fn run(a: ComposeArgs) -> Result<i32> {
             for level in c.p.levels(&order).iter().rev() {
                 let mut ctrs: Vec<Ctr> = Vec::new();
                 for s in level {
-                    ctrs.extend(c.service_containers(s, false)?);
+                    ctrs.extend(c.service_containers(s, true)?.into_iter().filter(|x| c.needs_stop(x)));
                 }
                 c.for_each_parallel(ctrs, |c, ct| c.stop_container(ct, timeout))?;
             }
@@ -2957,7 +3187,7 @@ fn run(a: ComposeArgs) -> Result<i32> {
         ComposeCmd::Rm { force, stop, volumes, services } => {
             let mut ctrs = c.selected_containers(&services, true)?;
             if stop {
-                for ct in ctrs.iter().filter(|x| x.running()) {
+                for ct in ctrs.iter().filter(|x| c.needs_stop(x)) {
                     c.stop_container(ct, None)?;
                 }
                 ctrs = c.selected_containers(&services, true)?;
@@ -3056,7 +3286,7 @@ fn run(a: ComposeArgs) -> Result<i32> {
             if !deps.is_empty() {
                 c.converge(&deps, &HashMap::new(), build, false, false, false, remove_orphans, pull.as_deref(), quiet_pull)?;
                 for d in &deps {
-                    c.start_service(d, None)?;
+                    c.start_service(d, None, false)?;
                 }
             } else {
                 c.ensure_networks(std::slice::from_ref(&service))?;
@@ -3094,6 +3324,7 @@ fn run(a: ComposeArgs) -> Result<i32> {
             let v = c.api.post(&format!("/containers/create?name={}", enc(&cname)), Some(&body))?;
             let id = scalar(&v["Id"]);
             c.connect_extra_networks(&id, &service, &cname)?;
+            c.inject_secrets(&id, &service)?;
             if detach {
                 c.api.post(&format!("/containers/{}/start", id), None)?;
                 println!("{}", cname);
@@ -3211,7 +3442,7 @@ fn run(a: ComposeArgs) -> Result<i32> {
             let selected = c.p.select(&names, !no_deps)?;
             let touched = c.converge(&selected, &scale, false, false, false, false, false, None, false)?;
             for s in &selected {
-                c.start_service(s, Some(&touched))?;
+                c.start_service(s, Some(&touched), false)?;
             }
             Ok(0)
         }
@@ -3270,7 +3501,7 @@ fn run(a: ComposeArgs) -> Result<i32> {
                 let selected = c.p.select(&services, true)?;
                 let touched = c.converge(&selected, &HashMap::new(), false, false, false, false, false, None, quiet)?;
                 for s in &selected {
-                    c.start_service(s, Some(&touched))?;
+                    c.start_service(s, Some(&touched), false)?;
                 }
             }
             let session = WatchSession { c: &c, triggers, quiet, prune, out: Arc::new(Mutex::new(())), attach: None };
@@ -3430,7 +3661,7 @@ fn cmd_down(c: &Compose, volumes: bool, rmi: Option<&str>, remove_orphans: bool,
     groups.push(targets.iter().filter(|x| !known.contains(&x.service)).cloned().collect());
     for g in groups {
         c.for_each_parallel(g, |c, ct| {
-            if ct.running() {
+            if c.needs_stop(ct) {
                 c.stop_container(ct, timeout)?;
             }
             c.remove_container(ct, false, false)
@@ -3812,6 +4043,142 @@ mod tests {
             }
             _ => panic!("not volumes"),
         }
+    }
+
+    fn project(yaml: &str, env: &str) -> Compose {
+        use clap::Parser;
+        let dir = std::env::temp_dir().join(format!("fdock-compose-{}", util::random_id()));
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join("compose.yml");
+        std::fs::write(&file, yaml).unwrap();
+        std::fs::write(dir.join(".env"), env).unwrap();
+        let args = ComposeCli::try_parse_from(["compose", "-p", "p", "-f", file.to_str().unwrap(), "config"]).unwrap().args;
+        let p = Project::load(&args).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        Compose { p, api: Api, out: Mutex::new(()), hook_prefix_width: AtomicUsize::new(0) }
+    }
+
+    #[test]
+    fn create_body_sends_device_requests_as_docker_compose_does() {
+        let c = project(
+            "services:
+  none: {image: alpine}
+  gpus:
+    image: alpine
+    gpus:
+      - driver: nvidia
+        count: 2
+      - {}
+      - device_ids: ['0', '1']
+        capabilities: [compute, utility]
+        options: {k: v, n: 1}
+      - count: all
+        options: ['a=b', c]
+  both:
+    image: alpine
+    gpus: [{driver: cdi, device_ids: [v/c=1]}]
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - capabilities: [gpu]
+            - {driver: nvidia, count: '3', capabilities: [tpu]}
+",
+            "",
+        );
+        let requests = |service: &str| c.create_body(service, 1, "sha256:x", None).unwrap().0["HostConfig"]["DeviceRequests"].clone();
+        let request = |driver: &str, count: i64, ids: Value, capabilities: Value, options: Value| json!({"Driver": driver, "Count": count, "DeviceIDs": ids, "Capabilities": [capabilities], "Options": options});
+        assert_eq!(requests("none"), Value::Null);
+        assert_eq!(
+            requests("gpus"),
+            json!([
+                request("nvidia", 2, Value::Null, json!(["gpu"]), Value::Null),
+                request("", -1, Value::Null, json!(["gpu"]), Value::Null),
+                request("", 0, json!(["0", "1"]), json!(["compute", "utility", "gpu"]), json!({"k": "v", "n": "1"})),
+                request("", -1, Value::Null, json!(["gpu"]), json!({"a": "b", "c": ""})),
+            ])
+        );
+        assert_eq!(
+            requests("both"),
+            json!([
+                request("", -1, Value::Null, json!(["gpu"]), Value::Null),
+                request("nvidia", 3, Value::Null, json!(["tpu"]), Value::Null),
+                request("cdi", 0, json!(["v/c=1"]), json!(["gpu"]), Value::Null),
+            ])
+        );
+    }
+
+    #[test]
+    fn device_requests_reject_what_docker_compose_rejects() {
+        let error = |s: Value| device_requests("a", &s).unwrap_err().to_string();
+        assert_eq!(error(json!({"gpus": "all"})), "services.a.gpus must be a list");
+        assert_eq!(error(json!({"gpus": [{"count": 1, "device_ids": ["0"]}]})), "services.a.gpus.[]: \"count\" and \"device_ids\" attributes are exclusive");
+        assert_eq!(error(json!({"gpus": [{"count": "x"}]})), "invalid value \"x\", the only value allowed is 'all' or a number");
+    }
+
+    #[test]
+    fn environment_secrets_are_copied_into_the_container_not_mounted() {
+        let c = project(
+            "services:
+  a:
+    image: alpine
+    secrets:
+      - s
+      - {source: s, target: rel, uid: '12', gid: '34', mode: 0440}
+      - {source: s, target: /etc/abs}
+secrets:
+  s: {environment: SV}
+",
+            "SV=hello\n",
+        );
+        let body = c.create_body("a", 1, "sha256:x", None).unwrap().0;
+        assert_eq!(body["HostConfig"]["Mounts"], json!([]));
+        let files = environment_secrets(&c.p, &c.p.services()["a"]).unwrap();
+        let entries: Vec<(String, u32, u64, u64, String)> = files
+            .iter()
+            .flat_map(|f| {
+                let tar = f.archive().unwrap();
+                tar::Archive::new(tar.as_slice())
+                    .entries()
+                    .unwrap()
+                    .map(|e| {
+                        let mut e = e.unwrap();
+                        let mut content = String::new();
+                        e.read_to_string(&mut content).unwrap();
+                        let h = e.header();
+                        (e.path().unwrap().display().to_string(), h.mode().unwrap(), h.uid().unwrap(), h.gid().unwrap(), content)
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let entry = |path: &str, mode, uid, gid| (path.to_string(), mode, uid, gid, "hello".to_string());
+        assert_eq!(entries, vec![entry("run/secrets/s", 0o444, 0, 0), entry("run/secrets/rel", 0o440, 12, 34), entry("etc/abs", 0o444, 0, 0)]);
+    }
+
+    #[test]
+    fn an_environment_secret_needs_its_variable() {
+        let c = project("services:\n  a: {image: alpine, secrets: [s]}\nsecrets:\n  s: {environment: FDOCK_TEST_UNSET}\n", "");
+        let error = environment_secrets(&c.p, &c.p.services()["a"]).err().unwrap();
+        assert_eq!(error.to_string(), "environment variable \"FDOCK_TEST_UNSET\" required by file \"p_s\" is not set");
+    }
+
+    #[test]
+    fn hook_exec_bodies() {
+        let hook = json!({"command": "sh -c 'echo a'", "user": "7", "privileged": true, "working_dir": "/etc", "environment": ["A=1", "B"]});
+        assert_eq!(
+            hook_exec(&hook, false).unwrap(),
+            json!({"User": "7", "Privileged": true, "Env": ["A=1", "B"], "WorkingDir": "/etc", "Cmd": ["sh", "-c", "echo a"], "AttachStdout": false, "AttachStderr": false, "Detach": true})
+        );
+        assert_eq!(hook_exec(&json!({"command": ["true"]}), true).unwrap()["AttachStdout"], json!(true));
+    }
+
+    #[test]
+    fn multiplexed_output_is_split_into_lines() {
+        let frame = |stream: u8, text: &str| [&[stream, 0, 0, 0][..], &(text.len() as u32).to_be_bytes(), text.as_bytes()].concat();
+        let data = [frame(1, "one\ntw"), frame(2, "o\n"), frame(1, "tail")].concat();
+        let mut lines = Vec::new();
+        demux_lines(data.as_slice(), |l| lines.push(l.to_string())).unwrap();
+        assert_eq!(lines, ["one", "two", "tail"]);
     }
 
     #[test]
