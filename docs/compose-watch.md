@@ -120,17 +120,6 @@ used (for example `fs.inotify.max_user_watches` is exhausted), or when
   on macOS (virtiofs) it is selected automatically but has not been
   exercised end to end.
 
-## Verification
-
-- `cargo test watch::` — rule validation, ignore/include/.dockerignore
-  matching, sync of files, directories, symlinks and deletions (including a
-  container-side symlink that must not be followed), both watcher backends.
-- `tests/e2e_compose_watch.sh` (root, cgroup v2, `alpine` image; run in CI) —
-  every action against real containers, initial sync, ignore rules, rebuild
-  with pruning, failed rebuild and recovery, stopped container, failing sync
-  with retry and give-up, polling backend, `up --watch` with logs of
-  recreated containers, configuration errors with no side effects.
-
 ## Turning it off
 
 The feature only acts while `compose watch` / `up --watch` runs; stop the

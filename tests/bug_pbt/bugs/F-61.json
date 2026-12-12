@@ -14,7 +14,7 @@
   "examples": [
     "watch::tests::repeated_writes_to_one_file_keep_the_batch_open"
   ],
-  "note": "Real inotify and a writer thread with generated gaps below QUIET; timing-based like the original example (the gaps leave >= 250 ms of margin).",
+  "note": "Real inotify and a writer thread with generated gaps below QUIET. A loaded machine can delay the writer past QUIET; the property then checks the writes before that real gap.",
   "mutants": [
     {
       "name": "f61_only_new_paths_extend_the_batch",

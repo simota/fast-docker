@@ -478,18 +478,44 @@ proptest! {
         let names: Vec<PathBuf> = (0..new_files).map(|i| src.join(format!("f{}.txt", i))).collect();
         let writes: Vec<(PathBuf, u64)> = names.iter().map(|p| (p.clone(), 50)).chain(repeats.iter().map(|(i, gap)| (names[i % names.len()].clone(), *gap))).collect();
         let writer = std::thread::spawn(move || {
+            let mut done = Vec::new();
             for (k, (p, gap)) in writes.iter().enumerate() {
                 std::thread::sleep(Duration::from_millis(*gap));
+                let before = Instant::now();
                 fs::write(p, format!("part {}", k)).unwrap();
+                done.push((p.clone(), before, Instant::now()));
             }
-            Instant::now()
+            done
         });
         let got = w.next_batch(&rule, Some(Duration::from_secs(10))).unwrap();
         let returned = Instant::now();
-        let last = writer.join().unwrap();
+        let done = writer.join().unwrap();
+        // The planned gaps are below QUIET, but a loaded machine can delay the
+        // writer past it, and the batch may then rightly end there. Each write
+        // happened between its two instants, so the burst ends at the first gap
+        // that may have reached QUIET, and the batch must outlast the start of
+        // the burst's last write.
+        let burst = 1 + done.windows(2).take_while(|p| p[1].2 - p[0].1 < QUIET).count();
+        let last = done[burst - 1].1;
         prop_assert!(returned >= last, "the batch ended {:?} before the last write", last - returned);
-        for n in &names {
+        for (n, _, _) in &done[..burst] {
             prop_assert!(got.contains(n), "{:?} missing from {:?}", n, got);
         }
+    }
+}
+
+// ------------------------------------------------------ F-66 (moved-away directory)
+
+/// F-66: the reproduction. `a` is moved out of the watched tree and a new
+/// `a/x.py` is created; later writes to it must still reach the container.
+#[test]
+fn f66_example_dir_recreated_after_move_away_is_watched() {
+    let (mut s, mut w) = session(RuleSpec { include: None, ignore_tmp: false }, &[(0, 0)], &[]);
+    for ops in [vec![Op::Write(1, 0)], vec![Op::MoveDirAway(1)], vec![Op::Write(1, 0)], vec![Op::Write(1, 0)]] {
+        s.apply(&ops, false);
+        let rule = std::mem::take(&mut s.rule);
+        let got = sync_batch(&mut w, &rule, &s.d.0.join("root"));
+        s.rule = rule;
+        assert_eq!(files(&s.app()), s.expected(), "after {:?} (batch {:?})", ops, got);
     }
 }

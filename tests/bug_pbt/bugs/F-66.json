@@ -1,0 +1,38 @@
+{
+  "id": "F-66",
+  "commits": [
+    "22e198f"
+  ],
+  "introduced": "087c167",
+  "source": "found by watch::bug_pbt_g8::f65_prop_inotify_watch_keeps_the_container_in_step failing intermittently in cargo test (random input: write, move a directory away, re-create it, write)",
+  "title": "a watched directory moved out of the tree and re-created under the same name was never watched again",
+  "contract": "After any sequence of writes, deletions, directory removals and moves away, every later change below a watched path reaches the container",
+  "status": "pbt",
+  "tests": [
+    "watch::bug_pbt_g8::f65_prop_inotify_watch_keeps_the_container_in_step"
+  ],
+  "examples": [
+    "watch::bug_pbt_g8::f66_example_dir_recreated_after_move_away_is_watched"
+  ],
+  "note": "The moved inode keeps its inotify watch, so by_path still held the old path and Inotify::add skipped the new directory.",
+  "mutants": [
+    {
+      "name": "f66_moved_dirs_stay_registered",
+      "kind": "revert",
+      "test": "watch::bug_pbt_g8::f66_example_dir_recreated_after_move_away_is_watched",
+      "system": false,
+      "edits": [
+        {
+          "file": "src/watch.rs",
+          "old": "                    self.forget(&p);\n",
+          "new": ""
+        },
+        {
+          "file": "src/watch.rs",
+          "old": "                    self.forget(&dir);\n",
+          "new": ""
+        }
+      ]
+    }
+  ]
+}
