@@ -1,0 +1,7 @@
+{
+  "args": [],
+  "env": {},
+  "family": "extends",
+  "kind": "error",
+  "signature": "error: open <path> no such file or directory"
+}

@@ -1,0 +1,2 @@
+exit 14
+open /tmp/compose-config-pbt/proj/a: no such file or directory

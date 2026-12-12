@@ -1,0 +1,7 @@
+{
+  "args": [],
+  "env": {},
+  "family": "step3",
+  "kind": "json",
+  "signature": "json value: services.*.gpus[].count"
+}

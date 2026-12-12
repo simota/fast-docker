@@ -1,0 +1,3 @@
+services:
+  web:
+    dns: !override "8.8.8.8"

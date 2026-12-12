@@ -118,7 +118,7 @@ check "no develop section exit code" "1" "$code"
 cp compose.yaml compose.good
 sed 's/          target: \/app$//' compose.good > compose.yaml
 out=$($C watch 2>&1)
-check "sync without target rejected" "action sync requires a target" "$out"
+check "sync without target rejected" "target is required for non-rebuild actions" "$out"
 check "nothing created on config error" "" "$($F ps -aq --filter label=com.docker.compose.project=fwatch)"
 out=$($C up --watch -d 2>&1)
 check "up --watch --detach rejected" "--watch cannot be combined with --detach" "$out"

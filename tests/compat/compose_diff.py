@@ -90,6 +90,147 @@ networks:
     command: sleep 60
     profiles: [extra]
 """,
+    "secrets": """services:
+  a:
+    image: alpine
+    command: sleep 60
+    secrets: [s]
+  b:
+    image: alpine
+    command: sleep 60
+    secrets:
+      - source: s
+        target: rel
+        uid: "12"
+        gid: "34"
+        mode: 0440
+      - source: s
+        target: /etc/abs/x
+        mode: 0400
+secrets:
+  s:
+    environment: SECRET_VALUE
+""",
+    "secret_owner": """services:
+  plain:
+    image: alpine
+    command: sleep 60
+    user: "1000:1000"
+    secrets: [s]
+  unresolved:
+    image: alpine
+    command: sleep 60
+    user: "1000:1000"
+    secrets:
+      - source: s
+        uid: "12"
+  named:
+    image: alpine
+    command: sleep 60
+    user: guest
+    secrets:
+      - source: s
+        uid: "12"
+        gid: "34"
+  locked:
+    image: alpine
+    command: sleep 60
+    read_only: true
+    secrets: [s]
+secrets:
+  s:
+    environment: SECRET_VALUE
+""",
+    "hooks": """services:
+  a:
+    image: alpine
+    command: sleep 60
+    volumes:
+      - data:/v
+    post_start:
+      - command: sh -c 'echo "$$X $$(id -u) $$(pwd)" > /tmp/who'
+        user: "7"
+        working_dir: /etc
+        environment:
+          X: y
+      - command: ["sh", "-c", "echo post >> /v/post"]
+    pre_stop:
+      - command: sh -c 'echo discarded; echo pre >> /v/pre'
+volumes:
+  data: {}
+""",
+    "hook_output": """services:
+  a:
+    image: alpine
+    command: sh -c "sleep 2; echo main"
+    post_start:
+      - command: sh -c "echo post-err >&2; sleep 0.5; echo post-out; printf tail"
+    pre_stop:
+      - command: echo pre-out
+  b:
+    image: alpine
+    command: sh -c "sleep 3; echo bee"
+""",
+    "hook_fail": """services:
+  a:
+    image: alpine
+    command: sleep 60
+    post_start:
+      - command: sh -c "exit 3"
+  b:
+    image: alpine
+    command: sleep 60
+    depends_on: [a]
+""",
+    "stop_fail": """services:
+  a:
+    image: alpine
+    command: sleep 60
+    pre_stop:
+      - command: sh -c "exit 4"
+""",
+    "gpus": """services:
+  a:
+    image: alpine
+    command: sleep 60
+    gpus:
+      - driver: nvidia
+        count: 2
+  b:
+    image: alpine
+    command: sleep 60
+    gpus:
+      - {}
+  c:
+    image: alpine
+    command: sleep 60
+    gpus:
+      - device_ids: ["0", "1"]
+        capabilities: [compute, utility]
+        options:
+          k: v
+          n: 1
+      - count: all
+        options: ["a=b", "c"]
+  d:
+    image: alpine
+    command: sleep 60
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - capabilities: [gpu]
+            - driver: nvidia
+              count: "3"
+              capabilities: [tpu, x]
+            - device_ids: [z]
+              capabilities: [gpu]
+              options:
+                o: p
+    gpus:
+      - driver: cdi
+        device_ids: [vendor/class=1]
+""",
 }
 
 CASES = [
@@ -128,6 +269,16 @@ CASES = [
     ("export", "basic", "$C up -d >/dev/null 2>&1; $C export -o w.tar web; tar -tf w.tar | grep -c '^etc/hosts$'; $C export --index 3 web; echo rc=$?"),
     ("volumes", "storage", "mkdir -p bdir && echo bound > bdir/x; $C up -d >/dev/null 2>&1; $C volumes | tr -s ' '; $C volumes -q w; $C volumes --format '{{.Name}} {{.Driver}} {{.Scope}} {{.Mountpoint}} {{.Size}} {{.Links}}'; $C volumes --format json | python3 -c 'import json,sys; print([sorted(json.loads(l)) for l in sys.stdin])'; $C volumes nosuch; echo rc=$?"),
     ("commit", "basic", "$C up -d >/dev/null 2>&1; $C exec -T web sh -c 'echo changed > /c'; $C commit -a me -m msg -c 'ENV X=1' -c 'LABEL l=v' web cdiff-snap:1 >/dev/null 2>&1; echo rc=$?; $D run --rm cdiff-snap:1 sh -c 'cat /c; echo $X $A'; $D image inspect -f '{{.Author}} {{.Comment}} {{index .Config.Labels \"l\"}} {{index .Config.Labels \"com.docker.compose.service\"}}' cdiff-snap:1; $D inspect -f '{{.State.Paused}}' basic-web-1; $C commit --index 3 web cdiff-x; echo rc=$?; $C commit -c 'BOGUS x' web cdiff-x; echo rc=$?; $D rmi cdiff-snap:1 >/dev/null"),
+    ("environment secrets", "secrets", "export SECRET_VALUE=hunter2; $C up -d >/dev/null 2>&1; $C exec -T a sh -c 'stat -c \"%a %u:%g %s %n\" /run/secrets/s; cat /run/secrets/s; echo'; $C exec -T -u 0 b sh -c 'stat -c \"%a %u:%g %n\" /run/secrets/rel /etc/abs/x; cat /run/secrets/rel /etc/abs/x; echo'; $C run --rm -T a cat /run/secrets/s; echo; INSPECT; SECRET_VALUE=next $C up -d --force-recreate a >/dev/null 2>&1; $C exec -T a cat /run/secrets/s; echo"),
+    ("secret owner for the container user", "secret_owner", "export SECRET_VALUE=hunter2; for s in plain named; do $C up -d $s >/dev/null 2>&1; echo $s rc=$?; $C exec -T -u 0 $s stat -c '%a %u:%g' /run/secrets/s; done; $C up -d unresolved 2>&1; echo rc=$?"),
+    ("secret into a read-only rootfs", "secret_owner", "export SECRET_VALUE=hunter2; $C up -d locked 2>&1; echo rc=$?; $C ps -a --format '{{.Service}} {{.State}}'"),
+    ("environment secret unset", "secrets", "unset SECRET_VALUE; $C up -d a 2>&1; echo rc=$?; $C ps -a --format '{{.Name}} {{.State}}'"),
+    ("hooks", "hooks", "count() { $D run --rm -v hooks_data:/v alpine sh -c 'wc -l < /v/post; cat /v/pre 2>/dev/null | wc -l'; }; $C up -d >/dev/null 2>&1; $C exec -T a cat /tmp/who; count; $C restart -t 0 >/dev/null 2>&1; count; $C stop -t 0; count; $C start; count; $C up -d --force-recreate >/dev/null 2>&1; count; $C up -d --scale a=2 >/dev/null 2>&1; $C up -d --scale a=1 >/dev/null 2>&1; count; $C rm -s -f >/dev/null 2>&1; count; $C up -d >/dev/null 2>&1; $C down -t 0; count"),
+    ("hook output", "hook_output", "$C up 2>/dev/null | sort; echo rc=$?"),
+    ("post_start failure", "hook_fail", "$C up -d 2>&1; echo rc=$?; $C ps -a --format '{{.Service}} {{.State}}'"),
+    ("pre_stop failure", "stop_fail", "$C up -d >/dev/null 2>&1; $C stop -t 0; echo rc=$?; $C down -t 0; echo rc=$?; $C ps -a --format '{{.Service}} {{.State}}'; printf 'services:\\n  a: {image: alpine, command: sleep 60}\\n' > compose.yml"),
+    ("pre_stop on a stopped container", "stop_fail", "$C up -d >/dev/null 2>&1; $C kill >/dev/null 2>&1; $C stop -t 0; echo rc=$?; $C down -t 0; echo rc=$?; printf 'services:\\n  a: {image: alpine, command: sleep 60}\\n' > compose.yml"),
+    ("gpus", "gpus", "$C create >/dev/null 2>&1; for s in a b c d; do $D inspect -f '{{json .HostConfig.DeviceRequests}}' gpus-$s-1; done; $C start a; echo rc=$?"),
     ("no such service", "basic", "$C logs nosuch; echo rc=$?"),
     ("no config file", None, "$C ps; echo rc=$?"),
     ("version", None, "$C version; $C version --short"),

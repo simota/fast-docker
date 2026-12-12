@@ -1,0 +1,13 @@
+name: proj
+services:
+  cache:
+    build:
+      context: /tmp/compose-config-pbt/proj/a
+      dockerfile: Dockerfile
+    extra_hosts:
+      - h1=1.2.3.4
+    networks:
+      default: null
+networks:
+  default:
+    name: proj_default

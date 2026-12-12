@@ -1,0 +1,7 @@
+services:
+  cache:
+    extends:
+      service: loopb
+  loopb:
+    extends:
+      service: cache
