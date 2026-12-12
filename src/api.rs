@@ -1698,7 +1698,7 @@ fn exec_start(conn: &mut Conn, req: &Request, st: &Shared, id: &str, detach: boo
     };
     let c = find_container(&cid)?;
     opts.detach = detach;
-    let p = match exec::spawn(&c, &opts, if detach { ExecIo::Inherit } else { ExecIo::Pipes }) {
+    let p = match exec::spawn(&c, &opts, if detach { ExecIo::Null } else { ExecIo::Pipes }) {
         Ok(p) => p,
         Err(e) if !detach && runtime::exit_code_of(&e) != 125 => {
             if let Some(x) = st.execs.lock().unwrap().get_mut(id) {
