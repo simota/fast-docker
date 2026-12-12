@@ -20,7 +20,7 @@ NEW = os.environ.get("NEW_COMPOSE", "/src/target/release/fdock compose")
 CASES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "compose_config_cases")
 WORK = "/tmp/compose-config-pbt/proj"
 HOME = "/tmp/compose-config-pbt/home"
-FAMILIES = ["base", "override", "extends", "include", "step3"]
+FAMILIES = ["base", "override", "extends", "include", "step3", "schema"]
 KINDS = ["error", "exit", "json", "yaml"]
 
 
@@ -1043,8 +1043,110 @@ def fam_step3(r):
     write_dotenv(r, p)
     return p
 
+FDOCK_WATCH_EXTENSIONS = {"initial_sync", "include"}
 
-GENERATORS = {"base": fam_base, "override": fam_override, "extends": fam_extends, "include": fam_include, "step3": fam_step3}
+
+def schema_service_faults(r, c, doc, name):
+    s = doc["services"][name]
+    watch_prop = r.choice(sorted({"bogus", "sync_mode", "initial_sync", "include"} - FDOCK_WATCH_EXTENSIONS))
+
+    def dep(v):
+        doc["services"]["dep"] = {"image": "alpine"}
+        s.update({"depends_on": {"dep": v}})
+
+    net = c.need_net()
+    vol = c.need_vol()
+    return [
+        ("service:additional-property", lambda: s.update({"bogus_field": 1}), lambda: s.update({"x-bogus": 1})),
+        ("user:int", lambda: s.update({"user": 1000}), lambda: s.update({"user": "1000"})),
+        ("image:int", lambda: s.update({"image": 5}), lambda: s.update({"image": "5"})),
+        ("ports:scalar", lambda: s.update({"ports": 80}), lambda: s.update({"ports": [80]})),
+        ("ports:long-additional", lambda: s.update({"ports": [{"target": 80, "bogus": 1}]}), lambda: s.update({"ports": [{"target": 80, "x-p": 1}]})),
+        ("environment:int", lambda: s.update({"environment": 5}), lambda: s.update({"environment": {"A": 5}})),
+        ("environment:nested-map", lambda: s.update({"environment": {"A": {"b": 1}}}), lambda: s.update({"environment": {"A": None}})),
+        ("labels:list-of-int", lambda: s.update({"labels": [1, 2]}), lambda: s.update({"labels": ["a=1", "b=2"]})),
+        ("command:int", lambda: s.update({"command": 5}), lambda: s.update({"command": "5"})),
+        ("cap_add:string", lambda: s.update({"cap_add": "NET_ADMIN"}), lambda: s.update({"cap_add": ["NET_ADMIN"]})),
+        ("privileged:list", lambda: s.update({"privileged": []}), lambda: s.update({"privileged": "true"})),
+        ("stop_grace_period:int", lambda: s.update({"stop_grace_period": 10}), lambda: s.update({"stop_grace_period": "10s"})),
+        ("expose:bool", lambda: s.update({"expose": [True]}), lambda: s.update({"expose": ["80"]})),
+        ("cgroup:enum", lambda: s.update({"cgroup": "shared"}), lambda: s.update({"cgroup": "private"})),
+        ("pull_policy:enum", lambda: s.update({"pull_policy": "sometimes"}), lambda: s.update({"pull_policy": "missing"})),
+        ("oom_score_adj:range", lambda: s.update({"oom_score_adj": 5000}), lambda: s.update({"oom_score_adj": 500})),
+        ("cpu_percent:range", lambda: s.update({"cpu_percent": 150}), lambda: s.update({"cpu_percent": 50})),
+        ("healthcheck:additional-property", lambda: s.update({"healthcheck": {"test": ["CMD", "true"], "bogus": 1}}), lambda: s.update({"healthcheck": {"test": ["CMD", "true"], "retries": 3}})),
+        ("healthcheck.retries:string", lambda: s.update({"healthcheck": {"test": ["CMD", "true"], "retries": [3]}}), lambda: s.update({"healthcheck": {"test": ["CMD", "true"], "retries": "3"}})),
+        ("deploy:additional-property", lambda: s.update({"deploy": {"bogus": 1}}), lambda: s.update({"deploy": {"labels": {"a": "b"}}})),
+        ("deploy.resources.limits:additional-property", lambda: s.update({"deploy": {"resources": {"limits": {"cpu": "1"}}}}), lambda: s.update({"deploy": {"resources": {"limits": {"x-cpu": "1"}}}})),
+        ("deploy.update_config.order:enum", lambda: s.update({"deploy": {"update_config": {"order": "random"}}}), lambda: s.update({"deploy": {"update_config": {"order": "stop-first"}}})),
+        ("build:additional-property", lambda: s.update({"build": {"context": ".", "bogus": 1}}), lambda: s.update({"build": {"context": ".", "target": "dev"}})),
+        ("build.args:nested", lambda: s.update({"build": {"context": ".", "args": {"A": [1]}}}), lambda: s.update({"build": {"context": ".", "args": {"A": 1}}})),
+        ("networks-entry:additional-property", lambda: s.update({"networks": {net: {"bogus": 1}}}), lambda: s.update({"networks": {net: {"aliases": ["a1"]}}})),
+        ("networks-entry:bad-name", lambda: s.update({"networks": {net + " x": None}}), lambda: s.update({"networks": {net: None}})),
+        ("volumes-long:additional-property", lambda: s.update({"volumes": [{"type": "volume", "source": vol, "target": "/v", "bogus": 1}]}), lambda: s.update({"volumes": [{"type": "volume", "source": vol, "target": "/v", "x-v": 1}]})),
+        ("volumes-long:missing-type", lambda: s.update({"volumes": [{"source": vol, "target": "/v"}]}), lambda: s.update({"volumes": [{"type": "volume", "source": vol, "target": "/v"}]})),
+        ("volumes-long.bind.selinux:enum", lambda: s.update({"volumes": [{"type": "bind", "source": "./d", "target": "/d", "bind": {"selinux": "q"}}]}), lambda: s.update({"volumes": [{"type": "bind", "source": "./d", "target": "/d", "bind": {"selinux": "z"}}]})),
+        ("depends_on:missing-condition", lambda: dep({"restart": True}), lambda: dep({"condition": "service_started"})),
+        ("depends_on.condition:enum", lambda: dep({"condition": "service_ready"}), lambda: dep({"condition": "service_healthy"})),
+        ("ulimits:missing-hard", lambda: s.update({"ulimits": {"nofile": {"soft": 1}}}), lambda: s.update({"ulimits": {"nofile": {"soft": 1, "hard": 2}}})),
+        ("ulimits:bad-name", lambda: s.update({"ulimits": {"NOFILE": 1}}), lambda: s.update({"ulimits": {"nofile": 1}})),
+        ("logging:additional-property", lambda: s.update({"logging": {"driver": "json-file", "bogus": 1}}), lambda: s.update({"logging": {"driver": "json-file", "x-l": 1}})),
+        ("develop.watch:additional-property", lambda: s.update({"develop": {"watch": [{"path": "./src", "action": "rebuild", watch_prop: True}]}}), lambda: s.update({"develop": {"watch": [{"path": "./src", "action": "rebuild"}]}})),
+        ("develop.watch:missing-action", lambda: s.update({"develop": {"watch": [{"path": "./src"}]}}), lambda: s.update({"develop": {"watch": [{"path": "./src", "action": "restart"}]}})),
+        ("develop.watch.action:enum", lambda: s.update({"develop": {"watch": [{"path": "./src", "action": "copy"}]}}), lambda: s.update({"develop": {"watch": [{"path": "./src", "action": "rebuild"}]}})),
+        ("devices-long:missing-source", lambda: s.update({"devices": [{"target": "/dev/x"}]}), lambda: s.update({"devices": [{"source": "/dev/x", "target": "/dev/x"}]})),
+        ("secrets-long:additional-property", lambda: (c.secrets.add("s1"), s.update({"secrets": [{"source": "s1", "bogus": 1}]})), lambda: (c.secrets.add("s1"), s.update({"secrets": [{"source": "s1", "mode": 256}]}))),
+        ("env_file-long:missing-path", lambda: s.update({"env_file": [{"required": False}]}), lambda: s.update({"env_file": [{"path": "./none.env", "required": False}]})),
+        ("extra_hosts:int", lambda: s.update({"extra_hosts": 5}), lambda: s.update({"extra_hosts": ["h=1.2.3.4"]})),
+        ("gpus:additional-property", lambda: s.update({"gpus": [{"driver": "nvidia", "bogus": 1}]}), lambda: s.update({"gpus": [{"driver": "nvidia"}]})),
+    ]
+
+
+def schema_top_faults(r, c, doc, name):
+    net = c.need_net()
+    vol = c.need_vol()
+    return [
+        ("top:additional-property", lambda: doc.update({"bogus": 1}), lambda: doc.update({"x-bogus": 1})),
+        ("name:int", lambda: doc.update({"name": 5}), lambda: doc.update({"name": "five"})),
+        ("services:bad-name", lambda: doc["services"].update({"bad name": {"image": "alpine"}}), lambda: doc["services"].update({"good.name": {"image": "alpine"}})),
+        ("services:list", lambda: doc.update({"services": [name]}), lambda: None),
+        ("network:additional-property", lambda: doc.setdefault("networks", {}).update({net: {"bogus": 1}}), lambda: doc.setdefault("networks", {}).update({net: {"driver": "bridge"}})),
+        ("network.ipam.config:additional-property", lambda: doc.setdefault("networks", {}).update({net: {"ipam": {"config": [{"subnet": "10.5.0.0/24", "bogus": 1}]}}}), lambda: doc.setdefault("networks", {}).update({net: {"ipam": {"config": [{"subnet": "10.5.0.0/24", "x-n": 1}]}}})),
+        ("network.external:additional-property", lambda: doc.setdefault("networks", {}).update({net: {"external": {"bogus": 1}}}), lambda: doc.setdefault("networks", {}).update({net: {"external": True}})),
+        ("volume:additional-property", lambda: doc.setdefault("volumes", {}).update({vol: {"bogus": 1}}), lambda: doc.setdefault("volumes", {}).update({vol: {"driver": "local"}})),
+        ("volume:bad-name", lambda: doc.setdefault("volumes", {}).update({vol + "/x": {}}), lambda: doc.setdefault("volumes", {}).update({vol + ".x": {}})),
+        ("volume.labels:nested", lambda: doc.setdefault("volumes", {}).update({vol: {"labels": {"a": {"b": 1}}}}), lambda: doc.setdefault("volumes", {}).update({vol: {"labels": {"a": "b"}}})),
+        ("config:additional-property", lambda: doc.setdefault("configs", {}).update({"c1": {"content": "x", "bogus": 1}}), lambda: doc.setdefault("configs", {}).update({"c1": {"content": "x", "x-c": 1}})),
+        ("include:item-additional-property", lambda: doc.update({"include": [{"path": "missing.yaml", "bogus": 1}]}), lambda: doc.update({"include": []})),
+        ("include:string", lambda: doc.update({"include": "inc.yaml"}), lambda: doc.update({"include": []})),
+    ]
+
+
+def fam_schema(r):
+    p = Project()
+    c = Ctx(r, p)
+    doc = gen_services_doc(r, c, nsvc=r.randint(1, 2), fields=(0, 4), finish=False)
+    name = r.choice(sorted(doc["services"]))
+    pool = schema_service_faults(r, c, doc, name) + schema_top_faults(r, c, doc, name)
+    picks = [(r.choice(pool), r.random() < 0.4) for _ in range(r.randint(1, 2))]
+    picks.sort(key=lambda x: x[0][0] == "services:list")
+    for (label, fault, valid), faulty in picks:
+        if faulty:
+            fault()
+            p.tags.add("schema-fault:" + label)
+        else:
+            valid()
+            p.tags.add("schema-valid:" + label)
+    if isinstance(doc.get("services"), dict):
+        finish_doc(r, c, doc)
+    p.files["compose.yaml"] = Yaml(doc)
+    if r.random() < 0.5:
+        p.args = ["-f", "compose.yaml"]
+    write_dotenv(r, p)
+    return p
+
+
+GENERATORS = {"base": fam_base, "override": fam_override, "extends": fam_extends, "include": fam_include, "step3": fam_step3, "schema": fam_schema}
 
 
 def materialize(files, root=WORK):

@@ -263,7 +263,7 @@ fn load_yaml_file(file: &str, opts: &Opts, working_dir: &str, env: Option<&Env>,
         dict = merge_yaml(dict, cfg, &mut Vec::new())?;
         enforce_unicity(&mut dict, &mut Vec::new())?;
         if !opts.skip_validation {
-            check_unique_items(&dict, &mut Vec::new(), &mut Vec::new()).map_err(|e| anyhow!("validating {}: {}", file, e))?;
+            crate::compose_schema::validate(&dict).map_err(|e| anyhow!("validating {}: {}", file, e))?;
             if let Value::Object(m) = &mut dict {
                 m.remove("version");
             }
@@ -274,90 +274,6 @@ fn load_yaml_file(file: &str, opts: &Opts, working_dir: &str, env: Option<&Env>,
         last = resets;
     }
     Ok((dict, last))
-}
-
-const UNIQUE_ITEMS: &[&str] = &[
-    "configs.*.labels",
-    "include.[].env_file",
-    "include.[].path",
-    "networks.*.labels",
-    "secrets.*.labels",
-    "services.*.annotations",
-    "services.*.build.additional_contexts",
-    "services.*.build.args",
-    "services.*.build.extra_hosts",
-    "services.*.build.labels",
-    "services.*.build.ssh",
-    "services.*.cap_add",
-    "services.*.cap_drop",
-    "services.*.depends_on",
-    "services.*.deploy.labels",
-    "services.*.deploy.resources.reservations.devices.[].capabilities",
-    "services.*.deploy.resources.reservations.devices.[].device_ids",
-    "services.*.deploy.resources.reservations.devices.[].options",
-    "services.*.develop.watch.[].exec.environment",
-    "services.*.device_cgroup_rules",
-    "services.*.dns",
-    "services.*.dns_opt",
-    "services.*.dns_search",
-    "services.*.environment",
-    "services.*.expose",
-    "services.*.external_links",
-    "services.*.extra_hosts",
-    "services.*.gpus.[].capabilities",
-    "services.*.gpus.[].device_ids",
-    "services.*.gpus.[].options",
-    "services.*.group_add",
-    "services.*.labels",
-    "services.*.links",
-    "services.*.networks",
-    "services.*.networks.*.aliases",
-    "services.*.networks.*.link_local_ips",
-    "services.*.ports",
-    "services.*.post_start.[].environment",
-    "services.*.pre_stop.[].environment",
-    "services.*.profiles",
-    "services.*.security_opt",
-    "services.*.sysctls",
-    "services.*.tmpfs",
-    "services.*.volumes",
-    "services.*.volumes_from",
-    "volumes.*.labels",
-];
-
-/// The `uniqueItems` constraints of compose-go's compose-spec.json schema.
-fn check_unique_items(v: &Value, pattern: &mut Path, shown: &mut Path) -> Result<()> {
-    match v {
-        Value::Object(m) => {
-            for (k, e) in m {
-                pattern.push(k.clone());
-                shown.push(k.clone());
-                let r = check_unique_items(e, pattern, shown);
-                pattern.pop();
-                shown.pop();
-                r?;
-            }
-        }
-        Value::Array(a) => {
-            if UNIQUE_ITEMS.iter().any(|p| path_matches(pattern, p)) {
-                for i in 0..a.len() {
-                    if let Some(j) = (i + 1..a.len()).find(|&j| a[i] == a[j]) {
-                        bail!("{} array items[{},{}] must be unique", path_string(shown), i, j);
-                    }
-                }
-            }
-            for (i, e) in a.iter().enumerate() {
-                pattern.push("[]".into());
-                shown.push(i.to_string());
-                let r = check_unique_items(e, pattern, shown);
-                pattern.pop();
-                shown.pop();
-                r?;
-            }
-        }
-        _ => {}
-    }
-    Ok(())
 }
 
 type Cast = fn(&str) -> Result<Value>;
