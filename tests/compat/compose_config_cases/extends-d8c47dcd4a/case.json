@@ -1,0 +1,7 @@
+{
+  "args": [],
+  "env": {},
+  "family": "extends",
+  "kind": "error",
+  "signature": "error: Circular reference:"
+}

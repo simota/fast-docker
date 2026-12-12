@@ -1,0 +1,7 @@
+{
+  "args": [],
+  "env": {},
+  "family": "extends",
+  "kind": "json",
+  "signature": "json extra: services.*.extends"
+}

@@ -1,0 +1,5 @@
+exit 15
+Circular reference:
+  cache in /tmp/compose-config-pbt/proj/compose.yaml
+  extends loopb in /tmp/compose-config-pbt/proj/compose.yaml
+  extends cache in /tmp/compose-config-pbt/proj/compose.yaml

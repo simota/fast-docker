@@ -1,0 +1,22 @@
+{
+  "name": "proj",
+  "networks": {
+    "default": {
+      "name": "proj_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "web": {
+      "command": null,
+      "dns": [
+        "8.8.8.8"
+      ],
+      "entrypoint": null,
+      "image": "a",
+      "networks": {
+        "default": null
+      }
+    }
+  }
+}

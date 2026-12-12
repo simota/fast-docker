@@ -1,0 +1,7 @@
+{
+  "args": [],
+  "env": {},
+  "family": "override",
+  "kind": "exit",
+  "signature": "exit: parsing <path> <key>: invalid type: enum, expected any valid JSON value at line N column N"
+}

@@ -1,0 +1,12 @@
+{
+  "args": [
+    "-f",
+    "compose.yaml",
+    "-f",
+    "override0.yml"
+  ],
+  "env": {},
+  "family": "override",
+  "kind": "json",
+  "signature": "json value: services.*.extra_hosts[]"
+}

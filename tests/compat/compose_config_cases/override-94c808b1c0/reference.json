@@ -1,0 +1,25 @@
+{
+  "name": "proj",
+  "networks": {
+    "default": {
+      "name": "proj_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "cache": {
+      "build": {
+        "context": "/tmp/compose-config-pbt/proj/a",
+        "dockerfile": "Dockerfile"
+      },
+      "command": null,
+      "entrypoint": null,
+      "extra_hosts": [
+        "h1=1.2.3.4"
+      ],
+      "networks": {
+        "default": null
+      }
+    }
+  }
+}

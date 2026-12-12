@@ -1,0 +1,12 @@
+name: proj
+services:
+  db:
+    image: a
+    networks:
+      default: null
+    post_start:
+      - command:
+          - a
+networks:
+  default:
+    name: proj_default
