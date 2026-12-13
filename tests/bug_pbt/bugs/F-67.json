@@ -1,0 +1,32 @@
+{
+  "id": "F-67",
+  "commits": [
+    "d94c875"
+  ],
+  "source": "reproduced on the macOS machine: SIGINT to an attached `fast-docker compose up` exited 130 and left both containers running; docker compose v2.32.4 pkg/compose/up.go stops them on the first signal and kills them on the second",
+  "title": "a signal to an attached compose up exited without stopping its containers",
+  "contract": "After SIGINT or SIGTERM to an attached `compose up`, it exits 130 and none of the containers it attached to is running",
+  "status": "pbt",
+  "tests": [
+    "compose_g8::f67_prop_signal_stops_every_container"
+  ],
+  "examples": [
+    "compose_g8::f67_example_ctrl_c_stops_the_container"
+  ],
+  "note": "System test: real attached compose up with 1-3 services, SIGINT or SIGTERM once all containers run; 60 s bound on the exit.",
+  "mutants": [
+    {
+      "name": "f67_no_signal_handler",
+      "kind": "revert",
+      "system": true,
+      "test": "compose_g8::f67_prop_signal_stops_every_container",
+      "edits": [
+        {
+          "file": "src/compose.rs",
+          "old": "            unsafe { libc::signal(s, count_interrupt as *const () as libc::sighandler_t) };\n",
+          "new": ""
+        }
+      ]
+    }
+  ]
+}
