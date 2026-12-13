@@ -1,5 +1,6 @@
-//! Compose system properties for F-59 (`compose cp -` fans stdin out to every replica)
-//! and F-62 (a watch rebuild reapplies initial_sync to the recreated containers).
+//! Compose system properties for F-59 (`compose cp -` fans stdin out to every replica),
+//! F-62 (a watch rebuild reapplies initial_sync to the recreated containers) and
+//! F-67 (a signal to an attached `compose up` stops its containers).
 
 use crate::common::{self, Sys};
 use proptest::prelude::*;
@@ -219,5 +220,66 @@ proptest! {
     ) {
         let initial: Vec<(usize, Vec<u8>)> = initial.into_iter().collect();
         f62_case(&initial, replicas, &rounds);
+    }
+}
+
+/// `State.Running` of a container, from `fast-docker inspect`.
+fn running(s: &Sys, ctr: &str) -> bool {
+    let o = s.fast_docker(&["inspect", "--format", "{{.State.Running}}", ctr]);
+    assert!(o.ok(), "{:?}", o);
+    o.stdout.trim() == "true"
+}
+
+fn f67_case(services: usize, signal: libc::c_int) {
+    let s = Sys::new();
+    let proj = s.root.join("proj");
+    std::fs::create_dir_all(&proj).unwrap();
+    let mut yaml = String::from("services:\n");
+    for i in 0..services {
+        yaml += &format!("  s{}:\n    image: {}\n    command: [\"sleep\", \"1000\"]\n    network_mode: none\n    stop_grace_period: 1s\n", i, common::IMAGE);
+    }
+    std::fs::write(proj.join("compose.yaml"), yaml).unwrap();
+    let f = proj.join("compose.yaml");
+    let mut up = s.cmd().args(["compose", "-f", f.to_str().unwrap(), "-p", "g8int", "up"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    let ctrs: Vec<String> = (0..services).map(|i| format!("g8int-s{}-1", i)).collect();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !ctrs.iter().all(|c| s.fast_docker(&["inspect", c]).ok() && running(&s, c)) {
+        assert!(Instant::now() < deadline, "attached up did not start {:?}", ctrs);
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    unsafe { libc::kill(up.id() as i32, signal) };
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let status = loop {
+        if let Some(status) = up.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() > deadline {
+            let _ = up.kill();
+            panic!("attached up did not exit after signal {}", signal);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(status.code(), Some(130), "exit status of attached up after signal {}", signal);
+    for c in &ctrs {
+        assert!(!running(&s, c), "{} still running after signal {} to attached up", c, signal);
+    }
+}
+
+/// F-67 example: Ctrl-C on `compose up` left its container running.
+#[test]
+#[ignore = "system: needs root and cgroup2 (scripts/bug_pbt_system.sh)"]
+fn f67_example_ctrl_c_stops_the_container() {
+    f67_case(1, libc::SIGINT);
+}
+
+proptest! {
+    #![proptest_config(common::config(4))]
+
+    /// F-67: for any service count and either SIGINT or SIGTERM, an attached
+    /// `compose up` exits 130 and leaves none of its containers running.
+    #[test]
+    #[ignore = "system: needs root and cgroup2 (scripts/bug_pbt_system.sh)"]
+    fn f67_prop_signal_stops_every_container(services in 1usize..=3, signal in prop_oneof![Just(libc::SIGINT), Just(libc::SIGTERM)]) {
+        f67_case(services, signal);
     }
 }

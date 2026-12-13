@@ -2571,10 +2571,19 @@ impl Compose {
             });
         }
         drop(tx);
+        INTERRUPTS.store(0, Ordering::SeqCst);
+        for s in [libc::SIGINT, libc::SIGTERM] {
+            unsafe { libc::signal(s, count_interrupt as *const () as libc::sighandler_t) };
+        }
         let mut first: Option<(String, String, i64)> = None;
         let mut remaining = ctrs.len();
         while remaining > 0 {
-            let message = rx.recv().map_err(|_| anyhow!("container wait worker exited without a result"))?;
+            let message = match rx.recv_timeout(Duration::from_millis(100)) {
+                Ok(message) => message,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) if INTERRUPTS.load(Ordering::SeqCst) > 0 => return self.stop_on_interrupt(services, timeout),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => bail!("container wait worker exited without a result"),
+            };
             let (short, svc, code) = message.map_err(|e| anyhow!("{}", e))?;
             remaining -= 1;
             {
@@ -2603,6 +2612,39 @@ impl Compose {
         }
         Ok(0)
     }
+
+    /// Ctrl-C or SIGTERM during an attached `up`, as docker compose v2.32.4
+    /// handles it (pkg/compose/up.go): the first stops the services' running
+    /// containers, a second kills them; the exit status is 130.
+    fn stop_on_interrupt(&self, services: &[String], timeout: Option<i64>) -> Result<i32> {
+        eprintln!("Gracefully stopping... (press Ctrl+C again to force)");
+        let ctrs: Vec<Ctr> = self.selected_containers(services, true)?.into_iter().filter(|c| self.needs_stop(c)).collect();
+        let stopped = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|sc| {
+            let stopping = sc.spawn(|| {
+                let result = self.for_each_parallel(ctrs.clone(), |c, ct| c.stop_container(ct, timeout));
+                stopped.store(true, Ordering::SeqCst);
+                result
+            });
+            while !stopped.load(Ordering::SeqCst) {
+                if INTERRUPTS.load(Ordering::SeqCst) > 1 {
+                    return self.for_each_parallel(ctrs.clone(), |c, ct| match c.api.post(&format!("/containers/{}/kill", ct.id), None) {
+                        Err(e) if e.downcast_ref::<ApiError>().map(|a| a.status == 404 || a.status == 409).unwrap_or(false) => Ok(()),
+                        other => other.map(|_| ()),
+                    });
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            stopping.join().map_err(|_| anyhow!("stop worker panicked"))?
+        })?;
+        Ok(130)
+    }
+}
+
+static INTERRUPTS: AtomicUsize = AtomicUsize::new(0);
+
+extern "C" fn count_interrupt(_: libc::c_int) {
+    INTERRUPTS.fetch_add(1, Ordering::SeqCst);
 }
 
 /// How often failed syncs are retried, and how many times, before the
