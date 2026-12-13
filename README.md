@@ -22,6 +22,9 @@ Daemonless, Docker-compatible container engine.
 
 ## Commands
 
+- Start with `fast-docker --help`, then use `fast-docker run --help` for examples. On macOS, `fast-docker machine COMMAND --help` shows options without starting, stopping or deleting the VM. Unexpected machine arguments are rejected.
+- In a terminal, default lists such as `fast-docker ps -a`, `fast-docker images` and `fast-docker compose ps` switch to labelled records when columns do not fit. Set `NO_COLOR=1` for plain text. For scripts, pipe the output or select an explicit format such as `--format json`.
+- Compose does not simulate changes. Commands with `compose --dry-run` exit with an error before execution. Use `fast-docker compose config` to inspect the project configuration.
 - Compose: `fast-docker compose --help`
 - Compose watch (`develop.watch`: `sync`, `sync+restart`, `sync+exec`, `restart`, `rebuild`): `fast-docker compose watch [--no-up] [--prune=false] [--quiet] [SERVICE...]` or `fast-docker compose up --watch`; rules, failure behavior and limits in [docs/compose-watch.md](docs/compose-watch.md)
 - Snapshots and volumes of a compose project: `fast-docker compose commit [-a AUTHOR] [-m MSG] [-c INSTR]... [-p=false] [--index N] SERVICE [REPO[:TAG]]` and `fast-docker compose volumes [-q] [--format table|json|TEMPLATE] [SERVICE...]`; `commit`, `compose commit` and `POST /commit` share `transfer::commit`

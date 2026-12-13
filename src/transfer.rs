@@ -738,10 +738,10 @@ pub fn history(name: &str, no_trunc: bool, quiet: bool, fmt: Option<String>) -> 
         }
         return Ok(());
     }
-    let f = fmt.unwrap_or_else(|| "table {{.ID}}\t{{.CreatedSince}}\t{{.CreatedBy}}\t{{.Size}}\t{{.Comment}}".into());
+    let f = fmt.as_deref().unwrap_or("table {{.ID}}\t{{.CreatedSince}}\t{{.CreatedBy}}\t{{.Size}}\t{{.Comment}}");
     print!(
         "{}",
-        format::render_list(&f, &rows, &[("ID", "IMAGE"), ("CreatedSince", "CREATED"), ("CreatedAt", "CREATED AT"), ("CreatedBy", "CREATED BY"), ("Size", "SIZE"), ("Comment", "COMMENT")])?
+        format::list_output(f, &rows, &[("ID", "IMAGE"), ("CreatedSince", "CREATED"), ("CreatedAt", "CREATED AT"), ("CreatedBy", "CREATED BY"), ("Size", "SIZE"), ("Comment", "COMMENT")], fmt.is_none().then_some("No image history."))?
     );
     Ok(())
 }

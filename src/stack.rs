@@ -662,8 +662,8 @@ pub fn cmd_stack(c: StackCmd) -> Result<i32> {
         StackCmd::Ls { format: fmt } => {
             swarm::inspect()?;
             let rows: Vec<Value> = stacks()?.into_iter().map(|(n, c)| json!({"Name": n, "Services": c})).collect();
-            let f = fmt.unwrap_or_else(|| "table {{.Name}}\t{{.Services}}".into());
-            print!("{}", format::render_list(&f, &rows, &[("Name", "NAME"), ("Services", "SERVICES")])?);
+            let f = fmt.as_deref().unwrap_or("table {{.Name}}\t{{.Services}}");
+            print!("{}", format::list_output(f, &rows, &[("Name", "NAME"), ("Services", "SERVICES")], fmt.is_none().then_some("No stacks. See fast-docker stack deploy --help."))?);
             Ok(0)
         }
         StackCmd::Ps { quiet, no_trunc, filter, format: fmt, stack } => {

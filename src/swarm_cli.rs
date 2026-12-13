@@ -924,7 +924,7 @@ fn print_tasks(tasks: Vec<Value>, quiet: bool, no_trunc: bool, fmt: Option<Strin
         }
         return Ok(0);
     }
-    print!("{}", format::render_list(&fmt.unwrap_or_else(|| TASK_FORMAT.into()), &rows, TASK_HEADERS)?);
+    print!("{}", format::list_output(fmt.as_deref().unwrap_or(TASK_FORMAT), &rows, TASK_HEADERS, fmt.is_none().then_some("No matching tasks."))?);
     Ok(0)
 }
 
@@ -1179,8 +1179,8 @@ pub fn cmd_node(c: NodeCmd) -> Result<i32> {
                 }
                 return Ok(0);
             }
-            let f = fmt.unwrap_or_else(|| "table {{.ID}}\t{{.Hostname}}\t{{.Status}}\t{{.Availability}}\t{{.ManagerStatus}}\t{{.EngineVersion}}".into());
-            print!("{}", format::render_list(&f, &rows, &[("ID", "ID"), ("Hostname", "HOSTNAME"), ("Status", "STATUS"), ("Availability", "AVAILABILITY"), ("ManagerStatus", "MANAGER STATUS"), ("EngineVersion", "ENGINE VERSION")])?);
+            let f = fmt.as_deref().unwrap_or("table {{.ID}}\t{{.Hostname}}\t{{.Status}}\t{{.Availability}}\t{{.ManagerStatus}}\t{{.EngineVersion}}");
+            print!("{}", format::list_output(f, &rows, &[("ID", "ID"), ("Hostname", "HOSTNAME"), ("Status", "STATUS"), ("Availability", "AVAILABILITY"), ("ManagerStatus", "MANAGER STATUS"), ("EngineVersion", "ENGINE VERSION")], fmt.is_none().then_some("No matching nodes."))?);
             Ok(0)
         }
         NodeCmd::Inspect { format: fmt, pretty, nodes } => {
@@ -1300,8 +1300,8 @@ pub fn cmd_service(c: ServiceCmd) -> Result<i32> {
                     json!({"ID": short(s["ID"].as_str().unwrap_or_default()), "Name": s["Spec"]["Name"], "Mode": mode, "Replicas": replicas, "Image": image_str(s["Spec"]["TaskTemplate"]["ContainerSpec"]["Image"].as_str().unwrap_or_default()), "Ports": ports_str(s)})
                 })
                 .collect();
-            let f = fmt.unwrap_or_else(|| "table {{.ID}}\t{{.Name}}\t{{.Mode}}\t{{.Replicas}}\t{{.Image}}\t{{.Ports}}".into());
-            print!("{}", format::render_list(&f, &rows, &[("ID", "ID"), ("Name", "NAME"), ("Mode", "MODE"), ("Replicas", "REPLICAS"), ("Image", "IMAGE"), ("Ports", "PORTS")])?);
+            let f = fmt.as_deref().unwrap_or("table {{.ID}}\t{{.Name}}\t{{.Mode}}\t{{.Replicas}}\t{{.Image}}\t{{.Ports}}");
+            print!("{}", format::list_output(f, &rows, &[("ID", "ID"), ("Name", "NAME"), ("Mode", "MODE"), ("Replicas", "REPLICAS"), ("Image", "IMAGE"), ("Ports", "PORTS")], fmt.is_none().then_some("No matching services."))?);
             Ok(0)
         }
         ServiceCmd::Ps { quiet, no_trunc, filter, format: fmt, services } => {
@@ -1492,8 +1492,8 @@ pub fn cmd_secret(kind: &str, c: SecretCmd) -> Result<i32> {
                 })
                 .collect();
             let default = if kind == "secrets" { "table {{.ID}}\t{{.Name}}\t{{.Driver}}\t{{.CreatedAt}}\t{{.UpdatedAt}}" } else { "table {{.ID}}\t{{.Name}}\t{{.CreatedAt}}\t{{.UpdatedAt}}" };
-            let f = fmt.unwrap_or_else(|| default.into());
-            print!("{}", format::render_list(&f, &rows, &[("ID", "ID"), ("Name", "NAME"), ("Driver", "DRIVER"), ("CreatedAt", "CREATED"), ("UpdatedAt", "UPDATED")])?);
+            let f = fmt.as_deref().unwrap_or(default);
+            print!("{}", format::list_output(f, &rows, &[("ID", "ID"), ("Name", "NAME"), ("Driver", "DRIVER"), ("CreatedAt", "CREATED"), ("UpdatedAt", "UPDATED")], fmt.is_none().then_some("No matching objects."))?);
             Ok(0)
         }
         SecretCmd::Inspect { format: fmt, pretty, names } => {

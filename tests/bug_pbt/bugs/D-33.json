@@ -22,7 +22,7 @@
       "edits": [
         {
           "file": "src/cli.rs",
-          "old": "    #[arg(long = \"cpuset-mems\")]\n",
+          "old": "    #[arg(long = \"cpuset-mems\", help_heading = \"Resources\", help = \"Select NUMA memory nodes\")]\n",
           "new": "    #[arg(skip)]\n"
         }
       ]
@@ -34,7 +34,7 @@
       "edits": [
         {
           "file": "src/cli.rs",
-          "old": "    #[arg(long = \"memory-swappiness\")]\n",
+          "old": "    #[arg(long = \"memory-swappiness\", help_heading = \"Compatibility (ignored)\", help = \"Discarded with a warning\")]\n",
           "new": "    #[arg(skip)]\n"
         }
       ]
@@ -46,7 +46,7 @@
       "edits": [
         {
           "file": "src/cli.rs",
-          "old": "    #[arg(long = \"blkio-weight-device\")]\n",
+          "old": "    #[arg(long = \"blkio-weight-device\", help_heading = \"Resources\", help = \"Set DEVICE:WEIGHT\")]\n",
           "new": "    #[arg(skip)]\n"
         }
       ]

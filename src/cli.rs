@@ -28,11 +28,12 @@ pub fn experimental() -> bool {
 }
 
 #[derive(Parser)]
-#[command(name = "fast-docker", version = VERSION, about = "A fast, daemonless, Docker-compatible container engine", disable_help_subcommand = true)]
+#[command(name = "fast-docker", version = VERSION, about = "A fast, daemonless, Docker-compatible container engine", disable_help_subcommand = true,
+    after_help = "Getting started:\n  fast-docker run --help\n  fast-docker ps -a\n  fast-docker logs --help")]
 struct Cli {
     #[arg(long, global = true, hide = true)]
     debug: bool,
-    #[arg(short = 'H', long, global = true, hide = true)]
+    #[arg(short = 'H', long, hide = true)]
     host: Option<String>,
     #[command(subcommand)]
     cmd: Cmd,
@@ -41,187 +42,187 @@ struct Cli {
 #[derive(Args, Clone, Default)]
 #[command(disable_help_flag = true)]
 pub struct CreateArgs {
-    #[arg(long, action = ArgAction::Help)]
+    #[arg(long, action = ArgAction::Help, help = "Print help")]
     pub help: Option<bool>,
-    #[arg(short = 'd', long)]
+    #[arg(short = 'd', long, help = "Start in background (run only)")]
     pub detach: bool,
-    #[arg(short = 'i', long)]
+    #[arg(short = 'i', long, help = "Keep standard input open")]
     pub interactive: bool,
-    #[arg(short = 't', long)]
+    #[arg(short = 't', long, help = "Allocate a terminal")]
     pub tty: bool,
-    #[arg(long)]
+    #[arg(long, help = "Remove the container on exit")]
     pub rm: bool,
-    #[arg(long)]
+    #[arg(long, help = "Assign a container name")]
     pub name: Option<String>,
-    #[arg(short = 'e', long = "env")]
+    #[arg(short = 'e', long = "env", help = "Set KEY=VALUE")]
     pub env: Vec<String>,
-    #[arg(long = "env-file")]
+    #[arg(long = "env-file", help = "Read variables from a file")]
     pub env_file: Vec<String>,
-    #[arg(short = 'v', long = "volume")]
+    #[arg(short = 'v', long = "volume", help_heading = "Storage", help = "Mount SOURCE:PATH[:ro]")]
     pub volume: Vec<String>,
-    #[arg(long)]
+    #[arg(long, help_heading = "Storage", help = "Mount by type, source and target")]
     pub mount: Vec<String>,
-    #[arg(long)]
+    #[arg(long, help_heading = "Storage", help = "Mount a temporary filesystem")]
     pub tmpfs: Vec<String>,
-    #[arg(short = 'p', long = "publish")]
+    #[arg(short = 'p', long = "publish", help_heading = "Network", help = "Map HOST_PORT:CONTAINER_PORT")]
     pub publish: Vec<String>,
-    #[arg(short = 'P', long = "publish-all")]
+    #[arg(short = 'P', long = "publish-all", help_heading = "Network", help = "Publish all exposed ports")]
     pub publish_all: bool,
-    #[arg(long)]
+    #[arg(long, help_heading = "Network", help = "Declare a container port")]
     pub expose: Vec<String>,
-    #[arg(short = 'w', long = "workdir")]
+    #[arg(short = 'w', long = "workdir", help = "Set the working directory")]
     pub workdir: Option<String>,
-    #[arg(short = 'u', long)]
+    #[arg(short = 'u', long, help = "Run as USER[:GROUP]")]
     pub user: Option<String>,
-    #[arg(long)]
+    #[arg(long, help = "Override the image entrypoint")]
     pub entrypoint: Option<String>,
-    #[arg(short = 'h', long)]
+    #[arg(short = 'h', long, help_heading = "Network", help = "Set the container hostname")]
     pub hostname: Option<String>,
-    #[arg(long)]
+    #[arg(long, help_heading = "Network", help = "Set the container domain name")]
     pub domainname: Option<String>,
-    #[arg(long = "network", visible_alias = "net")]
+    #[arg(long = "network", visible_alias = "net", help_heading = "Network", help = "Join a network")]
     pub network: Vec<String>,
-    #[arg(long = "network-alias", visible_alias = "net-alias")]
+    #[arg(long = "network-alias", visible_alias = "net-alias", help_heading = "Network", help = "Add a network alias")]
     pub network_alias: Vec<String>,
-    #[arg(long)]
+    #[arg(long, help_heading = "Network", help = "Set a DNS server")]
     pub dns: Vec<String>,
-    #[arg(long = "dns-search")]
+    #[arg(long = "dns-search", help_heading = "Network", help = "Add a DNS search domain")]
     pub dns_search: Vec<String>,
-    #[arg(long = "dns-option", visible_alias = "dns-opt")]
+    #[arg(long = "dns-option", visible_alias = "dns-opt", help_heading = "Network", help = "Set a DNS option")]
     pub dns_option: Vec<String>,
-    #[arg(long = "add-host")]
+    #[arg(long = "add-host", help_heading = "Network", help = "Add a HOST:IP mapping")]
     pub add_host: Vec<String>,
-    #[arg(short = 'm', long)]
+    #[arg(short = 'm', long, help_heading = "Resources", help = "Limit memory (e.g. 512m)")]
     pub memory: Option<String>,
-    #[arg(long = "memory-swap")]
+    #[arg(long = "memory-swap", help_heading = "Resources", help = "Limit memory plus swap")]
     pub memory_swap: Option<String>,
-    #[arg(long = "memory-reservation")]
+    #[arg(long = "memory-reservation", help_heading = "Resources", help = "Set a soft memory limit")]
     pub memory_reservation: Option<String>,
-    #[arg(long)]
+    #[arg(long, help_heading = "Resources", help = "Limit CPU use (e.g. 1.5)")]
     pub cpus: Option<f64>,
-    #[arg(short = 'c', long = "cpu-shares")]
+    #[arg(short = 'c', long = "cpu-shares", help_heading = "Resources", help = "Set relative CPU weight")]
     pub cpu_shares: Option<i64>,
-    #[arg(long = "cpu-quota")]
+    #[arg(long = "cpu-quota", help_heading = "Resources", help = "Set CPU quota in microseconds")]
     pub cpu_quota: Option<i64>,
-    #[arg(long = "cpu-period")]
+    #[arg(long = "cpu-period", help_heading = "Resources", help = "Set CPU period in microseconds")]
     pub cpu_period: Option<i64>,
-    #[arg(long = "cpuset-cpus")]
+    #[arg(long = "cpuset-cpus", help_heading = "Resources", help = "Select CPUs (e.g. 0-2,4)")]
     pub cpuset_cpus: Option<String>,
-    #[arg(long = "cpuset-mems")]
+    #[arg(long = "cpuset-mems", help_heading = "Resources", help = "Select NUMA memory nodes")]
     pub cpuset_mems: Option<String>,
-    #[arg(long = "blkio-weight")]
+    #[arg(long = "blkio-weight", help_heading = "Resources", help = "Set block I/O weight")]
     pub blkio_weight: Option<u16>,
-    #[arg(long = "blkio-weight-device")]
+    #[arg(long = "blkio-weight-device", help_heading = "Resources", help = "Set DEVICE:WEIGHT")]
     pub blkio_weight_device: Vec<String>,
-    #[arg(long = "device-read-bps")]
+    #[arg(long = "device-read-bps", help_heading = "Resources", help = "Limit read bytes/s (DEVICE:RATE)")]
     pub device_read_bps: Vec<String>,
-    #[arg(long = "device-write-bps")]
+    #[arg(long = "device-write-bps", help_heading = "Resources", help = "Limit write bytes/s (DEVICE:RATE)")]
     pub device_write_bps: Vec<String>,
-    #[arg(long = "device-read-iops")]
+    #[arg(long = "device-read-iops", help_heading = "Resources", help = "Limit reads (DEVICE:IOPS)")]
     pub device_read_iops: Vec<String>,
-    #[arg(long = "device-write-iops")]
+    #[arg(long = "device-write-iops", help_heading = "Resources", help = "Limit writes (DEVICE:IOPS)")]
     pub device_write_iops: Vec<String>,
-    #[arg(long = "device-cgroup-rule")]
+    #[arg(long = "device-cgroup-rule", help_heading = "Access and isolation", help = "Record a rule without enforcing it")]
     pub device_cgroup_rule: Vec<String>,
-    #[arg(long = "memory-swappiness")]
+    #[arg(long = "memory-swappiness", help_heading = "Compatibility (ignored)", help = "Discarded with a warning")]
     pub memory_swappiness: Option<i64>,
-    #[arg(long = "annotation")]
+    #[arg(long = "annotation", help = "Set an OCI annotation (KEY=VALUE)")]
     pub annotation: Vec<String>,
-    #[arg(long = "link-local-ip")]
+    #[arg(long = "link-local-ip", help_heading = "Network", help = "Set a link-local IP address")]
     pub link_local_ip: Vec<String>,
-    #[arg(long = "pids-limit")]
+    #[arg(long = "pids-limit", help_heading = "Resources", help = "Limit process count")]
     pub pids_limit: Option<i64>,
-    #[arg(long = "oom-score-adj")]
+    #[arg(long = "oom-score-adj", help_heading = "Resources", help = "Adjust the OOM score")]
     pub oom_score_adj: Option<i64>,
-    #[arg(long)]
+    #[arg(long, help_heading = "Access and isolation", help = "Grant extended host privileges")]
     pub privileged: bool,
-    #[arg(long = "cap-add")]
+    #[arg(long = "cap-add", help_heading = "Access and isolation", help = "Add a Linux capability")]
     pub cap_add: Vec<String>,
-    #[arg(long = "cap-drop")]
+    #[arg(long = "cap-drop", help_heading = "Access and isolation", help = "Drop a Linux capability")]
     pub cap_drop: Vec<String>,
-    #[arg(long = "security-opt")]
+    #[arg(long = "security-opt", help_heading = "Access and isolation", help = "Set a security option")]
     pub security_opt: Vec<String>,
-    #[arg(long = "read-only")]
+    #[arg(long = "read-only", help_heading = "Storage", help = "Make the root filesystem read-only")]
     pub read_only: bool,
-    #[arg(long)]
+    #[arg(long, help_heading = "Lifecycle and logs", help = "Set restart policy (omit with --rm)")]
     pub restart: Option<String>,
-    #[arg(long = "shm-size")]
+    #[arg(long = "shm-size", help_heading = "Storage", help = "Set shared memory size (e.g. 64m)")]
     pub shm_size: Option<String>,
-    #[arg(long)]
+    #[arg(long, help_heading = "Lifecycle and logs", help = "Run an init process as PID 1")]
     pub init: bool,
-    #[arg(long)]
+    #[arg(long, help_heading = "Resources", help = "Set NAME=SOFT[:HARD]")]
     pub ulimit: Vec<String>,
-    #[arg(long)]
+    #[arg(long, help_heading = "Access and isolation", help = "Set a kernel parameter (KEY=VALUE)")]
     pub sysctl: Vec<String>,
-    #[arg(long)]
+    #[arg(long, help_heading = "Access and isolation", help = "Expose a host device")]
     pub device: Vec<String>,
-    #[arg(long = "group-add")]
+    #[arg(long = "group-add", help_heading = "Access and isolation", help = "Add a supplementary group")]
     pub group_add: Vec<String>,
-    #[arg(long)]
+    #[arg(long, help_heading = "Access and isolation", help = "Set IPC namespace mode")]
     pub ipc: Option<String>,
-    #[arg(long)]
+    #[arg(long, help_heading = "Access and isolation", help = "Set PID namespace mode")]
     pub pid: Option<String>,
-    #[arg(long)]
+    #[arg(long, help_heading = "Access and isolation", help = "Set UTS namespace mode")]
     pub uts: Option<String>,
-    #[arg(long = "log-driver")]
+    #[arg(long = "log-driver", help_heading = "Lifecycle and logs", help = "Select the logging driver")]
     pub log_driver: Option<String>,
-    #[arg(long = "log-opt")]
+    #[arg(long = "log-opt", help_heading = "Lifecycle and logs", help = "Set a logging option (KEY=VALUE)")]
     pub log_opt: Vec<String>,
-    #[arg(long = "volumes-from")]
+    #[arg(long = "volumes-from", help_heading = "Storage", help = "Reuse another container's mounts")]
     pub volumes_from: Vec<String>,
-    #[arg(long = "volume-driver")]
+    #[arg(long = "volume-driver", help_heading = "Storage", help = "Select the volume driver")]
     pub volume_driver: Option<String>,
-    #[arg(long)]
+    #[arg(long, help_heading = "Network", help = "Link to another container")]
     pub link: Vec<String>,
-    #[arg(short = 'l', long)]
+    #[arg(short = 'l', long, help = "Set KEY=VALUE")]
     pub label: Vec<String>,
-    #[arg(long = "label-file")]
+    #[arg(long = "label-file", help = "Read labels from a file")]
     pub label_file: Vec<String>,
-    #[arg(long, default_value = "missing")]
+    #[arg(long, default_value = "missing", help = "Use missing, always or never")]
     pub pull: String,
-    #[arg(long)]
+    #[arg(long, help = "Select OS/ARCH")]
     pub platform: Option<String>,
-    #[arg(long = "stop-signal")]
+    #[arg(long = "stop-signal", help_heading = "Lifecycle and logs", help = "Set the stop signal")]
     pub stop_signal: Option<String>,
-    #[arg(long = "stop-timeout")]
+    #[arg(long = "stop-timeout", help_heading = "Lifecycle and logs", help = "Set stop timeout in seconds")]
     pub stop_timeout: Option<i64>,
-    #[arg(short = 'a', long)]
+    #[arg(short = 'a', long, help_heading = "Compatibility (ignored)")]
     pub attach: Vec<String>,
-    #[arg(long = "sig-proxy", default_value_t = true, action = ArgAction::Set, num_args = 0..=1, default_missing_value = "true")]
+    #[arg(long = "sig-proxy", default_value_t = true, action = ArgAction::Set, num_args = 0..=1, default_missing_value = "true", help_heading = "Lifecycle and logs", help = "Forward signals when attached")]
     pub sig_proxy: bool,
-    #[arg(long = "detach-keys")]
+    #[arg(long = "detach-keys", help_heading = "Compatibility (ignored)")]
     pub detach_keys: Option<String>,
-    #[arg(long)]
+    #[arg(long, help = "Write the container ID to a file")]
     pub cidfile: Option<String>,
-    #[arg(short = 'q', long)]
+    #[arg(short = 'q', long, help_heading = "Compatibility (ignored)")]
     pub quiet: bool,
-    #[arg(long = "health-cmd")]
+    #[arg(long = "health-cmd", help_heading = "Lifecycle and logs", help = "Set the health check command")]
     pub health_cmd: Option<String>,
-    #[arg(long = "health-interval")]
+    #[arg(long = "health-interval", help_heading = "Lifecycle and logs", help = "Set time between checks (e.g. 30s)")]
     pub health_interval: Option<String>,
-    #[arg(long = "health-timeout")]
+    #[arg(long = "health-timeout", help_heading = "Lifecycle and logs", help = "Limit each check (e.g. 5s)")]
     pub health_timeout: Option<String>,
-    #[arg(long = "health-retries")]
+    #[arg(long = "health-retries", help_heading = "Lifecycle and logs", help = "Set the failure threshold")]
     pub health_retries: Option<i64>,
-    #[arg(long = "health-start-period")]
+    #[arg(long = "health-start-period", help_heading = "Lifecycle and logs", help = "Allow startup time (e.g. 10s)")]
     pub health_start_period: Option<String>,
-    #[arg(long = "no-healthcheck")]
+    #[arg(long = "no-healthcheck", help_heading = "Lifecycle and logs", help = "Disable the image health check")]
     pub no_healthcheck: bool,
-    #[arg(long)]
+    #[arg(long, help_heading = "Network", help = "Set the IPv4 address")]
     pub ip: Option<String>,
-    #[arg(long)]
+    #[arg(long, help_heading = "Network", help = "Set the IPv6 address")]
     pub ip6: Option<String>,
-    #[arg(long = "mac-address")]
+    #[arg(long = "mac-address", help_heading = "Network", help = "Set the MAC address")]
     pub mac_address: Option<String>,
-    #[arg(long = "oom-kill-disable")]
+    #[arg(long = "oom-kill-disable", help_heading = "Compatibility (ignored)", help = "Discarded with a warning")]
     pub oom_kill_disable: bool,
-    #[arg(long)]
+    #[arg(long, help_heading = "Access and isolation", help = "Set cgroup namespace mode")]
     pub cgroupns: Option<String>,
-    #[arg(long = "cgroup-parent")]
+    #[arg(long = "cgroup-parent", help_heading = "Resources", help = "Select the parent cgroup")]
     pub cgroup_parent: Option<String>,
-    #[arg(long)]
+    #[arg(long, help_heading = "Access and isolation", help = "Select the runtime")]
     pub runtime: Option<String>,
-    #[arg(long)]
+    #[arg(long, help_heading = "Compatibility (ignored)")]
     pub userns: Option<String>,
     #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true, value_name = "IMAGE [COMMAND] [ARG...]")]
     pub args: Vec<String>,
@@ -230,6 +231,7 @@ pub struct CreateArgs {
 #[derive(Subcommand)]
 #[command(defer = true)]
 enum NetworkCmd {
+    #[command(about = "Create a network")]
     Create {
         #[arg(short = 'd', long, default_value = "bridge")]
         driver: String,
@@ -253,7 +255,7 @@ enum NetworkCmd {
         ingress: bool,
         name: String,
     },
-    #[command(visible_alias = "list")]
+    #[command(visible_alias = "list", about = "List networks")]
     Ls {
         #[arg(short = 'q', long)]
         quiet: bool,
@@ -264,25 +266,28 @@ enum NetworkCmd {
         #[arg(long = "no-trunc")]
         no_trunc: bool,
     },
-    #[command(visible_alias = "remove")]
+    #[command(visible_alias = "remove", about = "Remove networks")]
     Rm {
         #[arg(short = 'f', long)]
         force: bool,
         #[arg(required = true)]
         names: Vec<String>,
     },
+    #[command(about = "Show network details")]
     Inspect {
         #[arg(short = 'f', long)]
         format: Option<String>,
         #[arg(required = true)]
         names: Vec<String>,
     },
+    #[command(about = "Remove unused networks")]
     Prune {
         #[arg(short = 'f', long)]
         force: bool,
         #[arg(long)]
         filter: Vec<String>,
     },
+    #[command(about = "Connect a container to a network")]
     Connect {
         #[arg(long)]
         alias: Vec<String>,
@@ -293,6 +298,7 @@ enum NetworkCmd {
         network: String,
         container: String,
     },
+    #[command(about = "Disconnect a container from a network")]
     Disconnect {
         #[arg(short = 'f', long)]
         force: bool,
@@ -304,6 +310,7 @@ enum NetworkCmd {
 #[derive(Subcommand)]
 #[command(defer = true)]
 enum VolumeCmd {
+    #[command(about = "Create a volume")]
     Create {
         #[arg(short = 'd', long, default_value = "local")]
         driver: String,
@@ -315,7 +322,7 @@ enum VolumeCmd {
         name_flag: Option<String>,
         name: Option<String>,
     },
-    #[command(visible_alias = "list")]
+    #[command(visible_alias = "list", about = "List volumes")]
     Ls {
         #[arg(short = 'q', long)]
         quiet: bool,
@@ -324,19 +331,21 @@ enum VolumeCmd {
         #[arg(short = 'f', long)]
         filter: Vec<String>,
     },
-    #[command(visible_alias = "remove")]
+    #[command(visible_alias = "remove", about = "Remove volumes")]
     Rm {
         #[arg(short = 'f', long)]
         force: bool,
         #[arg(required = true)]
         names: Vec<String>,
     },
+    #[command(about = "Show volume details")]
     Inspect {
         #[arg(short = 'f', long)]
         format: Option<String>,
         #[arg(required = true)]
         names: Vec<String>,
     },
+    #[command(about = "Remove unused volumes")]
     Prune {
         #[arg(short = 'f', long)]
         force: bool,
@@ -350,6 +359,7 @@ enum VolumeCmd {
 #[derive(Subcommand)]
 #[command(defer = true)]
 enum CheckpointCmd {
+    #[command(about = "Save the state of a container")]
     Create {
         #[arg(long = "leave-running")]
         leave_running: bool,
@@ -358,13 +368,13 @@ enum CheckpointCmd {
         container: String,
         checkpoint: String,
     },
-    #[command(visible_alias = "list")]
+    #[command(visible_alias = "list", about = "List saved checkpoints")]
     Ls {
         #[arg(long = "checkpoint-dir")]
         checkpoint_dir: Option<String>,
         container: String,
     },
-    #[command(visible_alias = "remove")]
+    #[command(visible_alias = "remove", about = "Remove a saved checkpoint")]
     Rm {
         #[arg(long = "checkpoint-dir")]
         checkpoint_dir: Option<String>,
@@ -376,6 +386,7 @@ enum CheckpointCmd {
 #[derive(Subcommand)]
 #[command(defer = true)]
 enum PluginCmd {
+    #[command(about = "Install a plugin")]
     Install {
         #[arg(long = "grant-all-permissions")]
         grant: bool,
@@ -386,28 +397,31 @@ enum PluginCmd {
         remote: String,
         settings: Vec<String>,
     },
+    #[command(about = "Create a plugin from a directory")]
     Create {
         name: String,
         context: String,
     },
+    #[command(about = "Enable a plugin")]
     Enable {
         #[arg(long, default_value_t = 30)]
         timeout: u64,
         name: String,
     },
+    #[command(about = "Disable a plugin")]
     Disable {
         #[arg(short = 'f', long)]
         force: bool,
         name: String,
     },
-    #[command(visible_alias = "remove")]
+    #[command(visible_alias = "remove", about = "Remove plugins")]
     Rm {
         #[arg(short = 'f', long)]
         force: bool,
         #[arg(required = true)]
         names: Vec<String>,
     },
-    #[command(visible_alias = "list")]
+    #[command(visible_alias = "list", about = "List plugins")]
     Ls {
         #[arg(short = 'q', long)]
         quiet: bool,
@@ -418,17 +432,20 @@ enum PluginCmd {
         #[arg(short = 'f', long)]
         filter: Vec<String>,
     },
+    #[command(about = "Show plugin details")]
     Inspect {
         #[arg(short = 'f', long)]
         format: Option<String>,
         #[arg(required = true)]
         names: Vec<String>,
     },
+    #[command(about = "Change plugin settings")]
     Set {
         name: String,
         #[arg(required = true)]
         settings: Vec<String>,
     },
+    #[command(about = "Upload a plugin to a registry")]
     Push {
         name: String,
     },
@@ -460,6 +477,7 @@ enum BuilderCmd {
 #[derive(Subcommand)]
 #[command(defer = true)]
 enum SystemCmd {
+    #[command(about = "Remove unused resources")]
     Prune {
         #[arg(short = 'a', long)]
         all: bool,
@@ -470,16 +488,19 @@ enum SystemCmd {
         #[arg(long)]
         filter: Vec<String>,
     },
+    #[command(about = "Show disk usage by resource type")]
     Df {
         #[arg(short = 'v', long)]
         verbose: bool,
         #[arg(long)]
         format: Option<String>,
     },
+    #[command(about = "Show system information")]
     Info {
         #[arg(short = 'f', long)]
         format: Option<String>,
     },
+    #[command(about = "Serve the Docker Engine API on a Unix socket")]
     Service {
         #[arg(long, default_value = "/var/run/fast-docker.sock")]
         socket: String,
@@ -488,6 +509,7 @@ enum SystemCmd {
         #[arg(long)]
         experimental: bool,
     },
+    #[command(about = "Stream engine events")]
     Events {
         #[arg(long)]
         since: Option<String>,
@@ -503,122 +525,132 @@ enum SystemCmd {
 #[derive(Subcommand)]
 #[command(defer = true)]
 enum Cmd {
+    #[command(about = "Create and start a container", after_help = "Examples:\n  fast-docker run --rm alpine echo hello\n  fast-docker run -d --name demo alpine sleep 300\n  fast-docker ps --filter name=demo")]
     Run(CreateArgs),
+    #[command(about = "Create a container without starting it", after_help = "Example:\n  fast-docker create --name demo alpine echo hello\n  fast-docker start -a demo")]
     Create(CreateArgs),
+    #[command(about = "Start stopped containers")]
     Start {
-        #[arg(short = 'a', long)]
+        #[arg(short = 'a', long, help = "Attach to output of the first container")]
         attach: bool,
-        #[arg(short = 'i', long)]
+        #[arg(short = 'i', long, help = "Attach input to the first container")]
         interactive: bool,
-        #[arg(long)]
+        #[arg(long, help = "Restore a named checkpoint")]
         checkpoint: Option<String>,
-        #[arg(long = "checkpoint-dir")]
+        #[arg(long = "checkpoint-dir", help = "Read checkpoints from this directory")]
         checkpoint_dir: Option<String>,
-        #[arg(long = "detach-keys")]
+        #[arg(long = "detach-keys", help = "Ignored (compatibility only)")]
         detach_keys: Option<String>,
         #[arg(required = true)]
         containers: Vec<String>,
     },
+    #[command(about = "Stop running containers")]
     Stop {
-        #[arg(short = 't', long = "time", visible_alias = "timeout")]
+        #[arg(short = 't', long = "time", visible_alias = "timeout", help = "Wait for shutdown in seconds")]
         time: Option<i64>,
-        #[arg(short = 's', long)]
+        #[arg(short = 's', long, help = "Set the stop signal")]
         signal: Option<String>,
         #[arg(required = true)]
         containers: Vec<String>,
     },
+    #[command(about = "Restart containers")]
     Restart {
-        #[arg(short = 't', long = "time", visible_alias = "timeout")]
+        #[arg(short = 't', long = "time", visible_alias = "timeout", help = "Wait for shutdown in seconds")]
         time: Option<i64>,
-        #[arg(short = 's', long)]
+        #[arg(short = 's', long, help = "Set the stop signal")]
         signal: Option<String>,
         #[arg(required = true)]
         containers: Vec<String>,
     },
+    #[command(about = "Send a signal to running containers")]
     Kill {
-        #[arg(short = 's', long, default_value = "KILL")]
+        #[arg(short = 's', long, default_value = "KILL", help = "Select the signal to send")]
         signal: String,
         #[arg(required = true)]
         containers: Vec<String>,
     },
-    #[command(visible_alias = "remove")]
+    #[command(visible_alias = "remove", about = "Remove containers")]
     Rm {
-        #[arg(short = 'f', long)]
+        #[arg(short = 'f', long, help = "Kill running containers before removal")]
         force: bool,
-        #[arg(short = 'v', long)]
+        #[arg(short = 'v', long, help = "Remove anonymous volumes too")]
         volumes: bool,
-        #[arg(short = 'l', long)]
+        #[arg(short = 'l', long, help = "Ignored (compatibility only)")]
         link: bool,
         #[arg(required = true)]
         containers: Vec<String>,
     },
-    #[command(visible_alias = "ls")]
+    #[command(visible_alias = "ls", about = "List running containers", after_help = "Examples:\n  fast-docker ps -a --filter status=exited\n  fast-docker ps --format '{{.Names}}'")]
     Ps {
-        #[arg(short = 'a', long)]
+        #[arg(short = 'a', long, help = "Include stopped containers")]
         all: bool,
-        #[arg(short = 'q', long)]
+        #[arg(short = 'q', long, help = "Show only container IDs")]
         quiet: bool,
-        #[arg(long = "no-trunc")]
+        #[arg(long = "no-trunc", help = "Show full IDs and commands")]
         no_trunc: bool,
-        #[arg(short = 'l', long)]
+        #[arg(short = 'l', long, help = "Show the newest container, even if stopped")]
         latest: bool,
-        #[arg(short = 'n', long = "last")]
+        #[arg(short = 'n', long = "last", help = "Show the newest N, including stopped ones")]
         last: Option<usize>,
-        #[arg(short = 's', long)]
+        #[arg(short = 's', long, help = "Include disk usage")]
         size: bool,
-        #[arg(short = 'f', long)]
+        #[arg(short = 'f', long, help = "Match KEY=VALUE, e.g. status=running")]
         filter: Vec<String>,
-        #[arg(long)]
+        #[arg(long, help = "Use json or a Go template")]
         format: Option<String>,
     },
+    #[command(about = "Read container logs", after_help = "Example:\n  fast-docker logs --tail 50 --follow demo")]
     Logs {
-        #[arg(short = 'f', long)]
+        #[arg(short = 'f', long, help = "Stream new log entries")]
         follow: bool,
-        #[arg(short = 'n', long)]
+        #[arg(short = 'n', long, help = "Show the last N lines or all")]
         tail: Option<String>,
-        #[arg(short = 't', long)]
+        #[arg(short = 't', long, help = "Show timestamps")]
         timestamps: bool,
-        #[arg(long)]
+        #[arg(long, help = "Start at RFC 3339 time or 10m ago")]
         since: Option<String>,
-        #[arg(long)]
+        #[arg(long, help = "End at RFC 3339 time or 5m ago")]
         until: Option<String>,
-        #[arg(long)]
+        #[arg(long, help = "Show extra log attributes")]
         details: bool,
         container: String,
     },
+    #[command(about = "Run a command in a running container", after_help = "Example:\n  fast-docker exec -it demo sh")]
     Exec {
-        #[arg(short = 'd', long)]
+        #[arg(short = 'd', long, help = "Run in the background")]
         detach: bool,
-        #[arg(short = 'i', long)]
+        #[arg(short = 'i', long, help = "Keep standard input open")]
         interactive: bool,
-        #[arg(short = 't', long)]
+        #[arg(short = 't', long, help = "Allocate a terminal")]
         tty: bool,
-        #[arg(short = 'e', long = "env")]
+        #[arg(short = 'e', long = "env", help = "Set KEY=VALUE")]
         env: Vec<String>,
-        #[arg(long = "env-file")]
+        #[arg(long = "env-file", help = "Read variables from a file")]
         env_file: Vec<String>,
-        #[arg(short = 'u', long)]
+        #[arg(short = 'u', long, help = "Run as USER[:GROUP]")]
         user: Option<String>,
-        #[arg(short = 'w', long)]
+        #[arg(short = 'w', long, help = "Set the working directory")]
         workdir: Option<String>,
-        #[arg(long)]
+        #[arg(long, help = "Grant extended host privileges")]
         privileged: bool,
-        #[arg(long = "detach-keys")]
+        #[arg(long = "detach-keys", help = "Ignored (compatibility only)")]
         detach_keys: Option<String>,
         container: String,
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
         cmd: Vec<String>,
     },
+    #[command(about = "Show object details as JSON")]
     Inspect {
-        #[arg(short = 'f', long)]
+        #[arg(short = 'f', long, help = "Format each result with a Go template")]
         format: Option<String>,
-        #[arg(long = "type")]
+        #[arg(long = "type", help = "Limit lookup to one object type")]
         kind: Option<String>,
-        #[arg(short = 's', long)]
+        #[arg(short = 's', long, help = "Include container disk usage")]
         size: bool,
         #[arg(required = true)]
         names: Vec<String>,
     },
+    #[command(about = "Search a registry for images")]
     Search {
         #[arg(long, default_value_t = 25)]
         limit: usize,
@@ -630,35 +662,39 @@ enum Cmd {
         format: Option<String>,
         term: String,
     },
+    #[command(about = "Download an image from a registry")]
     Pull {
-        #[arg(short = 'q', long)]
+        #[arg(short = 'q', long, help = "Hide progress")]
         quiet: bool,
-        #[arg(long)]
+        #[arg(long, help = "Select OS/ARCH")]
         platform: Option<String>,
-        #[arg(short = 'a', long = "all-tags")]
+        #[arg(short = 'a', long = "all-tags", help = "Ignored (compatibility only)")]
         all_tags: bool,
         image: String,
     },
+    #[command(about = "Upload an image to a registry")]
     Push {
         #[arg(short = 'q', long)]
         quiet: bool,
         image: String,
     },
+    #[command(about = "List local images", after_help = "Example:\n  fast-docker images --filter dangling=true")]
     Images {
-        #[arg(short = 'a', long)]
+        #[arg(short = 'a', long, help = "All local tags are shown by default")]
         all: bool,
-        #[arg(short = 'q', long)]
+        #[arg(short = 'q', long, help = "Show unique image IDs only")]
         quiet: bool,
-        #[arg(long = "no-trunc")]
+        #[arg(long = "no-trunc", help = "Show full image IDs")]
         no_trunc: bool,
-        #[arg(long)]
+        #[arg(long, help = "Include repository digests")]
         digests: bool,
-        #[arg(short = 'f', long)]
+        #[arg(short = 'f', long, help = "Match KEY=VALUE, e.g. dangling=true")]
         filter: Vec<String>,
-        #[arg(long)]
+        #[arg(long, help = "Use json or a Go template")]
         format: Option<String>,
         repository: Option<String>,
     },
+    #[command(about = "Remove local images or tags")]
     Rmi {
         #[arg(short = 'f', long)]
         force: bool,
@@ -667,22 +703,27 @@ enum Cmd {
         #[arg(required = true)]
         images: Vec<String>,
     },
+    #[command(about = "Add a tag to a local image")]
     Tag {
         source: String,
         target: String,
     },
+    #[command(about = "Show version information")]
     Version {
         #[arg(short = 'f', long)]
         format: Option<String>,
     },
+    #[command(about = "Show system information")]
     Info {
         #[arg(short = 'f', long)]
         format: Option<String>,
     },
+    #[command(about = "Wait for containers to stop and print exit codes")]
     Wait {
         #[arg(required = true)]
         containers: Vec<String>,
     },
+    #[command(about = "Change resource limits or restart policies")]
     Update {
         #[arg(short = 'm', long)]
         memory: Option<String>,
@@ -707,38 +748,45 @@ enum Cmd {
         #[arg(required = true)]
         containers: Vec<String>,
     },
+    #[command(about = "Suspend container processes")]
     Pause {
         #[arg(required = true)]
         containers: Vec<String>,
     },
+    #[command(about = "Resume suspended container processes")]
     Unpause {
         #[arg(required = true)]
         containers: Vec<String>,
     },
+    #[command(about = "Rename a container")]
     Rename {
         container: String,
         new_name: String,
     },
+    #[command(about = "Show published container ports")]
     Port {
         container: String,
         port: Option<String>,
     },
+    #[command(about = "List processes in a container")]
     Top {
         container: String,
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         ps_args: Vec<String>,
     },
+    #[command(about = "Monitor container resource usage")]
     Stats {
-        #[arg(short = 'a', long)]
+        #[arg(short = 'a', long, help = "Include stopped containers")]
         all: bool,
-        #[arg(long = "no-stream")]
+        #[arg(long = "no-stream", help = "Take one sample and exit")]
         no_stream: bool,
-        #[arg(long = "no-trunc")]
+        #[arg(long = "no-trunc", help = "Show full container IDs")]
         no_trunc: bool,
-        #[arg(long)]
+        #[arg(long, help = "Use json or a Go template")]
         format: Option<String>,
         containers: Vec<String>,
     },
+    #[command(about = "Connect to a running container's streams")]
     Attach {
         #[arg(long = "no-stdin")]
         no_stdin: bool,
@@ -748,6 +796,7 @@ enum Cmd {
         detach_keys: Option<String>,
         container: String,
     },
+    #[command(about = "Copy files between the host and a container")]
     Cp {
         #[arg(short = 'a', long)]
         archive: bool,
@@ -758,9 +807,11 @@ enum Cmd {
         src: String,
         dst: String,
     },
+    #[command(about = "Show changes to a container's filesystem")]
     Diff {
         container: String,
     },
+    #[command(about = "Create an image from a container")]
     Commit {
         #[arg(short = 'a', long)]
         author: Option<String>,
@@ -773,23 +824,27 @@ enum Cmd {
         container: String,
         repository: Option<String>,
     },
+    #[command(about = "Save images to a tar archive")]
     Save {
         #[arg(short = 'o', long)]
         output: Option<String>,
         #[arg(required = true)]
         images: Vec<String>,
     },
+    #[command(about = "Load images from a tar archive")]
     Load {
         #[arg(short = 'i', long)]
         input: Option<String>,
         #[arg(short = 'q', long)]
         quiet: bool,
     },
+    #[command(about = "Export a container's filesystem as a tar archive")]
     Export {
         #[arg(short = 'o', long)]
         output: Option<String>,
         container: String,
     },
+    #[command(about = "Create an image from a filesystem archive")]
     Import {
         #[arg(short = 'c', long)]
         change: Vec<String>,
@@ -798,6 +853,7 @@ enum Cmd {
         file: String,
         repository: Option<String>,
     },
+    #[command(about = "Show an image's layer history")]
     History {
         #[arg(short = 'H', long, default_value_t = true, action = ArgAction::Set)]
         human: bool,
@@ -809,49 +865,51 @@ enum Cmd {
         format: Option<String>,
         image: String,
     },
+    #[command(about = "Build an image from a Dockerfile")]
     Build {
-        #[arg(short = 't', long)]
+        #[arg(short = 't', long, help = "Tag the image as NAME[:TAG]")]
         tag: Vec<String>,
-        #[arg(short = 'f', long)]
+        #[arg(short = 'f', long, help = "Read this Dockerfile")]
         file: Option<String>,
-        #[arg(long = "build-arg")]
+        #[arg(long = "build-arg", help = "Set a build argument (KEY=VALUE)")]
         build_arg: Vec<String>,
-        #[arg(long = "no-cache")]
+        #[arg(long = "no-cache", help = "Build without using cached layers")]
         no_cache: bool,
-        #[arg(short = 'q', long)]
+        #[arg(short = 'q', long, help = "Print the resulting image ID only")]
         quiet: bool,
-        #[arg(long)]
+        #[arg(long, help = "Pull base images before building")]
         pull: bool,
-        #[arg(long)]
+        #[arg(long, help = "Build up to this stage")]
         target: Option<String>,
-        #[arg(long)]
+        #[arg(long, help = "Set KEY=VALUE")]
         label: Vec<String>,
-        #[arg(long)]
+        #[arg(long, help = "Select OS/ARCH")]
         platform: Option<String>,
-        #[arg(long)]
+        #[arg(long, help = "Ignored (compatibility only)")]
         network: Option<String>,
-        #[arg(long)]
+        #[arg(long, help = "Ignored (compatibility only)")]
         progress: Option<String>,
-        #[arg(long)]
+        #[arg(long, help = "Ignored (compatibility only)")]
         rm: Option<String>,
-        #[arg(long)]
+        #[arg(long, help = "Provide a build secret")]
         secret: Vec<String>,
-        #[arg(long)]
+        #[arg(long, help = "Provide an SSH agent")]
         ssh: Vec<String>,
-        #[arg(long = "build-context")]
+        #[arg(long = "build-context", help = "Add a named context (NAME=SOURCE)")]
         build_context: Vec<String>,
-        #[arg(long = "add-host")]
+        #[arg(long = "add-host", help = "Add a HOST:IP mapping")]
         add_host: Vec<String>,
-        #[arg(long)]
+        #[arg(long, help = "Select a frontend method")]
         call: Option<String>,
-        #[arg(long)]
+        #[arg(long, help = "Check the Dockerfile without building")]
         check: bool,
         context: String,
     },
-    #[command(subcommand)]
+    #[command(subcommand, about = "Manage container checkpoints")]
     Checkpoint(CheckpointCmd),
-    #[command(subcommand)]
+    #[command(subcommand, about = "Manage plugins")]
     Plugin(PluginCmd),
+    #[command(about = "Stream engine events")]
     Events {
         #[arg(long)]
         since: Option<String>,
@@ -862,39 +920,41 @@ enum Cmd {
         #[arg(long)]
         format: Option<String>,
     },
+    #[command(about = "Sign in to a registry")]
     Login {
-        #[arg(short = 'u', long)]
+        #[arg(short = 'u', long, help = "Set the registry username")]
         username: Option<String>,
-        #[arg(short = 'p', long)]
+        #[arg(short = 'p', long, help = "Pass a password (prefer --password-stdin)")]
         password: Option<String>,
-        #[arg(long = "password-stdin")]
+        #[arg(long = "password-stdin", help = "Read the password from standard input")]
         password_stdin: bool,
         server: Option<String>,
     },
+    #[command(about = "Sign out of a registry")]
     Logout {
         server: Option<String>,
     },
-    #[command(subcommand)]
+    #[command(subcommand, about = "Manage the swarm")]
     Swarm(crate::swarm_cli::SwarmCmd),
-    #[command(subcommand)]
+    #[command(subcommand, about = "Manage swarm nodes")]
     Node(crate::swarm_cli::NodeCmd),
-    #[command(subcommand)]
+    #[command(subcommand, about = "Manage swarm services")]
     Service(crate::swarm_cli::ServiceCmd),
-    #[command(subcommand)]
+    #[command(subcommand, about = "Manage swarm secrets")]
     Secret(crate::swarm_cli::SecretCmd),
-    #[command(subcommand)]
+    #[command(subcommand, about = "Manage swarm configurations")]
     Config(crate::swarm_cli::SecretCmd),
-    #[command(subcommand)]
+    #[command(subcommand, about = "Manage stacks of swarm services")]
     Stack(crate::stack::StackCmd),
     // Subcommand arguments are built lazily (`defer`), so anything the
     // top-level help lists about a subcommand must be set on the variant.
     #[command(about = "Define and run multi-container applications with Docker")]
     Compose(crate::compose::ComposeArgs),
-    #[command(subcommand)]
+    #[command(subcommand, about = "Manage networks")]
     Network(NetworkCmd),
-    #[command(subcommand)]
+    #[command(subcommand, about = "Manage volumes")]
     Volume(VolumeCmd),
-    #[command(subcommand)]
+    #[command(subcommand, about = "Manage engine resources and the API service")]
     System(SystemCmd),
     #[command(subcommand, about = "Manage builds")]
     Builder(BuilderCmd),
@@ -973,16 +1033,36 @@ fn exit_on_closed_stdout() {
     }));
 }
 
+fn parse_cli(args: &[String]) -> Result<Cli, clap::Error> {
+    use clap::{CommandFactory, FromArgMatches};
+    let command = Cli::command().mut_subcommands(|cmd| {
+        let mut host = clap::Arg::new("engine_host").global(true).hide(true);
+        if cmd.get_name() != "history" { host = host.short('H'); }
+        if cmd.get_name() != "service" { host = host.long("host"); }
+        cmd.arg(host)
+    });
+    Cli::from_arg_matches_mut(&mut command.try_get_matches_from(args)?)
+}
+
 pub fn main() -> i32 {
     exit_on_closed_stdout();
     let args = rewrite_args(std::env::args().collect());
-    let cli = match Cli::try_parse_from(&args) {
+    let cli = match parse_cli(&args) {
         Ok(c) => c,
         Err(e) => {
             let code = match e.kind() {
                 clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion => 0,
                 _ => 125,
             };
+            if e.kind() == clap::error::ErrorKind::DisplayHelp {
+                if let Some(width) = format::terminal_width(1) {
+                    let help = e.to_string();
+                    if help.lines().any(|s| s.trim_end().len() > width) {
+                        print!("{}", format::help_text(&help, width));
+                        return code;
+                    }
+                }
+            }
             let _ = e.print();
             return code;
         }
@@ -995,6 +1075,12 @@ pub fn main() -> i32 {
         Cmd::Create(_) => Some("create"),
         _ => None,
     };
+    if let Cmd::Compose(a) = &cli.cmd {
+        if let Err(e) = a.check_mode() {
+            eprintln!("{e}");
+            return 1;
+        }
+    }
     ops::restore_after_boot();
     let _ = crate::swarm::ensure_daemon();
     match dispatch(cli.cmd) {
@@ -1372,7 +1458,16 @@ const PS_HEADERS: [(&str, &str); 14] = [
 
 #[allow(clippy::too_many_arguments)]
 fn cmd_ps(all: bool, quiet: bool, no_trunc: bool, latest: bool, last: Option<usize>, size: bool, filter: Vec<String>, fmt: Option<String>) -> Result<i32> {
-    let filter = filters::ContainerFilter::compile(filters::Filters::from_cli(&filter)?)?;
+    let filtered = !filter.is_empty() || last == Some(0);
+    let filter = filters::ContainerFilter::compile(filters::Filters::from_cli(&filter)?).map_err(|e| {
+        if crate::tty::is_tty(2) && e.to_string().contains("invalid filter 'status=") {
+            let width = format::terminal_width(2).unwrap_or(80);
+            let values = format::wrap_words(&filters::CONTAINER_STATES.join(", "), width, "");
+            anyhow!("{e}\nValid status values:\n{values}\nExample: fast-docker ps -a -f status=exited")
+        } else {
+            e
+        }
+    })?;
     let every = all || latest || last.is_some();
     let mut list: Vec<Container> = filter.candidates(every)?
         .into_iter()
@@ -1399,11 +1494,17 @@ fn cmd_ps(all: bool, quiet: bool, no_trunc: bool, latest: bool, last: Option<usi
     } else {
         "table {{.ID}}\t{{.Image}}\t{{.Command}}\t{{.RunningFor}}\t{{.Status}}\t{{.Ports}}\t{{.Names}}"
     };
-    let f = fmt.unwrap_or_else(|| default.to_string());
-    let f = if f == "table" { default.to_string() } else { f };
-    let want = format::plain_fields(&f);
+    let f = fmt.as_deref().filter(|f| *f != "table").unwrap_or(default);
+    let want = format::plain_fields(f);
     let rows: Vec<Value> = list.iter().map(|c| ps_row(c, no_trunc, want.as_deref())).collect();
-    print!("{}", format::render_list(&f, &rows, &PS_HEADERS)?);
+    let empty = if filtered {
+        "No matching containers. Try fast-docker ps -a without filters."
+    } else if every {
+        "No containers. See fast-docker run --help."
+    } else {
+        "No running containers. Try fast-docker ps -a."
+    };
+    print!("{}", format::list_output(f, &rows, &PS_HEADERS, fmt.is_none().then_some(empty))?);
     Ok(0)
 }
 
@@ -1706,8 +1807,12 @@ fn cmd_images(quiet: bool, no_trunc: bool, digests: bool, filter: Vec<String>, f
     } else {
         "table {{.Repository}}\t{{.Tag}}\t{{.ID}}\t{{.CreatedSince}}\t{{.Size}}"
     };
-    let f = fmt.unwrap_or_else(|| default.into());
-    print!("{}", format::render_list(&f, &rows, &IMG_HEADERS)?);
+    let empty = if repo.is_some() || !filter.is_empty() {
+        "No matching images. Try fast-docker images -a."
+    } else {
+        "No images listed. See fast-docker pull --help."
+    };
+    print!("{}", format::list_output(fmt.as_deref().unwrap_or(default), &rows, &IMG_HEADERS, fmt.is_none().then_some(empty))?);
     Ok(0)
 }
 
@@ -2045,7 +2150,7 @@ fn cmd_stats(all: bool, no_stream: bool, no_trunc: bool, fmt: Option<String>, na
 /// The `stats` display: `pick` chooses the containers again on every refresh,
 /// so containers that start later appear (`compose stats` shares this).
 pub fn stats_loop(pick: impl Fn() -> Result<Vec<Container>>, no_stream: bool, no_trunc: bool, fmt: Option<String>) -> Result<i32> {
-    let f = fmt.unwrap_or_else(|| "table {{.ID}}\t{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.MemPerc}}\t{{.NetIO}}\t{{.BlockIO}}\t{{.PIDs}}".into());
+    let f = fmt.as_deref().unwrap_or("table {{.ID}}\t{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.MemPerc}}\t{{.NetIO}}\t{{.BlockIO}}\t{{.PIDs}}");
     let mut prev: BTreeMap<String, (u64, std::time::Instant)> = BTreeMap::new();
     for c in pick()? {
         let (_, p) = stats_row(&c, None, no_trunc);
@@ -2059,12 +2164,15 @@ pub fn stats_loop(pick: impl Fn() -> Result<Vec<Container>>, no_stream: bool, no
             prev.insert(c.id.clone(), p);
             rows.push(v);
         }
-        let out = format::render_list(&f, &rows, &STATS_HEADERS)?;
+        let out = format::list_output(f, &rows, &STATS_HEADERS, fmt.is_none().then_some("No containers to monitor. Try fast-docker ps -a."))?;
         if no_stream {
             print!("{}", out);
             return Ok(0);
         }
         print!("\x1b[2J\x1b[H{}", out);
+        if fmt.is_none() && format::terminal_size(1).is_some_and(|(_, height)| height > 0 && out.lines().count() >= height) {
+            println!("Ctrl+C, then rerun with --no-stream.");
+        }
         let _ = std::io::stdout().flush();
     }
 }
@@ -2238,7 +2346,7 @@ fn cmd_df(verbose: bool, fmt: Option<&str>) -> Result<i32> {
             Some(_) if json_format => "json",
             Some(f) => f,
         };
-        print!("{}", format::render_list(f, &df_summary(&df), &DF_HEADERS)?);
+        print!("{}", format::list_output(f, &df_summary(&df), &DF_HEADERS, fmt.is_none().then_some("No disk usage data."))?);
         return Ok(0);
     }
     let table = matches!(fmt, None | Some("") | Some("table"));
@@ -2253,16 +2361,16 @@ fn cmd_df(verbose: bool, fmt: Option<&str>) -> Result<i32> {
         return Ok(0);
     }
     let mut out = String::from("Images space usage:\n\n");
-    out += &format::render_list("table {{.Repository}}\t{{.Tag}}\t{{.ID}}\t{{.CreatedSince}}\t{{.Size}}\t{{.SharedSize}}\t{{.UniqueSize}}\t{{.Containers}}", &images, &DF_IMAGE_HEADERS)?;
+    out += &format::list_output("table {{.Repository}}\t{{.Tag}}\t{{.ID}}\t{{.CreatedSince}}\t{{.Size}}\t{{.SharedSize}}\t{{.UniqueSize}}\t{{.Containers}}", &images, &DF_IMAGE_HEADERS, fmt.is_none().then_some("None."))?;
     out += "\nContainers space usage:\n\n";
     let mut c_headers = PS_HEADERS.to_vec();
     c_headers.push(("LocalVolumes", "LOCAL VOLUMES"));
-    out += &format::render_list("table {{.ID}}\t{{.Image}}\t{{.Command}}\t{{.LocalVolumes}}\t{{.Size}}\t{{.RunningFor}}\t{{.Status}}\t{{.Names}}", &containers, &c_headers)?;
+    out += &format::list_output("table {{.ID}}\t{{.Image}}\t{{.Command}}\t{{.LocalVolumes}}\t{{.Size}}\t{{.RunningFor}}\t{{.Status}}\t{{.Names}}", &containers, &c_headers, fmt.is_none().then_some("None."))?;
     out += "\nLocal Volumes space usage:\n\n";
-    out += &format::render_list("table {{.Name}}\t{{.Links}}\t{{.Size}}", &volumes, &DF_VOLUME_HEADERS)?;
+    out += &format::list_output("table {{.Name}}\t{{.Links}}\t{{.Size}}", &volumes, &DF_VOLUME_HEADERS, fmt.is_none().then_some("None."))?;
     let builder: u64 = df_items(&df, "BuildCache").iter().filter(|b| !b["Shared"].as_bool().unwrap_or(false)).map(|b| b["Size"].as_u64().unwrap_or(0)).sum();
     out += &format!("\nBuild cache usage: {}\n\n", util::human_size_prec(builder, 4));
-    out += &format::render_list("table {{.ID}}\t{{.CacheType}}\t{{.Size}}\t{{.CreatedSince}}\t{{.LastUsedSince}}\t{{.UsageCount}}\t{{.Shared}}", &cache, &DF_CACHE_HEADERS)?;
+    out += &format::list_output("table {{.ID}}\t{{.CacheType}}\t{{.Size}}\t{{.CreatedSince}}\t{{.LastUsedSince}}\t{{.UsageCount}}\t{{.Shared}}", &cache, &DF_CACHE_HEADERS, fmt.is_none().then_some("None."))?;
     print!("{}", out);
     Ok(0)
 }
@@ -2432,8 +2540,8 @@ fn cmd_plugin(cmd: PluginCmd) -> Result<i32> {
                 }
                 return Ok(0);
             }
-            let f = fmt.unwrap_or_else(|| "table {{.ID}}\t{{.Name}}\t{{.Description}}\t{{.Enabled}}".into());
-            print!("{}", format::render_list(&f, &rows, &[("ID", "ID"), ("Name", "NAME"), ("Description", "DESCRIPTION"), ("Enabled", "ENABLED"), ("PluginReference", "PLUGIN REFERENCE")])?);
+            let f = fmt.as_deref().unwrap_or("table {{.ID}}\t{{.Name}}\t{{.Description}}\t{{.Enabled}}");
+            print!("{}", format::list_output(f, &rows, &[("ID", "ID"), ("Name", "NAME"), ("Description", "DESCRIPTION"), ("Enabled", "ENABLED"), ("PluginReference", "PLUGIN REFERENCE")], fmt.is_none().then_some("No matching plugins. See fast-docker plugin ls --help."))?);
             Ok(0)
         }
         PluginCmd::Inspect { format: fmt, names } => {
@@ -2487,8 +2595,8 @@ fn cmd_network(cmd: NetworkCmd) -> Result<i32> {
                 }
                 return Ok(0);
             }
-            let f = fmt.unwrap_or_else(|| "table {{.ID}}\t{{.Name}}\t{{.Driver}}\t{{.Scope}}".into());
-            print!("{}", format::render_list(&f, &rows, &[("ID", "NETWORK ID"), ("Name", "NAME"), ("Driver", "DRIVER"), ("Scope", "SCOPE"), ("IPv6", "IPV6"), ("Internal", "INTERNAL"), ("CreatedAt", "CREATED"), ("Labels", "LABELS")])?);
+            let f = fmt.as_deref().unwrap_or("table {{.ID}}\t{{.Name}}\t{{.Driver}}\t{{.Scope}}");
+            print!("{}", format::list_output(f, &rows, &[("ID", "NETWORK ID"), ("Name", "NAME"), ("Driver", "DRIVER"), ("Scope", "SCOPE"), ("IPv6", "IPV6"), ("Internal", "INTERNAL"), ("CreatedAt", "CREATED"), ("Labels", "LABELS")], fmt.is_none().then_some("No matching networks. Try fast-docker network ls without filters."))?);
             Ok(0)
         }
         NetworkCmd::Rm { names, .. } => {
@@ -2550,6 +2658,7 @@ fn cmd_volume(cmd: VolumeCmd) -> Result<i32> {
             Ok(0)
         }
         VolumeCmd::Ls { quiet, format: fmt, filter } => {
+            let empty = if filter.is_empty() { "No volumes. Try fast-docker volume create -h" } else { "No matches. Try fast-docker volume ls." };
             let filter = filters::VolumeFilter::compile(filters::Filters::from_cli(&filter)?)?;
             let rows: Vec<Value> = ops::filtered_volumes(&filter)?
                 .into_iter()
@@ -2561,8 +2670,8 @@ fn cmd_volume(cmd: VolumeCmd) -> Result<i32> {
                 }
                 return Ok(0);
             }
-            let f = fmt.unwrap_or_else(|| "table {{.Driver}}\t{{.Name}}".into());
-            print!("{}", format::render_list(&f, &rows, &format::VOLUME_HEADERS)?);
+            let f = fmt.as_deref().unwrap_or("table {{.Driver}}\t{{.Name}}");
+            print!("{}", format::list_output(f, &rows, &format::VOLUME_HEADERS, fmt.is_none().then_some(empty))?);
             Ok(0)
         }
         VolumeCmd::Rm { force, names } => {
@@ -2721,8 +2830,8 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
                     json!({"Name": r["name"], "Description": desc, "StarCount": r["star_count"], "IsOfficial": if r["is_official"] == true { "[OK]" } else { "" }, "IsAutomated": if r["is_automated"] == true { "[OK]" } else { "" }})
                 })
                 .collect();
-            let f = fmt.unwrap_or_else(|| "table {{.Name}}\t{{.Description}}\t{{.StarCount}}\t{{.IsOfficial}}".into());
-            print!("{}", format::render_list(&f, &rows, &[("Name", "NAME"), ("Description", "DESCRIPTION"), ("StarCount", "STARS"), ("IsOfficial", "OFFICIAL"), ("IsAutomated", "AUTOMATED")])?);
+            let f = fmt.as_deref().unwrap_or("table {{.Name}}\t{{.Description}}\t{{.StarCount}}\t{{.IsOfficial}}");
+            print!("{}", format::list_output(f, &rows, &[("Name", "NAME"), ("Description", "DESCRIPTION"), ("StarCount", "STARS"), ("IsOfficial", "OFFICIAL"), ("IsAutomated", "AUTOMATED")], fmt.is_none().then_some("No matches. Try another search term."))?);
             Ok(0)
         }
         Cmd::Pull { quiet, platform, image: name, .. } => {
@@ -2923,6 +3032,17 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn help_and_host_flags_coexist() {
+        let parse = |args: &str| parse_cli(&args.split_whitespace().map(String::from).collect::<Vec<_>>());
+        for args in ["history --help", "service update --help", "service create --help"] {
+            assert_eq!(parse(&format!("fast-docker {args}")).err().unwrap().kind(), clap::error::ErrorKind::DisplayHelp);
+        }
+        for args in ["-H local ps", "ps -H local", "ps --host local", "history -H false demo", "history --host local demo"] {
+            assert!(parse(&format!("fast-docker {args}")).is_ok(), "{args}");
+        }
+    }
 
     #[test]
     fn parse_run_flags() {

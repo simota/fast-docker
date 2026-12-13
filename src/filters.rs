@@ -137,7 +137,7 @@ fn name_match(pattern: &str, name: &str) -> bool {
 // ---------------------------------------------------------------- containers
 
 pub const CONTAINER_KEYS: [&str; 15] = ["ancestor", "before", "expose", "exited", "health", "id", "isolation", "is-task", "label", "name", "network", "publish", "since", "status", "volume"];
-const CONTAINER_STATES: [&str; 7] = ["created", "restarting", "running", "removing", "paused", "exited", "dead"];
+pub const CONTAINER_STATES: [&str; 7] = ["created", "restarting", "running", "removing", "paused", "exited", "dead"];
 const HEALTH_STATES: [&str; 4] = ["starting", "healthy", "unhealthy", "none"];
 
 /// A validated container filter with its store lookups already resolved.

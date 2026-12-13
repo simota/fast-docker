@@ -594,6 +594,10 @@ pub fn volume_row<'a>(name: &str, driver: &str, mountpoint: &str, scope: &str, l
 }
 
 pub fn render_list(format: &str, rows: &[Value], headers: &[(&str, &str)]) -> Result<String> {
+    list_output(format, rows, headers, None)
+}
+
+pub fn list_output(format: &str, rows: &[Value], headers: &[(&str, &str)], empty: Option<&str>) -> Result<String> {
     let (is_table, body) = match format.strip_prefix("table") {
         Some(rest) => (true, rest.trim_start().to_string()),
         None => (false, format.to_string()),
@@ -619,8 +623,16 @@ pub fn render_list(format: &str, rows: &[Value], headers: &[(&str, &str)]) -> Re
     for (k, h) in headers {
         header_obj.insert(k.to_string(), Value::String(h.to_string()));
     }
+    if let Some((message, width)) = empty.and_then(|msg| terminal_width(1).map(|w| (msg, w))) {
+        let columns = body.split('\t').map(Template::new).collect::<Result<Vec<_>>>()?;
+        let header = Value::Object(header_obj);
+        let lines = std::iter::once(&header).chain(rows)
+            .map(|row| columns.iter().map(|col| col.render(row)).collect::<Result<Vec<_>>>())
+            .collect::<Result<Vec<_>>>()?;
+        return Ok(fit_table(&lines, message, tabwrite, width, emphasis()));
+    }
     let mut lines: Vec<Vec<String>> = Vec::new();
-    let header = Template::new(&body)?.render(&Value::Object(header_obj))?;
+    let header = tpl.render(&Value::Object(header_obj))?;
     lines.push(header.split('\t').map(String::from).collect());
     for r in rows {
         lines.push(tpl.render(r)?.split('\t').map(String::from).collect());
@@ -628,10 +640,185 @@ pub fn render_list(format: &str, rows: &[Value], headers: &[(&str, &str)]) -> Re
     Ok(tabwrite(&lines))
 }
 
+pub fn terminal_table(rows: &[Vec<String>], empty: &str, plain: fn(&[Vec<String>]) -> String) -> String {
+    match terminal_width(1) {
+        Some(width) => fit_table(rows, empty, plain, width, emphasis()),
+        None => plain(rows),
+    }
+}
+
+pub fn terminal_width(fd: libc::c_int) -> Option<usize> {
+    terminal_size(fd).map(|(cols, _)| cols)
+}
+
+pub fn terminal_size(fd: libc::c_int) -> Option<(usize, usize)> {
+    let mut size: libc::winsize = unsafe { std::mem::zeroed() };
+    let ok = unsafe { libc::ioctl(fd, libc::TIOCGWINSZ, &mut size) } == 0;
+    (ok && size.ws_col != 0).then_some((usize::from(size.ws_col), usize::from(size.ws_row)))
+}
+
+fn emphasis() -> bool {
+    std::env::var("TERM").is_ok_and(|t| t != "dumb" && !t.is_empty()) && std::env::var_os("NO_COLOR").is_none()
+}
+
+pub fn help_text(text: &str, width: usize) -> String {
+    let mut out = String::new();
+    let bold = emphasis();
+    for (index, section) in text.trim_end().split("\n\n").enumerate() {
+        if index > 0 { out.push('\n'); }
+        let stacked = section.lines().any(|line| line.trim_end().len() > width);
+        for line in section.lines() {
+            let body = line.trim();
+            let indent = &line[..line.len() - line.trim_start().len()];
+            let (label, description) = body.split_once("  ").unwrap_or((body, ""));
+            let highlight = bold && (label.ends_with(':') || !description.is_empty());
+            if highlight { out.push_str("\x1b[1m"); }
+            out.push_str(indent);
+            out.push_str(&wrap_words(label, width.saturating_sub(indent.len()), indent));
+            if highlight { out.push_str("\x1b[0m"); }
+            if !description.is_empty() {
+                if stacked {
+                    out.push_str("\n      ");
+                    out.push_str(&wrap_words(description, width.saturating_sub(6), "      "));
+                } else {
+                    out.push_str(&body[label.len()..]);
+                }
+            }
+            out.push('\n');
+        }
+    }
+    out
+}
+
+pub fn wrap_words(text: &str, width: usize, indent: &str) -> String {
+    let mut out = String::new();
+    let mut used = 0;
+    for word in text.split_whitespace() {
+        if used > 0 && used + 1 + word.len() > width {
+            out.push('\n');
+            out.push_str(indent);
+            used = 0;
+        } else if used > 0 {
+            out.push(' ');
+            used += 1;
+        }
+        out.push_str(word);
+        used += word.len();
+    }
+    out
+}
+
+fn cells(c: char) -> usize {
+    if c.is_ascii() || c == '…' { 1 } else { 2 }
+}
+
+fn fit_table(rows: &[Vec<String>], empty: &str, plain: fn(&[Vec<String>]) -> String, width: usize, bold: bool) -> String {
+    let Some((headers, data)) = rows.split_first() else { return String::new() };
+    let (on, off) = if bold { ("\x1b[1m", "\x1b[0m") } else { ("", "") };
+    let mut out = String::new();
+    if data.is_empty() {
+        return format!("{}\n", wrap_words(empty, width, ""));
+    }
+    let simple = data.iter().flatten().all(|s| {
+        s.chars().enumerate().all(|(i, c)| i < width && !c.is_control() && cells(c) == 1)
+    });
+    if simple {
+        let table = plain(rows);
+        if table.lines().all(|s| s.chars().count() <= width) {
+            if bold {
+                if let Some((head, body)) = table.split_once('\n') {
+                    return format!("{on}{head}{off}\n{body}");
+                }
+            }
+            return table;
+        }
+    }
+    let mut order: Vec<_> = (0..headers.len()).collect();
+    order.sort_by_key(|&i| match headers[i].as_str() {
+        "NAME" | "NAMES" | "VOLUME NAME" | "HOSTNAME" => 0,
+        "STATUS" => 1,
+        _ => 2,
+    });
+    for row in data {
+        if !out.is_empty() { out.push('\n'); }
+        let mut used = 0;
+        for (pos, &i) in order.iter().enumerate() {
+            let value = row.get(i).map(String::as_str).filter(|v| !v.is_empty()).unwrap_or("-");
+            let field = format!("{}: {}", headers[i], value.replace(char::is_control, " "));
+            let len = field.chars().map(cells).sum::<usize>();
+            if used != 0 && (pos == 2 || used + 3 + len > width) {
+                out.push('\n');
+                used = 0;
+            }
+            if used != 0 {
+                out.push_str("   ");
+                used += 3;
+            }
+            if pos == 0 { out.push_str(on); }
+            if len > width {
+                wrap_field(&mut out, &field, width);
+                used = width;
+            } else {
+                out.push_str(&field);
+                used += len;
+            }
+            if pos == 0 { out.push_str(off); }
+        }
+        out.push('\n');
+    }
+    out
+}
+
+fn wrap_field(out: &mut String, field: &str, width: usize) {
+    let mut used = 0;
+    for c in field.chars() {
+        if used > 0 && used + cells(c) > width {
+            out.push('\n');
+            used = 0;
+        }
+        out.push(c);
+        used += cells(c);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn help_wraps_descriptions_without_losing_arguments() {
+        let help = "Options:\n  -a, --all     Include stopped containers\n  -q, --quiet   IDs only\n\nExamples:\n  fast-docker ps --format '{{.Names}}'";
+        let narrow = help_text(help, 40).replace("\x1b[1m", "").replace("\x1b[0m", "");
+        assert!(narrow.lines().all(|s| s.len() <= 40));
+        assert!(narrow.contains("--quiet\n      IDs only"));
+        assert_eq!(narrow.split_whitespace().collect::<Vec<_>>(), help.split_whitespace().collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn terminal_records_preserve_fields_and_group_by_name() {
+        let rows = vec![
+            vec!["ID".into(), "STATUS".into(), "NAMES".into(), "PORTS".into()],
+            vec!["123456".into(), "Exited (7)".into(), "batch-worker".into(), String::new()],
+            vec!["789012".into(), "Up".into(), "api".into(), "8080".into()],
+        ];
+        assert_eq!(fit_table(&rows, "Empty", tabwrite, 120, false), tabwrite(&rows));
+        let narrow = fit_table(&rows, "Empty", tabwrite, 24, false);
+        assert!(narrow.lines().all(|s| s.len() <= 24));
+        let (job, api) = narrow.split_once("\n\n").unwrap();
+        assert!(job.starts_with("NAMES: batch-worker"));
+        assert!(job.contains("STATUS: Exited (7)") && job.contains("ID: 123456") && job.contains("PORTS: -"));
+        assert!(api.starts_with("NAMES: api") && api.contains("PORTS: 8080"));
+        assert_eq!(fit_table(&rows[..1], "No results", tabwrite, 24, false), "No results\n");
+    }
+
+    #[test]
+    fn terminal_long_values_cannot_move_the_cursor() {
+        let rows = vec![vec!["COMMAND".into()], vec!["echo\t日本語\x1b[2J\nend".into()]];
+        let text = fit_table(&rows, "", tabwrite, 12, false);
+        assert!(text.lines().all(|s| s.chars().map(cells).sum::<usize>() <= 12));
+        assert_eq!(text.replace('\n', ""), "COMMAND: echo 日本語 [2J end");
+    }
 
     #[test]
     fn volume_rows_match_the_docker_volume_formatter() {

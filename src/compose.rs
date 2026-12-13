@@ -31,25 +31,25 @@ const OVERRIDE_NAMES: [&str; 4] = ["compose.override.yaml", "compose.override.ym
 #[derive(Args)]
 #[command(about = "Define and run multi-container applications with Docker")]
 pub struct ComposeArgs {
-    #[arg(short = 'f', long = "file")]
+    #[arg(short = 'f', long = "file", help = "Read a Compose file (repeat to merge)")]
     file: Vec<String>,
-    #[arg(short = 'p', long = "project-name")]
+    #[arg(short = 'p', long = "project-name", help = "Set the project name")]
     project_name: Option<String>,
-    #[arg(long = "project-directory")]
+    #[arg(long = "project-directory", help = "Set the base directory for relative paths")]
     project_directory: Option<String>,
-    #[arg(long = "env-file")]
+    #[arg(long = "env-file", help = "Read variables from a file")]
     env_file: Vec<String>,
-    #[arg(long)]
+    #[arg(long, help = "Enable a service profile")]
     profile: Vec<String>,
-    #[arg(long)]
+    #[arg(long, help = "Ignored (compatibility only)")]
     progress: Option<String>,
-    #[arg(long)]
+    #[arg(long, help = "Ignored (compatibility only)")]
     ansi: Option<String>,
-    #[arg(long)]
+    #[arg(long, help = "Ignored (compatibility only)")]
     parallel: Option<i64>,
-    #[arg(long = "dry-run")]
+    #[arg(long = "dry-run", help = "Unsupported. The command will not run.")]
     dry_run: bool,
-    #[arg(long)]
+    #[arg(long, help = "Ignored (compatibility only)")]
     compatibility: bool,
     #[command(subcommand)]
     cmd: ComposeCmd,
@@ -58,50 +58,52 @@ pub struct ComposeArgs {
 #[derive(Subcommand)]
 #[command(defer = true)]
 enum ComposeCmd {
+    #[command(about = "Create and start service containers", after_help = "Example:\n  fast-docker compose up -d\n  fast-docker compose ps -a\n  fast-docker compose logs --tail 20")]
     Up {
-        #[arg(short = 'd', long)]
+        #[arg(short = 'd', long, help = "Run services in the background")]
         detach: bool,
-        #[arg(long)]
+        #[arg(long, help = "Build images before starting")]
         build: bool,
-        #[arg(long = "no-build")]
+        #[arg(long = "no-build", help = "Skip image builds")]
         no_build: bool,
-        #[arg(long = "force-recreate")]
+        #[arg(long = "force-recreate", help = "Replace unchanged containers too")]
         force_recreate: bool,
-        #[arg(long = "no-recreate")]
+        #[arg(long = "no-recreate", help = "Keep existing containers")]
         no_recreate: bool,
-        #[arg(long = "no-deps")]
+        #[arg(long = "no-deps", help = "Skip dependencies")]
         no_deps: bool,
-        #[arg(long = "no-start")]
+        #[arg(long = "no-start", help = "Create without starting")]
         no_start: bool,
-        #[arg(long = "remove-orphans")]
+        #[arg(long = "remove-orphans", help = "Remove containers for deleted services")]
         remove_orphans: bool,
-        #[arg(long)]
+        #[arg(long, help = "Set replicas as SERVICE=N")]
         scale: Vec<String>,
-        #[arg(long)]
+        #[arg(long, help = "Wait for services to be ready")]
         wait: bool,
-        #[arg(long = "wait-timeout")]
+        #[arg(long = "wait-timeout", help = "Limit --wait in seconds")]
         wait_timeout: Option<u64>,
-        #[arg(short = 't', long)]
+        #[arg(short = 't', long, help = "Set stop timeout in seconds")]
         timeout: Option<i64>,
-        #[arg(long = "abort-on-container-exit")]
+        #[arg(long = "abort-on-container-exit", help = "Stop services when one exits")]
         abort_on_container_exit: bool,
-        #[arg(long = "exit-code-from")]
+        #[arg(long = "exit-code-from", help = "Return a service's exit code")]
         exit_code_from: Option<String>,
-        #[arg(long)]
+        #[arg(long, help = "Set the image pull policy")]
         pull: Option<String>,
-        #[arg(long = "quiet-pull")]
+        #[arg(long = "quiet-pull", help = "Hide pull progress")]
         quiet_pull: bool,
-        #[arg(long = "no-log-prefix")]
+        #[arg(long = "no-log-prefix", help = "Omit container names from logs")]
         no_log_prefix: bool,
-        #[arg(long = "no-color")]
+        #[arg(long = "no-color", help = "Ignored (compatibility only)")]
         no_color: bool,
-        #[arg(long = "always-recreate-deps")]
+        #[arg(long = "always-recreate-deps", help = "Ignored (compatibility only)")]
         always_recreate_deps: bool,
         /// Watch files and refresh containers on change
         #[arg(short = 'w', long)]
         watch: bool,
         services: Vec<String>,
     },
+    #[command(about = "Create service containers without starting them")]
     Create {
         #[arg(long)]
         build: bool,
@@ -119,25 +121,29 @@ enum ComposeCmd {
         pull: Option<String>,
         services: Vec<String>,
     },
+    #[command(about = "Stop and remove containers and project networks")]
     Down {
-        #[arg(short = 'v', long)]
+        #[arg(short = 'v', long, help = "Delete project volumes too")]
         volumes: bool,
-        #[arg(long)]
+        #[arg(long, help = "Remove images (local or all)")]
         rmi: Option<String>,
-        #[arg(long = "remove-orphans")]
+        #[arg(long = "remove-orphans", help = "Remove containers for deleted services")]
         remove_orphans: bool,
-        #[arg(short = 't', long)]
+        #[arg(short = 't', long, help = "Set stop timeout in seconds")]
         timeout: Option<i64>,
         services: Vec<String>,
     },
+    #[command(about = "Start existing service containers")]
     Start {
         services: Vec<String>,
     },
+    #[command(about = "Stop services without removing containers")]
     Stop {
-        #[arg(short = 't', long)]
+        #[arg(short = 't', long, help = "Set stop timeout in seconds")]
         timeout: Option<i64>,
         services: Vec<String>,
     },
+    #[command(about = "Restart service containers")]
     Restart {
         #[arg(short = 't', long)]
         timeout: Option<i64>,
@@ -145,15 +151,17 @@ enum ComposeCmd {
         no_deps: bool,
         services: Vec<String>,
     },
+    #[command(about = "Remove stopped service containers")]
     Rm {
-        #[arg(short = 'f', long)]
+        #[arg(short = 'f', long, help = "Skip confirmation")]
         force: bool,
-        #[arg(short = 's', long)]
+        #[arg(short = 's', long, help = "Stop containers first")]
         stop: bool,
-        #[arg(short = 'v', long)]
+        #[arg(short = 'v', long, help = "Remove anonymous volumes too")]
         volumes: bool,
         services: Vec<String>,
     },
+    #[command(about = "Send a signal to service containers")]
     Kill {
         #[arg(short = 's', long, default_value = "SIGKILL")]
         signal: String,
@@ -161,69 +169,75 @@ enum ComposeCmd {
         remove_orphans: bool,
         services: Vec<String>,
     },
+    #[command(about = "Suspend service processes")]
     Pause {
         services: Vec<String>,
     },
+    #[command(about = "Resume suspended service processes")]
     Unpause {
         services: Vec<String>,
     },
+    #[command(about = "List service containers")]
     Ps {
-        #[arg(short = 'a', long)]
+        #[arg(short = 'a', long, help = "Include stopped containers")]
         all: bool,
-        #[arg(short = 'q', long)]
+        #[arg(short = 'q', long, help = "Show only container IDs")]
         quiet: bool,
-        #[arg(long = "services")]
+        #[arg(long = "services", help = "Show only service names")]
         list_services: bool,
-        #[arg(long)]
+        #[arg(long, help = "Use json or a Go template")]
         format: Option<String>,
-        #[arg(long)]
+        #[arg(long, help = "Select a state, e.g. exited")]
         status: Vec<String>,
-        #[arg(long)]
+        #[arg(long, help = "Match status=STATE")]
         filter: Vec<String>,
-        #[arg(long = "no-trunc")]
+        #[arg(long = "no-trunc", help = "Show full IDs and commands")]
         no_trunc: bool,
-        #[arg(long)]
+        #[arg(long, help = "Ignored (compatibility only)")]
         orphans: Option<bool>,
         services: Vec<String>,
     },
+    #[command(about = "Read service logs")]
     Logs {
-        #[arg(short = 'f', long)]
+        #[arg(short = 'f', long, help = "Stream new log entries")]
         follow: bool,
-        #[arg(short = 'n', long)]
+        #[arg(short = 'n', long, help = "Show the last N lines or all")]
         tail: Option<String>,
-        #[arg(short = 't', long)]
+        #[arg(short = 't', long, help = "Show timestamps")]
         timestamps: bool,
-        #[arg(long = "no-log-prefix")]
+        #[arg(long = "no-log-prefix", help = "Omit container names")]
         no_log_prefix: bool,
-        #[arg(long = "no-color")]
+        #[arg(long = "no-color", help = "Ignored (compatibility only)")]
         no_color: bool,
-        #[arg(long)]
+        #[arg(long, help = "Start at RFC 3339 time or 10m ago")]
         since: Option<String>,
-        #[arg(long)]
+        #[arg(long, help = "End at RFC 3339 time or 5m ago")]
         until: Option<String>,
-        #[arg(long)]
+        #[arg(long, help = "Select a replica by number")]
         index: Option<usize>,
         services: Vec<String>,
     },
+    #[command(about = "Run a command in a running service container")]
     Exec {
-        #[arg(short = 'd', long)]
+        #[arg(short = 'd', long, help = "Run in the background")]
         detach: bool,
-        #[arg(short = 'T', long = "no-TTY")]
+        #[arg(short = 'T', long = "no-TTY", help = "Disable terminal allocation")]
         no_tty: bool,
-        #[arg(short = 'u', long)]
+        #[arg(short = 'u', long, help = "Run as USER[:GROUP]")]
         user: Option<String>,
-        #[arg(short = 'w', long)]
+        #[arg(short = 'w', long, help = "Set the working directory")]
         workdir: Option<String>,
-        #[arg(short = 'e', long = "env")]
+        #[arg(short = 'e', long = "env", help = "Set KEY=VALUE")]
         env: Vec<String>,
-        #[arg(long)]
+        #[arg(long, help = "Grant extended host privileges")]
         privileged: bool,
-        #[arg(long)]
+        #[arg(long, help = "Select a replica by number")]
         index: Option<usize>,
         service: String,
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
         command: Vec<String>,
     },
+    #[command(about = "Start a one-off service container")]
     Run {
         #[arg(short = 'd', long)]
         detach: bool,
@@ -267,34 +281,37 @@ enum ComposeCmd {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         command: Vec<String>,
     },
+    #[command(about = "Validate and display the resolved configuration")]
     Config {
-        #[arg(long)]
+        #[arg(long, help = "List service names")]
         services: bool,
-        #[arg(long)]
+        #[arg(long, help = "List volume names")]
         volumes: bool,
-        #[arg(long)]
+        #[arg(long, help = "List network names")]
         networks: bool,
-        #[arg(long)]
+        #[arg(long, help = "List image names")]
         images: bool,
-        #[arg(long)]
+        #[arg(long, help = "List profiles")]
         profiles: bool,
-        #[arg(short = 'q', long)]
+        #[arg(short = 'q', long, help = "Validate without printing the model")]
         quiet: bool,
-        #[arg(long)]
+        #[arg(long, help = "Choose yaml or json")]
         format: Option<String>,
-        #[arg(long)]
+        #[arg(long, help = "Hash named services or '*' for all")]
         hash: Option<String>,
-        #[arg(short = 'o', long)]
+        #[arg(short = 'o', long, help = "Write the result to a file")]
         output: Option<String>,
-        #[arg(long = "no-interpolate")]
+        #[arg(long = "no-interpolate", help = "Ignored (compatibility only)")]
         no_interpolate: bool,
-        #[arg(long = "resolve-image-digests")]
+        #[arg(long = "resolve-image-digests", help = "Ignored (compatibility only)")]
         resolve_image_digests: bool,
         services_filter: Vec<String>,
     },
+    #[command(about = "List running service processes")]
     Top {
         services: Vec<String>,
     },
+    #[command(about = "Show the host port mapped to a service port")]
     Port {
         #[arg(long, default_value = "tcp")]
         protocol: String,
@@ -303,6 +320,7 @@ enum ComposeCmd {
         service: String,
         private_port: String,
     },
+    #[command(about = "List images used by services")]
     Images {
         #[arg(short = 'q', long)]
         quiet: bool,
@@ -310,6 +328,7 @@ enum ComposeCmd {
         format: Option<String>,
         services: Vec<String>,
     },
+    #[command(about = "List Compose projects")]
     Ls {
         #[arg(short = 'a', long)]
         all: bool,
@@ -320,12 +339,14 @@ enum ComposeCmd {
         #[arg(long)]
         filter: Vec<String>,
     },
+    #[command(about = "Show the Compose version")]
     Version {
         #[arg(long)]
         short: bool,
         #[arg(short = 'f', long)]
         format: Option<String>,
     },
+    #[command(about = "Download service images")]
     Pull {
         #[arg(short = 'q', long)]
         quiet: bool,
@@ -335,6 +356,7 @@ enum ComposeCmd {
         include_deps: bool,
         services: Vec<String>,
     },
+    #[command(about = "Build service images")]
     Build {
         #[arg(long = "no-cache")]
         no_cache: bool,
@@ -346,6 +368,7 @@ enum ComposeCmd {
         build_arg: Vec<String>,
         services: Vec<String>,
     },
+    #[command(about = "Wait for service containers to stop")]
     Wait {
         #[arg(long = "down-project")]
         down_project: bool,
@@ -3002,6 +3025,20 @@ fn ops_wait(handle: &Container) -> Result<i64> {
     }
 }
 
+impl ComposeArgs {
+    pub fn check_mode(&self) -> Result<()> {
+        if self.dry_run {
+            bail!("Compose dry run is unavailable. No command was run. Use 'fast-docker compose config' to review the configuration.");
+        }
+        if let ComposeCmd::Down { rmi: Some(mode), .. } = &self.cmd {
+            if mode != "all" && mode != "local" {
+                bail!("invalid value for --rmi: {}. Choose local or all.", mode);
+            }
+        }
+        Ok(())
+    }
+}
+
 pub fn main(a: ComposeArgs) -> i32 {
     match run(a) {
         Ok(code) => code,
@@ -3354,7 +3391,7 @@ fn run(a: ComposeArgs) -> Result<i32> {
                     let id = scalar(&r["ID"]);
                     t.push(vec![scalar(&r["ContainerName"]), scalar(&r["Repository"]), scalar(&r["Tag"]), id.trim_start_matches("sha256:")[..12].to_string(), util::human_size(r["Size"].as_u64().unwrap_or(0))]);
                 }
-                print!("{}", tab20(&t));
+                print!("{}", if format.is_none() { format::terminal_table(&t, "No images for these services. Try compose ps -a.", tab20) } else { tab20(&t) });
             }
             Ok(0)
         }
@@ -3658,9 +3695,6 @@ fn cmd_down(c: &Compose, volumes: bool, rmi: Option<&str>, remove_orphans: bool,
         }
     }
     if let Some(mode) = rmi {
-        if mode != "all" && mode != "local" {
-            bail!("invalid value for --rmi: {}", mode);
-        }
         let mut images: BTreeSet<String> = BTreeSet::new();
         for s in c.p.services().keys() {
             let svc = &c.p.services()[s];
@@ -3756,7 +3790,14 @@ fn cmd_ps(c: &Compose, all: bool, quiet: bool, list_services: bool, format: Opti
             for r in &rows {
                 t.push(vec![scalar(&r["Name"]), scalar(&r["Image"]), scalar(&r["Command"]), scalar(&r["Service"]), scalar(&r["RunningFor"]), scalar(&r["Status"]), scalar(&r["Ports"])]);
             }
-            print!("{}", pad_table(&t));
+            let empty = if !status.is_empty() || !services.is_empty() {
+                "No matching containers. Try compose ps -a without filters."
+            } else if all {
+                "No project containers. See fast-docker compose up --help."
+            } else {
+                "No running services. Try fast-docker compose ps -a."
+            };
+            print!("{}", if format.is_none() { format::terminal_table(&t, empty, pad_table) } else { pad_table(&t) });
         }
         f => {
             let headers = [("ID", "ID"), ("Name", "NAME"), ("Names", "NAMES"), ("Image", "IMAGE"), ("Command", "COMMAND"), ("Service", "SERVICE"), ("CreatedAt", "CREATED AT"), ("RunningFor", "CREATED"), ("Status", "STATUS"), ("State", "STATE"), ("Ports", "PORTS"), ("Project", "PROJECT"), ("Health", "HEALTH"), ("ExitCode", "EXIT CODE"), ("Size", "SIZE"), ("Labels", "LABELS"), ("Mounts", "MOUNTS"), ("Networks", "NETWORKS"), ("LocalVolumes", "LOCAL VOLUMES")];
@@ -3826,7 +3867,8 @@ fn cmd_ls(all: bool, quiet: bool, format: Option<&str>, filter: &[String]) -> Re
         for r in &rows {
             t.push(vec![scalar(&r["Name"]), scalar(&r["Status"]), scalar(&r["ConfigFiles"])]);
         }
-        print!("{}", tab20(&t));
+        let empty = if !filter.is_empty() || !all { "No matching projects. Try fast-docker compose ls -a." } else { "No projects. See fast-docker compose up --help." };
+        print!("{}", if format.is_none() { format::terminal_table(&t, empty, tab20) } else { tab20(&t) });
     }
     Ok(0)
 }
@@ -3909,6 +3951,18 @@ mod tests {
     fn parse(args: &[&str]) -> ComposeCmd {
         use clap::Parser;
         ComposeCli::try_parse_from(std::iter::once("compose").chain(args.iter().copied())).unwrap().args.cmd
+    }
+
+    #[test]
+    fn dry_run_stops_before_project_actions() {
+        use clap::Parser;
+        let down = ComposeCli::try_parse_from(["compose", "down", "-v", "--rmi", "typo"]).unwrap();
+        assert!(down.args.check_mode().is_err());
+        for cmd in ["create", "down", "up"] {
+            let args = ComposeCli::try_parse_from(["compose", "--dry-run", cmd]).unwrap().args;
+            assert!(args.check_mode().is_err());
+            assert!(ComposeCli::try_parse_from(["compose", cmd]).unwrap().args.check_mode().is_ok());
+        }
     }
 
     #[test]
