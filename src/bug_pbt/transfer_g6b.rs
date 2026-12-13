@@ -205,10 +205,17 @@ fn b02_example_pulled_gzip_layer_saved_as_is() {
 /// The single generated top a registry serves for B-33: a manifest, or an
 /// index holding the host platform and maybe others and attestations.
 fn registry_top() -> impl Strategy<Value = Top> {
-    let others = proptest::sample::subsequence((1..PLATFORMS.len()).collect::<Vec<_>>(), 0..=2);
+    let arch = match std::env::consts::ARCH {
+        "x86_64" => "amd64",
+        "aarch64" => "arm64",
+        "x86" => "386",
+        other => other,
+    };
+    let host = PLATFORMS.iter().position(|p| p.0 == arch).expect("host architecture missing from registry fixtures");
+    let others = proptest::sample::subsequence((0..PLATFORMS.len()).filter(|&p| p != host).collect::<Vec<_>>(), 0..=2);
     (any::<bool>(), others, any::<bool>(), proptest::collection::vec(any::<bool>(), 3), any::<u64>())
-        .prop_flat_map(|(single, others, docker_list, attest, order)| {
-            let plats: Vec<usize> = std::iter::once(0).chain(others).collect();
+        .prop_flat_map(move |(single, others, docker_list, attest, order)| {
+            let plats: Vec<usize> = std::iter::once(host).chain(others).collect();
             let specs: Vec<BoxedStrategy<ImageSpec>> = plats.iter().map(|p| image_spec(registry_comp().boxed(), *p).boxed()).collect();
             (specs, Just((single, docker_list, attest, order)))
         })
