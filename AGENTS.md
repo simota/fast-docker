@@ -6,3 +6,10 @@
 - Repository paths named in `*.md` files and `docs/` paths in source comments must exist: `scripts/check_refs.py`
 - A past-bug property test is recorded in `tests/bug_pbt/bugs/*.json` and checked by `tests/bug_pbt/ledger.py`: [tests/bug_pbt/README.md](tests/bug_pbt/README.md)
 - A new `src/` module is listed under Source map in [README.md](README.md)
+- Paths in `.github/CODEOWNERS` (dependencies, the gate, `src/security.rs`, `src/swarm_ca.rs`, `src/compose-spec.json`) need a person before the change; review rules: [REVIEW.md](REVIEW.md)
+- Pull requests fill `.github/pull_request_template.md` with the commands run and their results
+
+## Discipline: nothing checks these
+- No test is deleted, skipped or loosened to pass; a new clippy warning is fixed, not given a new `#[allow]`
+- No secret or credential is printed, committed or written into a file
+- Code comments only for a cited outside constraint, a tool directive, a licence header or a test oracle id; no `TODO`/`FIXME` note and no hedge in code or docs

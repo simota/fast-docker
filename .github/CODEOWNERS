@@ -1,0 +1,14 @@
+/Cargo.toml @simota
+/Cargo.lock @simota
+/rust-toolchain.toml @simota
+/build.rs @simota
+/Makefile @simota
+/.github/ @simota
+/.cargo/ @simota
+/AGENTS.md @simota
+/REVIEW.md @simota
+/scripts/check_refs.py @simota
+/tests/bug_pbt/ledger.py @simota
+/src/security.rs @simota
+/src/swarm_ca.rs @simota
+/src/compose-spec.json @simota
