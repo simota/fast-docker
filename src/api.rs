@@ -1589,6 +1589,31 @@ fn wait_condition(c: &Container, condition: &str, since: i128, conn_fd: i32) -> 
     }
 }
 
+struct LogOutput<W: Write> {
+    writer: io::BufWriter<W>,
+    tty: bool,
+    follow: bool,
+    first: bool,
+}
+
+impl<W: Write> LogOutput<W> {
+    fn new(writer: W, tty: bool, follow: bool) -> Self {
+        Self { writer: io::BufWriter::with_capacity(16 * 1024, writer), tty, follow, first: true }
+    }
+
+    fn send(&mut self, stream: u8, data: &[u8]) -> io::Result<()> {
+        if !self.tty {
+            self.writer.write_all(&shim::frame_header(stream, data.len()))?;
+        }
+        self.writer.write_all(data)?;
+        if self.first || self.follow {
+            self.writer.flush()?;
+            self.first = data.is_empty();
+        }
+        Ok(())
+    }
+}
+
 fn stream_logs(conn: &mut Conn, req: &Request, c: &Container) -> Result<()> {
     if c.spec.log_driver == "none" {
         bail!("configured logging driver does not support reading");
@@ -1613,8 +1638,9 @@ fn stream_logs(conn: &mut Conn, req: &Request, c: &Container) -> Result<()> {
     );
     conn.stream.write_all(head.as_bytes())?;
     let id = c.id.clone();
-    let mut out = conn.stream.try_clone()?;
-    logs::read(
+    let mut out = LogOutput::new(&mut conn.stream, tty, opts.follow);
+    let mut connected = true;
+    let result = logs::read(
         &c.log_path(),
         &opts,
         || Container::load(&id).map(|c| c.running() || c.state.status == "restarting").unwrap_or(false),
@@ -1623,11 +1649,18 @@ fn stream_logs(conn: &mut Conn, req: &Request, c: &Container) -> Result<()> {
             if (is_err && !want_err) || (!is_err && !want_out) {
                 return true;
             }
-            let payload = if tty { data.to_vec() } else { shim::frame(if is_err { 2 } else { 1 }, data) };
-            out.write_all(&payload).is_ok()
+            connected = out.send(if is_err { 2 } else { 1 }, data).is_ok();
+            connected
         },
-    )?;
-    Ok(())
+    );
+    if connected {
+        connected = out.writer.flush().is_ok();
+    }
+    let _ = out.writer.into_parts();
+    if !connected {
+        return Ok(());
+    }
+    result
 }
 
 fn pump(a: UnixStream, b: UnixStream) {
@@ -2523,6 +2556,42 @@ fn df_usage(df: &mut Value) {
     if let Some(cache) = items(df, "BuildCache") {
         let total: u64 = cache.iter().map(|c| c["Size"].as_u64().unwrap_or(0)).sum();
         df["BuildCacheUsage"] = usage(&cache, 0, total, total);
+    }
+}
+
+#[cfg(test)]
+mod log_output_tests {
+    use super::LogOutput;
+
+    #[test]
+    fn history_sends_first_payload_then_batches_complete_frames() {
+        let mut out = LogOutput::new(Vec::new(), false, false);
+        out.send(1, b"").unwrap();
+        out.send(2, b"x").unwrap();
+        let first = b"\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\x01x";
+        assert_eq!(out.writer.get_ref(), first);
+        out.send(1, b"ab").unwrap();
+        assert_eq!(out.writer.get_ref(), first);
+        let large = vec![42; 65536];
+        out.send(2, &large).unwrap();
+        out.send(1, b"z").unwrap();
+        let expected = [
+            first.as_slice(), b"\x01\0\0\0\0\0\0\x02ab",
+            b"\x02\0\0\0\0\x01\0\0", &large, b"\x01\0\0\0\0\0\0\x01z",
+        ].concat();
+        assert_eq!(out.writer.into_inner().unwrap(), expected);
+    }
+
+    #[test]
+    fn follow_sends_each_record_immediately_in_both_modes() {
+        for tty in [false, true] {
+            let mut out = LogOutput::new(Vec::new(), tty, true);
+            for i in 1..=3 {
+                out.send(1, b"log").unwrap();
+                let record: &[u8] = if tty { b"log" } else { b"\x01\0\0\0\0\0\0\x03log" };
+                assert_eq!(*out.writer.get_ref(), record.repeat(i));
+            }
+        }
     }
 }
 

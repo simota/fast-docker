@@ -428,10 +428,14 @@ fn set_nonblock(fd: RawFd) {
     }
 }
 
+pub fn frame_header(stream: u8, len: usize) -> [u8; 8] {
+    let [a, b, c, d] = (len as u32).to_be_bytes();
+    [stream, 0, 0, 0, a, b, c, d]
+}
+
 pub fn frame(stream: u8, data: &[u8]) -> Vec<u8> {
     let mut v = Vec::with_capacity(8 + data.len());
-    v.extend_from_slice(&[stream, 0, 0, 0]);
-    v.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    v.extend_from_slice(&frame_header(stream, data.len()));
     v.extend_from_slice(data);
     v
 }

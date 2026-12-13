@@ -230,6 +230,31 @@ pub struct Entry {
 }
 
 fn parse_line(line: &str) -> Option<Entry> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Record {
+        stream: String,
+        log: String,
+        #[serde(default)]
+        time: String,
+        #[serde(default)]
+        attrs: std::collections::BTreeMap<String, String>,
+    }
+
+    if line.trim_start().starts_with('{') {
+        if let Ok(record) = serde_json::from_str::<Record>(line) {
+            return Some(Entry {
+                stream: record.stream,
+                log: record.log.into_bytes(),
+                time: util::parse_rfc3339(&record.time).unwrap_or(0),
+                attrs: record.attrs,
+            });
+        }
+    }
+    parse_value(line)
+}
+
+fn parse_value(line: &str) -> Option<Entry> {
     let v: serde_json::Value = serde_json::from_str(line).ok()?;
     Some(Entry {
         stream: v.get("stream")?.as_str()?.to_string(),
@@ -261,7 +286,7 @@ struct Snapshot {
 }
 
 impl Snapshot {
-    fn scan(mut file: fs::File, rotated: bool) -> io::Result<Self> {
+    fn scan(mut file: fs::File, rotated: bool, count_through: usize) -> io::Result<Self> {
         let mut buf = vec![0u8; READ_BUFFER + 3];
         let (mut len, mut complete, mut lines, mut carry) = (0u64, 0u64, 0usize, 0usize);
         let invalid_utf8 = || io::Error::new(io::ErrorKind::InvalidData, "stream did not contain valid UTF-8");
@@ -277,7 +302,9 @@ impl Snapshot {
                 break;
             }
             let fresh = &buf[carry..carry + n];
-            lines += fresh.iter().filter(|&&b| b == b'\n').count();
+            if lines <= count_through {
+                lines += fresh.iter().filter(|&&b| b == b'\n').count();
+            }
             if let Some(last) = fresh.iter().rposition(|&b| b == b'\n') {
                 complete = len + last as u64 + 1;
             }
@@ -430,6 +457,7 @@ fn read_opening(
     let Some(mut reservation) = SnapshotReservation::new(needed) else {
         return read_buffered(path, opts, alive, sink, open);
     };
+    let count_through = opts.tail.unwrap_or(0);
     let mut history = VecDeque::new();
     let mut old_lines = 0;
     let mut had_old_lines = false;
@@ -448,7 +476,7 @@ fn read_opening(
             }
             Err(_) => continue,
         };
-        if let Ok(snapshot) = Snapshot::scan(file, true) {
+        if let Ok(snapshot) = Snapshot::scan(file, true, count_through) {
             if snapshot.lines == 0 {
                 continue;
             }
@@ -473,7 +501,7 @@ fn read_opening(
     let mut ino = file.metadata().map(|m| m.ino()).unwrap_or(0);
     // A current-file error must fail before emitting even the older history.
     // The validation pass avoids retaining one allocation per historical line.
-    let mut current = Snapshot::scan(file, false)?;
+    let mut current = Snapshot::scan(file, false, count_through)?;
     let old_keep = opts.tail.map(|n| n.saturating_sub(current.lines)).unwrap_or(old_lines);
     trim_snapshots(&mut history, &mut old_lines, old_keep);
     let mut skip = old_lines.saturating_sub(old_keep);
@@ -721,6 +749,24 @@ mod tests {
         format!("{}\n", serde_json::json!({"log": log, "stream": "stdout", "time": "2024-01-01T00:00:00.000000000Z"}))
     }
 
+    #[test]
+    fn direct_log_decode_matches_value_semantics() {
+        for line in [
+            r#" {"log":"雪\n","stream":"stderr","time":"2025-12-31T23:59:59.12Z","attrs":{"b":"2","a":"1"}}"#,
+            r#"{"stream":"stdout","log":"a\u0000b"}"#,
+            r#"{"stream":"stdout","log":"x","time":null,"attrs":{"a":1}}"#,
+            r#"{"stream":"stdout","log":"x","log":"y","time":"bad"}"#,
+            r#"{"stream":"stderr","log":"x","extra":[1,2]}"#,
+            r#"{"stream":"stderr","log":"x","extra":1e999}"#,
+            r#"{"stream":"stderr","log":null}"#,
+            r#"["stderr","x","",{}]"#,
+            r#"{"log":"incomplete""#,
+        ] {
+            let fields = |e: Entry| (e.stream, e.log, e.time, e.attrs);
+            assert_eq!(parse_line(line).map(fields), parse_value(line).map(fields), "{line}");
+        }
+    }
+
     fn read_opts(tail: Option<usize>) -> ReadOpts {
         ReadOpts { follow: false, tail, since: None, until: None, timestamps: false, details: false }
     }
@@ -785,6 +831,22 @@ mod tests {
         assert_eq!(messages(&f, &read_opts(Some(6))), all[1..]);
         assert_eq!(messages(&f, &read_opts(Some(7))), all);
         assert_eq!(messages(&f, &read_opts(Some(usize::MAX))), all);
+    }
+
+    #[test]
+    fn tail_keeps_validating_after_enough_lines_across_blocks() {
+        let f = Fixture::new();
+        let prefix = record("old\n").repeat(3000);
+        assert!(prefix.len() > READ_BUFFER * 2);
+        f.write(1, format!("{prefix}{}", record("rotated\n")));
+        f.write(0, record("current\n"));
+        assert_eq!(messages(&f, &read_opts(Some(2))), ["rotated\n", "current\n"]);
+        assert_eq!(messages(&f, &read_opts(None)).len(), 3002);
+        let mut bytes = prefix.into_bytes();
+        bytes.push(0xff);
+        bytes.extend_from_slice(record("current\n").as_bytes());
+        f.write(0, bytes);
+        assert!(read(&f.path, &read_opts(Some(1)), || false, |_, _| panic!("invalid history")).is_err());
     }
 
     #[test]
