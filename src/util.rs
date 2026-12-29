@@ -228,6 +228,13 @@ pub fn parse_bytes(s: &str) -> Result<i64> {
     Ok((v * mult as f64) as i64)
 }
 
+fn start_writeback(file: &fs::File) -> std::io::Result<()> {
+    match unsafe { libc::sync_file_range(file.as_raw_fd(), 0, 0, libc::SYNC_FILE_RANGE_WRITE) } {
+        0 => Ok(()),
+        _ => Err(std::io::Error::last_os_error()),
+    }
+}
+
 pub fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
     static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
@@ -248,6 +255,7 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
     };
     let result: Result<()> = (|| {
         file.write_all(data).with_context(|| format!("write {}", tmp.display()))?;
+        start_writeback(&file).with_context(|| format!("write back {}", tmp.display()))?;
         drop(file);
         fs::rename(&tmp, path).with_context(|| format!("rename to {}", path.display()))
     })();

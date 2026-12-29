@@ -157,5 +157,19 @@ docker rm -f mac-e2e-live mac-e2e-again mac-e2e-done mac-e2e-always mac-e2e-unle
 check "volume survives a restart" "kept" "$($F run --rm -v mac-e2e-vol:/v alpine cat /v/f)"
 $F volume rm mac-e2e-vol >/dev/null
 
+docker network create mac-e2e-crash >/dev/null
+docker volume create mac-e2e-crash >/dev/null
+for i in 1 2 3 4 5 6; do docker run -d --name mac-e2e-crash$i alpine sleep 600 >/dev/null; done
+sleep 7
+kill -9 "$(cat ~/.fast-docker/machine/vmhost.pid)"
+sleep 1
+$F machine start >/dev/null
+check "containers survive a killed machine" "6" "$(docker ps -a --filter name=mac-e2e-crash --format '{{.Status}}' 2>&1 | grep -c 'Exited (137)')"
+check "networks survive a killed machine" "mac-e2e-crash" "$(docker network ls 2>&1)"
+check "volumes survive a killed machine" "mac-e2e-crash" "$(docker volume ls 2>&1)"
+docker rm -f mac-e2e-crash{1,2,3,4,5,6} >/dev/null
+docker volume rm mac-e2e-crash >/dev/null
+docker network rm mac-e2e-crash >/dev/null
+
 echo "passed=$pass failed=$fail"
 [ "$fail" -eq 0 ]
