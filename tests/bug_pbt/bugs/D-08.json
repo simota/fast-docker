@@ -8,7 +8,8 @@
  "contract": "until is parsed to the time it denotes (duration, RFC3339, unix seconds) or rejected with `invalid filter 'until=...'`",
  "status": "pbt",
  "tests": [
-  "filters::bug_pbt::d08_prop_until_is_parsed_or_rejected"
+  "filters::bug_pbt::d08_prop_until_is_parsed_or_rejected",
+  "filters::bug_pbt::d08_prop_until_rejects_float_only_spellings"
  ],
  "examples": [
   "filters::bug_pbt::d08_example_unparsable_until_is_rejected"
@@ -27,6 +28,5 @@
    ],
    "note": "from_map: filters.get(\"until\")...and_then(parse_time); HEAD keeps the last value (excluded hunk in the inventory)"
   }
- ],
- "note": "Found at HEAD (ignored test d08_prop_until_rejects_float_only_spellings): parse_time accepts f64-only spellings such as inf/NaN/1e3, which Docker's GetTimestamp rejects; until=inf prunes every candidate"
+ ]
 }

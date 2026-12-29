@@ -451,14 +451,21 @@ pub fn enable(name: &str, timeout: Duration) -> Result<Plugin> {
     let mut c = Container { id: cid, name: format!("fast-docker-plugin-{}", &p.id[..12]), created: util::now_nanos(), spec, ..Default::default() };
     c.create()?;
     c.update_state(|s| s.status = "created".into())?;
-    crate::ops::start_detached(&c)?;
+    let pid = crate::ops::start_detached(&c)?;
     let deadline = std::time::Instant::now() + timeout;
     loop {
         if p.socket().exists() && p.client().implements().is_ok() {
             break;
         }
         if std::time::Instant::now() > deadline {
-            let _ = crate::ops::remove(&c, true, false);
+            match c.current() {
+                Ok(started) => {
+                    let _ = crate::ops::remove(&started, true, false);
+                }
+                Err(_) => unsafe {
+                    libc::kill(pid, libc::SIGKILL);
+                },
+            }
             bail!("plugin {} did not create its socket {} within {:?}", p.name, p.socket().display(), timeout);
         }
         std::thread::sleep(Duration::from_millis(50));

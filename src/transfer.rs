@@ -393,6 +393,52 @@ pub fn with_rootfs<F: FnOnce(&Path) -> Result<()>>(c: &Container, f: F) -> Resul
     Ok(())
 }
 
+/// Unpacks `tar` into `dst`, below `root` (`/proc/PID/root` of a running
+/// container), from a child process whose root directory is `root`, so that
+/// paths and symlinks resolve inside the container.
+pub fn unpack_in_root(root: &Path, dst: &Path, owner: Option<(u32, u32)>, tar: &mut dyn Read) -> Result<()> {
+    let inside = Path::new("/").join(dst.strip_prefix(root)?);
+    let croot = cpath(root);
+    let (tar_r, tar_w) = util::pipe_cloexec()?;
+    let (err_r, err_w) = util::pipe_cloexec()?;
+    let pid = unsafe { libc::fork() };
+    if pid < 0 {
+        bail!("fork: {}", util::errno());
+    }
+    if pid == 0 {
+        util::close(tar_w);
+        util::close(err_r);
+        let mut input = unsafe { <fs::File as std::os::fd::FromRawFd>::from_raw_fd(tar_r) };
+        let res = (|| -> Result<()> {
+            check(unsafe { libc::chroot(croot.as_ptr()) }, "chroot")?;
+            std::env::set_current_dir("/")?;
+            image::unpack_tar_as(&mut input, &inside, owner)
+        })();
+        if let Err(e) = &res {
+            let _ = util::write_all_fd(err_w, format!("{:#}", e).as_bytes());
+        }
+        let _ = io::copy(&mut input, &mut io::sink());
+        unsafe { libc::_exit(res.is_err() as i32) };
+    }
+    util::close(tar_r);
+    util::close(err_w);
+    let mut output = unsafe { <fs::File as std::os::fd::FromRawFd>::from_raw_fd(tar_w) };
+    let fed = io::copy(tar, &mut output);
+    drop(output);
+    let msg = util::read_to_end_fd(err_r);
+    util::close(err_r);
+    let mut st = 0;
+    unsafe { libc::waitpid(pid, &mut st, 0) };
+    if !msg.is_empty() {
+        bail!("{}", String::from_utf8_lossy(&msg));
+    }
+    fed?;
+    if st != 0 {
+        bail!("unpacking into {} failed (wait status {})", inside.display(), st);
+    }
+    Ok(())
+}
+
 fn split_container_path(s: &str) -> Option<(&str, &str)> {
     if s.starts_with('/') || s.starts_with('.') {
         return None;
@@ -493,13 +539,21 @@ pub fn cp_with_input(src: &str, dst: &str, follow: bool, input: Option<&Path>) -
                 Some((from, name))
             };
             let cpath_s = cpath_s.to_string();
+            let running = c.running();
             with_rootfs(&c, move |root| {
                 let p = mounts::secure_join(root, &cpath_s);
                 match &source {
-                    None => match &input {
-                        Some(f) => image::unpack_tar(fs::File::open(f)?, &p),
-                        None => image::unpack_tar(io::stdin(), &p),
-                    },
+                    None => {
+                        let mut tar: Box<dyn Read> = match &input {
+                            Some(f) => Box::new(fs::File::open(f)?),
+                            None => Box::new(io::stdin()),
+                        };
+                        if running {
+                            unpack_in_root(root, &p, None, &mut tar)
+                        } else {
+                            image::unpack_tar(tar, &p)
+                        }
+                    }
                     Some((from, name)) => copy_into(from, name, &p),
                 }
             })
@@ -1033,20 +1087,16 @@ pub fn load(input: Option<&str>, quiet: bool) -> Result<()> {
                 continue;
             }
             let p = dir.join(l.as_str().unwrap_or_default());
-            let lr: Box<dyn Read + Send> = {
-                let mut f = fs::File::open(&p)?;
-                let mut head = [0u8; 4];
-                let n = f.read(&mut head)?;
-                let f = fs::File::open(&p)?;
-                if n >= 2 && head[..2] == [0x1f, 0x8b] {
-                    Box::new(flate2::read::MultiGzDecoder::new(f))
-                } else if n == 4 && head == [0x28, 0xb5, 0x2f, 0xfd] {
-                    Box::new(zstd::stream::read::Decoder::new(f)?)
-                } else {
-                    Box::new(f)
-                }
+            let mut head = [0u8; 4];
+            let n = fs::File::open(&p)?.read(&mut head)?;
+            let media_type = if n >= 2 && head[..2] == [0x1f, 0x8b] {
+                "application/vnd.oci.image.layer.v1.tar+gzip"
+            } else if n == 4 && head == [0x28, 0xb5, 0x2f, 0xfd] {
+                "application/vnd.oci.image.layer.v1.tar+zstd"
+            } else {
+                "application/vnd.oci.image.layer.v1.tar"
             };
-            image::unpack_layer(lr, "application/vnd.oci.image.layer.v1.tar", None, diff_id)?;
+            image::unpack_layer(Box::new(fs::File::open(&p)?), media_type, None, diff_id)?;
         }
         let tags: Vec<String> = m["RepoTags"].as_array().map(|a| a.iter().filter_map(|t| t.as_str().map(String::from)).collect()).unwrap_or_default();
         let id = image::register(&cfg_bytes, None, None)?;
@@ -1096,6 +1146,8 @@ fn load_index_descriptors(dir: &Path) -> Result<()> {
                     image::store_blob(&bytes)?;
                 }
             }
+        } else {
+            image::store_blob(&fs::read(blob(e["digest"].as_str().unwrap_or_default()))?)?;
         }
         let parsed = Reference::parse(name)?;
         for (k, repo) in e["annotations"].as_object().into_iter().flatten() {
@@ -1130,7 +1182,7 @@ fn load_manifest_blob(dir: &Path, digest: &str) -> Result<String> {
 fn load_index_variants(dir: &Path) -> Result<()> {
     let Ok(index) = util::read_json::<Value>(&dir.join("index.json")) else { return Ok(()) };
     for e in index["manifests"].as_array().cloned().unwrap_or_default() {
-        if e["mediaType"] != registry::MT_OCI_INDEX {
+        if e["mediaType"] != registry::MT_OCI_INDEX && e["mediaType"] != registry::MT_DOCKER_LIST {
             continue;
         }
         let Some(name) = e["annotations"]["io.containerd.image.name"].as_str() else { continue };
@@ -1197,10 +1249,14 @@ pub fn push_to(name: &str, quiet: bool, out: &mut dyn Write) -> Result<()> {
         return Ok(());
     }
     let (mmt, manifest) = push_manifest(&mut reg, &id, quiet, out)?;
-    if let Some((top, index)) = complete_index(&image::load(&id)?.with_ref(name)) {
-        let mdigest = format!("sha256:{}", hex::encode(Sha256::digest(&manifest)));
-        reg.put_manifest(&mdigest, mmt, &manifest)?;
-        push_attestations(&mut reg, &id)?;
+    if let Some(CompleteIndex { top, bytes: index, members }) = complete_index(&image::load(&id)?.with_ref(name)) {
+        for m in &members {
+            if m.id != id {
+                push_manifest(&mut reg, &m.id, quiet, out)?;
+            }
+            reg.put_manifest(&m.digest, &m.media_type, &m.manifest)?;
+            push_attestations(&mut reg, &m.id)?;
+        }
         reg.put_manifest(&tag, top["mediaType"].as_str().unwrap_or(registry::MT_OCI_INDEX), &index)?;
         image::register(&image::read_blob(&id)?, Some(format!("{}@{}", r.familiar_name(), top["digest"].as_str().unwrap_or_default())), None)?;
         if quiet {
@@ -1373,13 +1429,37 @@ pub fn seal_built_image(id: &str, provenance: Option<&Provenance>) -> Result<Str
     Ok(idigest)
 }
 
-fn complete_index(img: &image::Image) -> Option<(Value, Vec<u8>)> {
+struct IndexMember {
+    id: String,
+    digest: String,
+    media_type: String,
+    manifest: Vec<u8>,
+}
+
+struct CompleteIndex {
+    top: Value,
+    bytes: Vec<u8>,
+    members: Vec<IndexMember>,
+}
+
+/// The original index of `img` when each of its entries is in the store: the
+/// manifest of `img`, of another platform of the same name, or an attestation.
+fn complete_index(img: &image::Image) -> Option<CompleteIndex> {
     let (top, bytes) = img.original_index()?;
     let listed: Vec<Value> = serde_json::from_slice::<Value>(&bytes).ok()?["manifests"].as_array()?.clone();
-    let own = img.manifest_descriptor()["digest"].clone();
-    let attestations = attestations_for(&img.id);
-    let covered = listed.iter().all(|m| m["digest"] == own || attestations.iter().any(|(a, _)| a["digest"] == m["digest"]));
-    (covered && img.original_manifest().is_some()).then_some((top, bytes))
+    let platforms = img.ref_key.as_deref().map(image::variants).unwrap_or_default();
+    let others: Vec<image::Image> = platforms.values().filter(|v| **v != img.id).filter_map(|v| image::load(v).ok()).collect();
+    let mut members = Vec::new();
+    for i in std::iter::once(img).chain(&others) {
+        let digest = i.manifest_descriptor()["digest"].as_str().unwrap_or_default().to_string();
+        if listed.iter().any(|m| m["digest"] == digest.as_str()) {
+            let (media_type, manifest) = i.original_manifest()?;
+            members.push(IndexMember { id: i.id.clone(), digest, media_type, manifest });
+        }
+    }
+    let attestations: Vec<Value> = members.iter().flat_map(|m| attestations_for(&m.id)).map(|(a, _)| a).collect();
+    let covered = listed.iter().all(|m| members.iter().any(|x| m["digest"] == x.digest.as_str()) || attestations.iter().any(|a| a["digest"] == m["digest"]));
+    (covered && members.iter().any(|m| m.id == img.id)).then_some(CompleteIndex { top, bytes, members })
 }
 
 fn push_attestations(reg: &mut Registry, id: &str) -> Result<()> {

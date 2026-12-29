@@ -413,16 +413,8 @@ proptest! {
     #![proptest_config(ProptestConfig { cases: 10, failure_persistence: None, ..ProptestConfig::default() })]
 
     /// The same contract when a removed path is created again within one
-    /// batch (a checkout, or `rm -rf src` and a copy). Fails at HEAD: `route`
-    /// drops the deleted files below a changed directory that exists again,
-    /// and syncing that directory only copies what is on the host, so the
-    /// container keeps the deleted files. Minimal counterexample (proptest):
-    /// rule without include/ignore, host tree `src/x.py`, one step
-    /// `[RemoveRoot]` (here: `rm -rf src && mkdir src`): the batch is
-    /// {src, src/x.py}, only `src` is synced, and the container keeps
-    /// `/app/x.py`.
+    /// batch (a checkout, or `rm -rf src` and a copy).
     #[test]
-    #[ignore = "fails at HEAD: files deleted with a directory re-created in the same batch stay in the container"]
     fn f65_prop_watch_handles_removal_and_recreation_in_one_batch(
         spec in rule_spec(),
         t in tree(),

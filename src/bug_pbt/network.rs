@@ -317,12 +317,7 @@ proptest! {
     /// A-60 (same contract, the path without --dns): the host's resolv.conf with
     /// --dns-search/--dns-option applied still lists nameservers before search
     /// before options.
-    ///
-    /// Counterexample at HEAD: host "nameserver 192.0.2.1\n", search ["a"] gives
-    /// "search a\nnameserver 192.0.2.1\n" (`resolv_from_host` writes the user's
-    /// search line before copying the host's nameserver lines).
     #[test]
-    #[ignore = "fails at HEAD: --dns-search without --dns writes search before the host's nameservers"]
     fn a60_prop_host_derived_resolv_keeps_the_same_layout(
         host_ns in proptest::collection::vec(dns_server(), 0..3),
         host_search in proptest::option::of(word()),
@@ -651,11 +646,7 @@ fn b25_prop_explicit_bridge_subnets_never_overlap() {
 
 /// B-25 (IPv6): Docker's default IPAM refuses an explicit IPv6 subnet that overlaps
 /// one in use, as for IPv4.
-///
-/// Counterexample at HEAD: `create --ipv6 --subnet fd00::/64 a` then
-/// `create --ipv6 --subnet fd00::/48 b` succeeds; create_local checks only IPv4.
 #[test]
-#[ignore = "fails at HEAD: overlapping explicit IPv6 subnets are accepted"]
 fn b25_prop_explicit_ipv6_subnets_never_overlap() {
     isolated_store_case("network::bug_pbt::b25_prop_explicit_ipv6_subnets_never_overlap", || {
         let v6 = (0u16..3, prop_oneof![Just(48u8), Just(56), Just(64)]).prop_map(|(x, l)| (x, l));

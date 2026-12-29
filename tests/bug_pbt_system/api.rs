@@ -155,10 +155,8 @@ fn uniq(base: &str) -> String {
 // ---------------------------------------------------------------- A-02
 
 /// A-02: `docker version` shows the minimum API version the daemon enforces.
-/// Fails at HEAD: cmd_version prints "(minimum version 1.24)" while GET
-/// /version reports and the server enforces MinAPIVersion 1.40.
 #[test]
-#[ignore = "fails at HEAD: `fast-docker version` prints minimum version 1.24, the API enforces 1.40"]
+#[ignore = "system: needs root and cgroup2 (scripts/bug_pbt_system.sh)"]
 fn a02_example_cli_version_minimum_matches_api() {
     let mut s = Sys::new();
     let min = call(&mut s, "GET", "/version", b"").json()["MinAPIVersion"].as_str().unwrap().to_string();
@@ -443,14 +441,9 @@ fn a17_prop_put_archive_destination_kinds() {
     a17_put_archive_destination_kinds(vec![false], 16);
 }
 
-/// A-17 for running containers too. Fails at HEAD: extracting into a running
-/// container's existing directory that does not also exist on the host fails
-/// with 404 "unpack f-aaa: No such file or directory (os error 2) while
-/// canonicalizing /proc/<pid>/root/data" (minimal case: path=/data, running):
-/// the tar crate canonicalizes /proc/<pid>/root/<dir>, which resolves against
-/// the host's root rather than the container's.
+/// A-17 for running containers too.
 #[test]
-#[ignore = "fails at HEAD: PUT archive into a running container's directory that does not exist on the host"]
+#[ignore = "system: needs root and cgroup2 (scripts/bug_pbt_system.sh)"]
 fn a17_prop_running_put_archive_destination_kinds() {
     // The failing region (running, /data) is ~5% of the space: 128 cases
     // make detection ~99.9% per run rather than ~56% with 16.
@@ -700,11 +693,9 @@ fn a42_prop_port_bind_failure_message() {
 
 /// A-42 (endpoint identity): the endpoint ID named in the failure is the one
 /// the container's endpoint on that network has once it can start (moby
-/// prints `ep.ID()`). Fails at HEAD: the message uses
-/// random_id_stable(container id, network *name*), inspect uses
-/// random_id_stable(container id, network *ID*) (network::endpoint_id).
+/// prints `ep.ID()`).
 #[test]
-#[ignore = "fails at HEAD: port-binding failure names an endpoint ID that differs from inspect's EndpointID"]
+#[ignore = "system: needs root and cgroup2 (scripts/bug_pbt_system.sh)"]
 fn a42_prop_failure_names_the_real_endpoint_id() {
     let mut s = Sys::new();
     let l = std::net::TcpListener::bind("0.0.0.0:0").unwrap();

@@ -24,12 +24,12 @@
       "edits": [
         {
           "file": "src/watch.rs",
-          "old": "                    self.forget(&p);\n",
+          "old": "                    changed.extend(self.forget(&p));\n",
           "new": ""
         },
         {
           "file": "src/watch.rs",
-          "old": "                    self.forget(&dir);\n",
+          "old": "                    changed.extend(self.forget(&dir));\n",
           "new": ""
         }
       ]

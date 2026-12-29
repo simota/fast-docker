@@ -160,13 +160,9 @@ proptest! {
     }
 
     /// F-44, cleanup half: after a timed-out enable (no damage) the plugin's process is
-    /// gone. Fails at HEAD: the cleanup passes `ops::remove` the handle built before
-    /// start (status "created", no pid), so remove neither kills the process nor
-    /// removes the record; the plugin container keeps running until the next enable.
-    /// Counterexample: timeout = 1 (any timeout): `sleep MARKER` is still alive 5 s after
-    /// enable returned, and the record's state.json says "running".
+    /// gone.
     #[test]
-    #[ignore = "fails at HEAD: a timed-out plugin enable leaves the plugin container running"]
+    #[ignore = "system: needs root and cgroup2 (scripts/bug_pbt_system.sh)"]
     fn f44_prop_timeout_stops_the_plugin_process(timeout in 1u64..=2) {
         let s = Sys::new();
         let mut c = Cleanup { marker: marker(), run_dir: None };

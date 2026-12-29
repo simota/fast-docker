@@ -415,6 +415,14 @@ pub fn dir_size(path: &Path) -> u64 {
     total
 }
 
+/// Whether `list` is a cpuset list: numbers and ascending `a-b` ranges joined by commas.
+pub fn valid_cpu_list(list: &str) -> bool {
+    list.split(',').all(|part| match part.split_once('-') {
+        Some((a, b)) => matches!((a.parse::<u32>(), b.parse::<u32>()), (Ok(a), Ok(b)) if a <= b),
+        None => part.parse::<u32>().is_ok(),
+    })
+}
+
 pub fn parse_cpu_list(list: &str) -> Vec<u32> {
     let mut out = Vec::new();
     for part in list.split(',').map(str::trim).filter(|p| !p.is_empty()) {

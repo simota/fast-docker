@@ -8,7 +8,8 @@
   "contract": "After load of a multi-platform index, saving any present non-default platform writes its original manifest, config and layer blobs byte-for-byte",
   "status": "pbt",
   "tests": [
-    "transfer::bug_pbt_g6b::c22_prop_loaded_platforms_keep_original_manifests"
+    "transfer::bug_pbt_g6b::c22_prop_loaded_platforms_keep_original_manifests",
+    "transfer::bug_pbt_g6b::c22_prop_load_save_round_trip_keeps_digests"
   ],
   "examples": [
     "transfer::bug_pbt_g6b::c22_example_two_of_three_platforms"
@@ -26,6 +27,5 @@
         }
       ]
     }
-  ],
-  "note": "c22_prop_load_save_round_trip_keeps_digests (load(save(x)) keeps digests/IDs/tags) is ignored: fails at HEAD (load re-encodes the default platform's layers, so the top digest changes)"
+  ]
 }

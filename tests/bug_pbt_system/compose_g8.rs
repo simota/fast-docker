@@ -79,17 +79,9 @@ proptest! {
         f59_case(&files, replicas);
     }
 
-    /// F-59 over the whole domain (archives with a subdirectory). Fails at HEAD, before
-    /// any fan-out: unpacking `./d/c` into a running container canonicalizes
-    /// /proc/PID/root/tmp/d, which the kernel resolves against the host's /tmp, so a
-    /// directory the archive just created in the container "does not exist".
-    /// Counterexample (seed 1): files = [(2 "d/c", <random bytes>)], replicas = 2; any
-    /// content and replica count fail the same way:
-    /// `unpack ./d/c: No such file or directory (os error 2) while canonicalizing
-    /// /proc/PID/root/tmp/d`. Same defect as plain `fast-docker cp -` into a running
-    /// container's directory that exists only in the container.
+    /// F-59 over the whole domain (archives with a subdirectory).
     #[test]
-    #[ignore = "fails at HEAD: cp - into a running container cannot unpack a subdirectory missing on the host"]
+    #[ignore = "system: needs root and cgroup2 (scripts/bug_pbt_system.sh)"]
     fn f59_prop_any_archive_reaches_every_replica(files in files(NAMES.len()), replicas in 1usize..=3) {
         f59_case(&files, replicas);
     }

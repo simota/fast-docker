@@ -27,5 +27,5 @@
    "system": true
   }
  ],
- "note": "FAILS AT HEAD (ignored property api::a17_prop_running_put_archive_destination_kinds): PUT archive into a RUNNING container's existing directory that does not also exist on the host (e.g. /data) fails 404 'unpack f-aaa: No such file or directory (os error 2) while canonicalizing /proc/<pid>/root/data' (tar's unpack canonicalizes /proc/<pid>/root/<dir> against the host root). The fix site (stopped containers) is covered by the passing property; the reproduction (missing path, stopped container) is a generated case."
+ "note": "The reproduction (missing path, stopped container) is a generated case."
 }

@@ -524,11 +524,9 @@ proptest! {
         }
     }
 
-    /// C-05 (residual): dockerd rejects a CpusetMems value that is not a valid
-    /// list ("Invalid value X for cpuset mems"); fast-docker parses it to no nodes and
-    /// accepts it. Counterexample: `{"CpusetMems": "3-1"}` is accepted.
+    /// C-05: a CpusetMems value that is not a valid list fails with dockerd's
+    /// "Invalid value X for cpuset mems".
     #[test]
-    #[ignore = "fails at HEAD: malformed CpusetMems (\"3-1\", \"a\", \"0,,1\") is accepted"]
     fn c05_prop_malformed_memory_node_lists_are_rejected(list in select(&["3-1", "a", "0,,1", " 0", "0-", "-1", "0-a", ","][..])) {
         let b = json!({"Image": "alpine", "HostConfig": {"CpusetMems": list}});
         let r = api_create(&b).map(|_| ());
@@ -783,12 +781,9 @@ proptest! {
         b17_check(&updates)?;
     }
 
-    /// B-17 (residual): `fast-docker update --pids-limit 0` stores 0, which
-    /// cgroup::apply treats as "leave pids.max alone", so the old limit stays;
-    /// the docker CLI sends 0 and dockerd lifts the limit. Counterexample:
-    /// --pids-limit 7, then `fast-docker update --pids-limit 0`: pids.max stays 7.
+    /// B-17: `fast-docker update --pids-limit 0` lifts the limit, as dockerd
+    /// does for the 0 the docker CLI sends.
     #[test]
-    #[ignore = "fails at HEAD: fast-docker update --pids-limit 0 keeps the old limit"]
     fn b17_prop_cli_update_pids_limit_zero_lifts_the_limit(
         updates in proptest::collection::vec(select(vec![-1i64, 0, 5]).prop_map(|v| (false, v)), 1..5),
     ) {

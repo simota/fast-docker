@@ -1270,7 +1270,7 @@ pub fn create_opts(a: &CreateArgs) -> Result<CreateOpts> {
         let (name, max) = r.split_once(':').unwrap_or((r, "0"));
         // The docker CLI refuses this before asking the daemon; the daemon-side
         // checks (including the policy name) are in `ops::validate_create`.
-        if a.rm && name != "no" {
+        if a.rm && !matches!(name, "" | "no") {
             return Err(client_err("conflicting options: cannot specify both --restart and --rm"));
         }
         s.restart_policy = name.into();
@@ -1385,6 +1385,9 @@ pub(crate) fn run_attached(c: &Container, stdin: bool, sig_proxy: bool) -> Resul
         }
         shim::Started::Err(code, msg) => {
             drop(raw);
+            if c.spec.auto_remove {
+                let _ = ops::remove(c, true, true);
+            }
             return Err(runtime::start_error(code, &msg));
         }
     }
@@ -2049,7 +2052,8 @@ fn cmd_version(fmt: Option<String>) -> Result<i32> {
     println!("Server: fast-docker Engine (daemonless)");
     println!(" Engine:");
     println!("  Version:          {}", VERSION);
-    println!("  API version:      {} (minimum version 1.24)", API_VERSION);
+    let (major, minor) = crate::api::MIN_API_VERSION;
+    println!("  API version:      {} (minimum version {}.{})", API_VERSION, major, minor);
     println!("  OS/Arch:          linux/{}", server["Arch"].as_str().unwrap_or_default());
     println!("  Kernel:           {}", server["KernelVersion"].as_str().unwrap_or_default());
     Ok(0)
@@ -2783,7 +2787,9 @@ fn cmd_volume(cmd: VolumeCmd) -> Result<i32> {
             Ok(code)
         }
         VolumeCmd::Prune { all, filter, .. } => {
-            let (removed, freed) = ops::prune_volumes(all, &prune_filter(&filter)?)?;
+            let pf = filters::PruneFilter::compile(filters::Filters::from_cli(&filter)?, &["all"])?;
+            let all = all || pf.filters().bool_value("all")?.unwrap_or(false);
+            let (removed, freed) = ops::prune_volumes(all, &pf)?;
             if !removed.is_empty() {
                 println!("Deleted Volumes:\n{}\n", removed.join("\n"));
             }
@@ -2791,6 +2797,15 @@ fn cmd_volume(cmd: VolumeCmd) -> Result<i32> {
             Ok(0)
         }
     }
+}
+
+/// Volumes have no `until` filter, so the docker CLI refuses the combination
+/// before anything is removed.
+pub(crate) fn check_system_prune(volumes: bool, f: &filters::Filters) -> Result<()> {
+    if volumes && !f.values("until").is_empty() {
+        return Err(client_err("ERROR: The \"until\" filter is not supported with \"--volumes\""));
+    }
+    Ok(())
 }
 
 fn prune_filter(args: &[String]) -> Result<filters::PruneFilter> {
@@ -2811,6 +2826,7 @@ fn cmd_system(cmd: SystemCmd) -> Result<i32> {
     match cmd {
         SystemCmd::Prune { all, volumes, filter, .. } => {
             let pf = prune_filter(&filter)?;
+            check_system_prune(volumes, pf.filters())?;
             let (c, f1) = ops::prune_containers(&pf)?;
             if !c.is_empty() {
                 println!("Deleted Containers:\n{}\n", c.join("\n"));
@@ -3118,6 +3134,14 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn system_prune_refuses_until_with_volumes() {
+        let f = |a: &str| filters::Filters::from_cli(&[a.to_string()]).unwrap();
+        assert!(check_system_prune(true, &f("until=24h")).is_err());
+        assert!(check_system_prune(false, &f("until=24h")).is_ok());
+        assert!(check_system_prune(true, &f("label=a")).is_ok());
+    }
 
     #[test]
     fn help_and_host_flags_coexist() {

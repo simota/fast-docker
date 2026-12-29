@@ -8,13 +8,15 @@
   "contract": "A follower (logs -f) emits each record at most once, in write order, and only records written after it started, whatever rotations happen while it is idle or between its stat of the path and its open",
   "status": "pbt",
   "tests": [
-    "logs::bug_pbt_g8::d35_prop_follower_never_repeats_or_reorders_records"
+    "logs::bug_pbt_g8::d35_prop_follower_never_repeats_or_reorders_records",
+    "logs::bug_pbt_g8::d35_prop_follower_reads_every_record_still_on_disk"
   ],
   "examples": [
-    "logs::bug_pbt_g8::d35_example_rotation_between_stat_and_open"
+    "logs::bug_pbt_g8::d35_example_rotation_between_stat_and_open",
+    "logs::bug_pbt_g8::d35_example_record_that_rotates_the_file_is_emitted"
   ],
   "refactor": "src/logs.rs: the follow loop's rotation check (identical in read and read_buffered) extracted as reopen_rotated(path, &mut ino, open); read() delegates to read_opening(.., open = File::open) so a test can run writer steps inside the reopen (the stat->open window). Behavior unchanged.",
-  "note": "The full contract (exactly the records written after the start) fails at HEAD for another reason: see logs::bug_pbt_g8::d35_prop_follower_outputs_exactly_the_records_written_after_start (ignored, counterexample in its doc comment): the follower switches to a rotated-in file without draining the old one.",
+  "note": "d35_prop_follower_outputs_exactly_the_records_written_after_start stays ignored: records in files that rotation deletes between two polls are lost.",
   "mutants": [
     {
       "name": "d35_record_stat_inode",

@@ -129,7 +129,7 @@ impl Client {
         let (c, s) = UnixStream::pair().unwrap();
         std::thread::spawn(move || {
             let reader = BufReader::new(s.try_clone().unwrap());
-            let mut conn = Conn { reader, stream: s, body_used: false, pre: None };
+            let mut conn = Conn { reader, stream: s, body_used: false, pre: None, head: false };
             let _ = handle_conn(&mut conn, &st);
         });
         c.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
@@ -167,7 +167,7 @@ fn parse_request(raw: &str) -> Request {
     let (mut c, s) = UnixStream::pair().unwrap();
     c.write_all(raw.as_bytes()).unwrap();
     let reader = BufReader::new(s.try_clone().unwrap());
-    let mut conn = Conn { reader, stream: s, body_used: false, pre: None };
+    let mut conn = Conn { reader, stream: s, body_used: false, pre: None, head: false };
     conn.read_request().unwrap().expect("a request")
 }
 
@@ -425,12 +425,7 @@ fn a04_example_head_archive_of_missing_container() {
 }
 
 /// A-04 (general form): RFC 9110 §9.3.2 forbids a body in *any* HEAD response.
-/// Fails at HEAD: HEAD requests answered outside the error branch still get a
-/// body. Counterexamples: `HEAD /zork` (route's 404 default arm writes
-/// `{"message":"page not found"}`), `HEAD /v1.12/_ping` (the version check
-/// writes its text body), `HEAD /images/x/zork`.
 #[test]
-#[ignore = "fails at HEAD: unrouted and version-rejected HEAD requests get a body"]
 fn a04_prop_every_head_response_has_no_body_on_the_wire() {
     isolated("api::bug_pbt::a04_prop_every_head_response_has_no_body_on_the_wire", || {
         let path = prop_oneof![

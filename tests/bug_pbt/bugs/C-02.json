@@ -8,7 +8,8 @@
   "contract": "After load, every descriptor recorded for a loaded name (image meta and repositories.json descriptors/indexes) points at a blob present in the store",
   "status": "pbt",
   "tests": [
-    "transfer::bug_pbt_g6b::c02_prop_loaded_index_descriptors_point_at_present_blobs"
+    "transfer::bug_pbt_g6b::c02_prop_loaded_index_descriptors_point_at_present_blobs",
+    "transfer::bug_pbt_g6b::c02_prop_loaded_descriptors_point_at_present_blobs_incl_flat_manifests"
   ],
   "examples": [
     "transfer::bug_pbt_g6b::c02_example_nested_index_blobs_stored"
@@ -31,6 +32,5 @@
         }
       ]
     }
-  ],
-  "note": "c02_prop_loaded_descriptors_point_at_present_blobs_incl_flat_manifests is ignored: fails at HEAD (a flat manifest entry in index.json is recorded as a descriptor but its blob is not stored)"
+  ]
 }

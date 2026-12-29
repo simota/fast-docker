@@ -8,7 +8,8 @@
  "contract": "A local volume created with type/device/o mounts the device: the container sees and writes the device's files (ro refuses writes) and volume rm keeps them",
  "status": "pbt",
  "tests": [
-  "volumes_g1::a61_prop_local_bind_volume_mounts_the_device"
+  "volumes_g1::a61_prop_local_bind_volume_mounts_the_device",
+  "volumes_g1::a61_prop_local_ro_bind_volume_refuses_writes"
  ],
  "examples": [
   "volumes_g1::a61_example_bind_volume_shows_host_dir"

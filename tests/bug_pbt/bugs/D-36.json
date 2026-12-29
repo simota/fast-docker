@@ -14,7 +14,7 @@
     "logs::bug_pbt_g8::d36_example_single_file_rotation_follow"
   ],
   "refactor": "same as D-35 (reopen_rotated / read_opening)",
-  "note": "Records written to a file that is rotated away before the follower drained it are lost at HEAD (ignored property d35_prop_follower_outputs_exactly_the_records_written_after_start), so this property asserts the live file's records only. The stop-on-failed-reopen part (file=None) is covered by the existing example logs::tests::failed_replacement_keeps_the_old_writer_and_cleans_temporary_files.",
+  "note": "Records in files that rotation deletes between two polls are lost (ignored property d35_prop_follower_outputs_exactly_the_records_written_after_start), so this property asserts the live file's records only. The stop-on-failed-reopen part (file=None) is covered by the existing example logs::tests::failed_replacement_keeps_the_old_writer_and_cleans_temporary_files.",
   "mutants": [
     {
       "name": "d36_truncate_in_place",

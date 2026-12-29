@@ -140,12 +140,23 @@ pub fn read(since: Option<i128>, until: Option<i128>, follow: bool, filter: &Fil
     }
 }
 
+/// Unix seconds as `<int>[.<frac>]`, in nanoseconds.
+fn parse_unix(s: &str) -> Option<i128> {
+    let (secs, frac) = s.split_once('.').unwrap_or((s, "0"));
+    if frac.is_empty() || !frac.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let whole = i128::from(secs.parse::<i64>().ok()?) * 1_000_000_000;
+    let nanos: i128 = format!("{:0<9}", frac)[..9].parse().ok()?;
+    Some(if secs.starts_with('-') { whole - nanos } else { whole + nanos })
+}
+
 pub fn parse_time(s: &str) -> Option<i128> {
     if let Some(t) = util::parse_rfc3339(s) {
         return Some(t);
     }
-    if let Ok(v) = s.parse::<f64>() {
-        return Some((v * 1e9) as i128);
+    if let Some(t) = parse_unix(s) {
+        return Some(t);
     }
     let (num, unit) = s.split_at(s.find(|c: char| !c.is_ascii_digit())?);
     let n: i128 = num.parse().ok()?;

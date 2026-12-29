@@ -514,6 +514,7 @@ struct Inotify {
     fd: i32,
     dirs: HashMap<i32, PathBuf>,
     by_path: HashMap<PathBuf, i32>,
+    files: HashMap<PathBuf, BTreeSet<std::ffi::OsString>>,
 }
 
 struct Poller {
@@ -571,7 +572,7 @@ impl Watcher {
         if fd < 0 {
             bail!("inotify_init1: {}", std::io::Error::last_os_error());
         }
-        let mut ino = Inotify { fd, dirs: HashMap::new(), by_path: HashMap::new() };
+        let mut ino = Inotify { fd, dirs: HashMap::new(), by_path: HashMap::new(), files: HashMap::new() };
         let roots: Vec<PathBuf> = self.roots.iter().map(|r| r.0.clone()).collect();
         for r in roots {
             let md = fs::metadata(&r).with_context(|| format!("watch {}", r.display()))?;
@@ -664,6 +665,7 @@ impl Watcher {
             for (r, _) in &self.roots {
                 changed.insert(r.clone());
             }
+            changed.extend(ino.known_files(Path::new("/")));
         }
         // Any event restarts the quiet period, also repeated writes to a
         // path already in the batch: the file may still be being written.
@@ -703,13 +705,21 @@ impl Inotify {
     /// moved out of the tree keeps its watch on the moved inode, so without
     /// this a directory later created under the same name would be taken as
     /// already watched and its changes never seen.
-    fn forget(&mut self, dir: &Path) {
+    /// Returns the files that were known below `dir`.
+    fn forget(&mut self, dir: &Path) -> Vec<PathBuf> {
+        let files = self.known_files(dir);
+        self.files.retain(|d, _| !d.starts_with(dir));
         let gone: Vec<(PathBuf, i32)> = self.by_path.iter().filter(|(p, _)| p.starts_with(dir)).map(|(p, wd)| (p.clone(), *wd)).collect();
         for (p, wd) in gone {
             unsafe { libc::inotify_rm_watch(self.fd, wd) };
             self.by_path.remove(&p);
             self.dirs.remove(&wd);
         }
+        files
+    }
+
+    fn known_files(&self, dir: &Path) -> Vec<PathBuf> {
+        self.files.iter().filter(|(d, _)| d.starts_with(dir)).flat_map(|(d, names)| names.iter().map(|n| d.join(n))).collect()
     }
 
     fn add_tree(&mut self, dir: &Path, triggers: &[Trigger]) -> Result<()> {
@@ -723,6 +733,8 @@ impl Inotify {
                 for e in rd.flatten() {
                     if e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
                         stack.push(e.path());
+                    } else {
+                        self.files.entry(d.clone()).or_default().insert(e.file_name());
                     }
                 }
             }
@@ -768,8 +780,17 @@ impl Inotify {
                     continue;
                 }
                 let p = if name.is_empty() { dir.clone() } else { dir.join(name) };
-                if ev.mask & libc::IN_ISDIR != 0 && ev.mask & (libc::IN_DELETE | libc::IN_MOVED_FROM) != 0 {
-                    self.forget(&p);
+                let gone = ev.mask & (libc::IN_DELETE | libc::IN_MOVED_FROM) != 0;
+                if ev.mask & libc::IN_ISDIR != 0 && gone {
+                    changed.extend(self.forget(&p));
+                }
+                if ev.mask & libc::IN_ISDIR == 0 && !name.is_empty() {
+                    let known = self.files.entry(dir.clone()).or_default();
+                    if gone {
+                        known.remove(name);
+                    } else {
+                        known.insert(name.to_os_string());
+                    }
                 }
                 if ev.mask & libc::IN_ISDIR != 0 && ev.mask & (libc::IN_CREATE | libc::IN_MOVED_TO) != 0 {
                     // A new directory: watch it, and treat it as changed so
@@ -778,7 +799,7 @@ impl Inotify {
                 }
                 if ev.mask & (libc::IN_DELETE_SELF | libc::IN_MOVE_SELF) != 0 {
                     // Its parent's event (or the root's) reports the change.
-                    self.forget(&dir);
+                    changed.extend(self.forget(&dir));
                     changed.insert(dir);
                     continue;
                 }
@@ -826,8 +847,8 @@ impl Poller {
 
 /// Groups changed host paths by the rules they fall under (rule index →
 /// paths), dropping changes no rule cares about. A path that disappeared is
-/// kept: its container copy is removed. Paths below another changed path of
-/// the same rule are dropped, since syncing the directory covers them.
+/// kept: its container copy is removed. Existing paths below another changed
+/// path of the same rule are dropped, since syncing the directory covers them.
 pub fn route(triggers: &[Trigger], changed: &BTreeSet<PathBuf>) -> BTreeMap<usize, BTreeSet<PathBuf>> {
     let mut out: BTreeMap<usize, BTreeSet<PathBuf>> = BTreeMap::new();
     for (i, t) in triggers.iter().enumerate() {
@@ -839,7 +860,7 @@ pub fn route(triggers: &[Trigger], changed: &BTreeSet<PathBuf>) -> BTreeMap<usiz
     }
     for set in out.values_mut() {
         let dirs: Vec<PathBuf> = set.iter().filter(|p| p.is_dir()).cloned().collect();
-        set.retain(|p| !dirs.iter().any(|d| p != d && p.starts_with(d)));
+        set.retain(|p| fs::symlink_metadata(p).is_err() || !dirs.iter().any(|d| p != d && p.starts_with(d)));
     }
     out
 }

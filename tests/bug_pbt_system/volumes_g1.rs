@@ -60,14 +60,10 @@ proptest! {
         check_bind_volume(&files, &new_name, false, rbind)?;
     }
 
-    /// A-61 (fails at HEAD): with `o=bind,ro` the volume is read-only in the
-    /// container, as with Docker's local driver (moby/sys/mount remounts a bind
-    /// read-only). fast-docker passes MS_BIND|MS_RDONLY to a single mount(2), where
-    /// the kernel ignores MS_RDONLY, so writes reach the host directory.
-    /// Counterexample: files = [("a", "")], new_name = "A", rbind = true:
-    /// `sh -c 'echo hi > /data/A'` exits 0 and DIR/A is created.
+    /// A-61: with `o=bind,ro` the volume is read-only in the container, as with
+    /// Docker's local driver (moby/sys/mount remounts a bind read-only).
     #[test]
-    #[ignore = "fails at HEAD: o=bind,ro local volumes are writable (MS_RDONLY ignored on the initial bind)"]
+    #[ignore = "system: needs root and cgroup2 (scripts/bug_pbt_system.sh)"]
     fn a61_prop_local_ro_bind_volume_refuses_writes(files in file_names(), new_name in "[A-Z]{1,8}", rbind in any::<bool>()) {
         check_bind_volume(&files, &new_name, true, rbind)?;
     }

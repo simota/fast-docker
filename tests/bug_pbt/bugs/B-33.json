@@ -8,7 +8,8 @@
   "contract": "After a pull, push sends the original manifest (or index) bytes and save writes them, so digests equal the registry's",
   "status": "pbt",
   "tests": [
-    "transfer::bug_pbt_g6b::b33_prop_pull_then_push_and_save_keep_original_manifest_bytes"
+    "transfer::bug_pbt_g6b::b33_prop_pull_then_push_and_save_keep_original_manifest_bytes",
+    "transfer::bug_pbt_g6b::b33_prop_push_after_load_of_saved_pull_keeps_original_bytes"
   ],
   "examples": [
     "transfer::bug_pbt_g6b::b33_example_docker_v2_manifest_pushed_unchanged"
@@ -38,6 +39,5 @@
         }
       ]
     }
-  ],
-  "note": "b33_prop_push_after_load_of_saved_pull_keeps_original_bytes is ignored: fails at HEAD (load rewrites the default platform's layers, so push after load regenerates the manifest)"
+  ]
 }

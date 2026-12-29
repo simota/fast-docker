@@ -412,8 +412,8 @@ pub(crate) fn in_child(test: &str, body: impl FnOnce()) {
 
 /// F-25: under any store fault, `volume rm` (without force) fails with the
 /// store unchanged or behaves as without the fault, and `volume prune` never
-/// removes a volume the fault-free store keeps (it may stop part-way: see
-/// the ignored property below); the fault-free runs follow the model (a
+/// removes a volume the fault-free store keeps (that it is all-or-nothing is
+/// the property below); the fault-free runs follow the model (a
 /// volume is in use iff a container mounts it).
 #[test]
 fn f25_prop_volume_removal_and_prune_fail_closed() {
@@ -425,15 +425,8 @@ fn f25_prop_volume_removal_and_prune_fail_closed() {
 }
 
 /// F-25 with prune all-or-nothing (63dd5bc: "prune_volumes computes `used`
-/// once and fails before any deletion"). Fails at HEAD when the attribute
-/// index bucket of a later candidate is damaged: prune reads the containers
-/// once (fine), removes the earlier unused candidates, and then
-/// `remove_volume`'s re-check of the damaged bucket fails. Minimal
-/// counterexample (proptest): two unused anonymous volumes, no containers,
-/// cold indexes, fault VolumeBucket(vol1), `volume prune`: vol0 is removed and
-/// the prune returns ENOTDIR. No in-use volume is lost.
+/// once and fails before any deletion").
 #[test]
-#[ignore = "fails at HEAD: volume prune removes earlier candidates before a later re-check fails"]
 fn f25_prop_volume_prune_is_all_or_nothing() {
     in_child("ops::bug_pbt_g8::f25_prop_volume_prune_is_all_or_nothing", || {
         proptest!(proptest_config(96), |(spec in store_spec(), f in fault(), all in any::<bool>())| {

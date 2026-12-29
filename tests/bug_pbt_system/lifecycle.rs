@@ -257,12 +257,8 @@ proptest! {
     }
 
     /// B-11 (order): Docker reports a restart's `start` before its `restart`.
-    /// Counterexample at HEAD: [Restart(0), Wait, Start] gave
-    /// [create, start, kill:15, kill:9, stop, die:137, restart, start]: the CLI emits
-    /// `restart` as soon as the shim reports the start, while the shim emits `start`
-    /// only after reporting, so the two race.
     #[test]
-    #[ignore = "fails at HEAD: a restart's restart event can precede its start event (race between CLI and shim)"]
+    #[ignore = "system: needs root and cgroup2 (scripts/bug_pbt_system.sh)"]
     fn b11_prop_restart_reported_after_start(p in prog(), ops in proptest::collection::vec(op(), 1..5)) {
         lifecycle_case(&p, &ops, true)?;
     }
@@ -286,8 +282,7 @@ fn b11_example_restart_emits_restart() {
     let id = o.stdout.trim().to_string();
     wait_ready(&s, &id, 1);
     assert!(s.fast_docker(&["restart", &id]).ok());
-    // start/restart order: see b11_prop_restart_reported_after_start (a race at HEAD).
-    let got = canon(&settled_events(&s, &id, 7), false);
+    let got = settled_events(&s, &id, 7);
     assert_eq!(got, ["create", "start", "kill:15", "stop", "die:3", "start", "restart"]);
 }
 
@@ -531,13 +526,8 @@ proptest! {
     }
 
     /// B-23 (attached `run --rm`): the same contract for a run that is not detached.
-    ///
-    /// Counterexample at HEAD: kinds = [PortInUse]: `run --rm -p <busy port>` (not
-    /// detached) exits 125 and leaves the container in state "created": the shim
-    /// reports the port error without removing it, and `cli::run_attached` does not
-    /// remove it either (only `ops::start_with_clients`, used by -d and the API, does).
     #[test]
-    #[ignore = "fails at HEAD: attached run --rm with a host port in use leaves the container behind"]
+    #[ignore = "system: needs root and cgroup2 (scripts/bug_pbt_system.sh)"]
     fn b23_prop_attached_rm_container_never_left_behind(kinds in proptest::collection::vec(start_kind(), 1..4)) {
         let s = Sys::new();
         let busy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

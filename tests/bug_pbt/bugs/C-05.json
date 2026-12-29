@@ -8,7 +8,8 @@
   "contract": "CpusetMems is kept; a create asking for a node not in the online set fails (400) with 'Requested memory nodes are not available - requested X, available: Y'",
   "status": "pbt",
   "tests": [
-    "ops::bug_pbt::c05_prop_unavailable_memory_nodes_are_rejected"
+    "ops::bug_pbt::c05_prop_unavailable_memory_nodes_are_rejected",
+    "ops::bug_pbt::c05_prop_malformed_memory_node_lists_are_rejected"
   ],
   "examples": [
     "ops::bug_pbt::c05_example_unavailable_node"
@@ -31,6 +32,5 @@
         }
       ]
     }
-  ],
-  "note": "Residual bug at HEAD, ignored test ops::bug_pbt::c05_prop_malformed_memory_node_lists_are_rejected: a malformed list ('3-1', 'a', '0,,1') parses to no nodes and is accepted; dockerd answers 'Invalid value X for cpuset mems'."
+  ]
 }
