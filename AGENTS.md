@@ -1,6 +1,7 @@
 # AGENTS.md
 
 - Setup and commands: [README.md](README.md) (Requirements, Verify, Tests, Source map)
+- Find a feature's code, tests and narrowest test command: [docs/feature-map.md](docs/feature-map.md)
 - Check before reporting a change: `make check` (on macOS also `scripts/dev.sh make check` when Linux code changed); container runtime changes also the matching suite under Tests in [README.md](README.md), inside `scripts/dev.sh bash`
 - Commit subjects: `type(scope): summary` (`feat`, `fix`, `docs`) or `area: summary` (`api:`, `compat:`), as in `git log`
 - Repository paths named in `*.md` files and `docs/` paths in source comments must exist: `scripts/check_refs.py`
