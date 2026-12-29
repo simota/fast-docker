@@ -825,6 +825,7 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
                 user: body["User"].as_str().filter(|s| !s.is_empty()).map(String::from),
                 workdir: body["WorkingDir"].as_str().filter(|s| !s.is_empty()).map(String::from),
                 privileged: body["Privileged"].as_bool().unwrap_or(false),
+                console_size: serde_json::from_value(body["ConsoleSize"].clone()).unwrap_or_default(),
             };
             let eid = util::random_id();
             st.execs.lock().unwrap().insert(eid.clone(), ExecRecord { container: c.id.clone(), opts, running: false, exit_code: None, pid: 0, pty: None });
@@ -832,6 +833,9 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
         }
         ("POST", ["exec", id, "start"]) => {
             let body = conn.body_json(req)?;
+            if let (Ok(size), Some(e)) = (serde_json::from_value(body["ConsoleSize"].clone()), st.execs.lock().unwrap().get_mut(*id)) {
+                e.opts.console_size = size;
+            }
             exec_start(conn, req, st, id, body["Detach"].as_bool().unwrap_or(false))?;
             return Ok(Next::Close);
         }

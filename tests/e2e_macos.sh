@@ -66,6 +66,10 @@ check "port closed after rm" "7" "$?"
 
 check "docker CLI over the machine socket" "via-docker" "$(docker run --rm alpine echo via-docker 2>&1)"
 check "tty size through docker CLI" "30 100" "$(python3 tests/pty_run.py 30 100 docker run --rm -it alpine stty size)"
+docker run -d --name mac-e2e-exec alpine sleep 600 >/dev/null
+check "exec tty size through docker CLI" "30 100" "$(python3 tests/pty_run.py 30 100 docker exec -it mac-e2e-exec stty size)"
+check "exec tty size" "30 100" "$(python3 tests/pty_run.py 30 100 $F exec -it mac-e2e-exec stty size)"
+docker rm -f mac-e2e-exec >/dev/null
 docker run -d --name mac-e2e-web2 -p 18081:80 nginx:alpine >/dev/null
 check "published port through docker CLI" "Welcome to nginx" "$(wait_http http://127.0.0.1:18081/)"
 docker rm -f mac-e2e-web2 >/dev/null

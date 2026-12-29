@@ -181,7 +181,7 @@ fn exec_body(o: &ExecOpts) -> Value {
     json!({
         "AttachStdin": o.interactive && !o.detach, "AttachStdout": !o.detach, "AttachStderr": !o.detach,
         "Tty": o.tty, "Cmd": o.cmd, "Env": o.env, "User": o.user.as_deref().unwrap_or_default(),
-        "WorkingDir": o.workdir.as_deref().unwrap_or_default(), "Privileged": o.privileged,
+        "WorkingDir": o.workdir.as_deref().unwrap_or_default(), "Privileged": o.privileged, "ConsoleSize": o.console_size,
     })
 }
 
@@ -480,7 +480,7 @@ pub fn sync(name: &str, trigger: &crate::watch::Trigger, path: &Path) -> Result<
     let dest = trigger.container_path(path)?;
     if fs::symlink_metadata(path).is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
         let flags = if trigger.selects_files() { "-f" } else { "-rf" };
-        let o = ExecOpts { cmd: ["rm", flags, "--", &dest].map(String::from).to_vec(), tty: false, interactive: false, detach: false, env: Vec::new(), user: Some("0".into()), workdir: None, privileged: false };
+        let o = ExecOpts { cmd: ["rm", flags, "--", &dest].map(String::from).to_vec(), tty: false, interactive: false, detach: false, env: Vec::new(), user: Some("0".into()), workdir: None, ..Default::default() };
         let mut said = Vec::new();
         let code = exec_output(name, &o, |_, data| said.write_all(data))?;
         if code != 0 {

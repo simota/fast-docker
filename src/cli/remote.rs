@@ -106,7 +106,7 @@ pub(super) fn dispatch(cmd: Cmd) -> Result<i32> {
         }
         Cmd::Exec { detach, interactive, tty, env, env_file, user, workdir, privileged, container, cmd, .. } => {
             let env = client_env(&env, &env_file)?;
-            remote::exec(&container, &ExecOpts { cmd, tty, interactive, detach, env, user, workdir, privileged })
+            remote::exec(&container, &ExecOpts { cmd, tty, interactive, detach, env, user, workdir, privileged, console_size: format::console_size() })
         }
         Cmd::Inspect { format, kind, names, size } => inspect_any(names, format, kind, size),
         Cmd::Search { limit, filter, no_trunc, format, term } => {

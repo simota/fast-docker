@@ -191,6 +191,8 @@ gives "container id length" 64 sh -c "printf %s \$($DOCKER -H unix://$SOCK inspe
 gives "attached run" "hi" timeout -s KILL 10 $DOCKER -H unix://$SOCK run --rm "$IMAGE" echo hi
 gives "attached run with stdin" "piped" sh -c "echo piped | timeout -s KILL 10 $DOCKER -H unix://$SOCK run --rm -i $IMAGE cat"
 for front in "$F" "$D"; do
+  gives "run terminal size via $front" "30 100" sh -c "python3 tests/pty_run.py 30 100 $front run --rm -it $IMAGE stty size | tr -d '\r'"
+  gives "exec terminal size via $front" "30 100" sh -c "python3 tests/pty_run.py 30 100 $front exec -it pattach stty size | tr -d '\r'"
   gives "cp contents via $front" "./ ./d/ ./d/f " copied $front cp pattach:/o/.
   gives "cp directory via $front" "o/ o/d/ o/d/f " copied $front cp pattach:/o
   gives "cp directory with a slash via $front" "o/ o/d/ o/d/f " copied $front cp pattach:/o/

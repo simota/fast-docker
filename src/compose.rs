@@ -2818,7 +2818,7 @@ impl WatchSession<'_> {
     /// the container name; returns the exit code.
     fn exec(&self, ct: &Ctr, spec: &crate::watch::ExecSpec) -> Result<i32> {
         use std::os::fd::FromRawFd;
-        let opts = exec::ExecOpts { cmd: spec.command.clone(), tty: false, interactive: false, detach: false, env: spec.env.clone(), user: spec.user.clone(), workdir: spec.workdir.clone(), privileged: spec.privileged };
+        let opts = exec::ExecOpts { cmd: spec.command.clone(), tty: false, interactive: false, detach: false, env: spec.env.clone(), user: spec.user.clone(), workdir: spec.workdir.clone(), privileged: spec.privileged, ..Default::default() };
         let short = short_name(&self.c.p.name, &ct.name);
         if engine::remote().is_some() {
             let mut lines = Vec::new();
@@ -3198,7 +3198,7 @@ fn run(a: ComposeArgs) -> Result<i32> {
             .ok_or_else(|| ExitCode(1, format!("service {:?} is not running", service)))?;
             let env: Vec<String> = env.into_iter().map(|e| if e.contains('=') { e } else { match c.p.lookup_env(&e) { Some(v) => format!("{}={}", e, v), None => e } }).collect();
             let tty = !no_tty && tty::is_tty(0);
-            let opts = exec::ExecOpts { cmd: command, tty, interactive: !detach, detach, env, user, workdir, privileged };
+            let opts = exec::ExecOpts { cmd: command, tty, interactive: !detach, detach, env, user, workdir, privileged, console_size: crate::format::console_size() };
             if engine::remote().is_some() {
                 return crate::remote::exec(&ct.id, &opts);
             }

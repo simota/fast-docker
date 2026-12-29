@@ -16,6 +16,7 @@ pub struct ExecOpts {
     pub user: Option<String>,
     pub workdir: Option<String>,
     pub privileged: bool,
+    pub console_size: [u32; 2],
 }
 
 pub struct ExecProcess {
@@ -119,7 +120,7 @@ pub fn spawn(c: &Container, o: &ExecOpts, io: ExecIo) -> Result<ExecProcess> {
         close(pid_w);
         unsafe { libc::setsid() };
         if let Some(sock) = console.1 {
-            match runtime::open_pty() {
+            match runtime::open_pty(o.console_size) {
                 Ok((master, slave, _)) => {
                     let _ = send_fd(sock, master);
                     close(master);
