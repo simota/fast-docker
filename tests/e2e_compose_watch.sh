@@ -241,6 +241,7 @@ echo v5 > VERSION
 $C up --build --watch web >"$LOG" 2>&1 &
 WPID=$!
 wait_for 60 grep -q "Watch enabled" "$LOG"
+wait_for 20 grep -q "started v5" "$LOG"
 check "up --watch attaches logs" "started v5" "$(cat "$LOG")"
 echo up-watch > app/msg.txt
 wait_for 10 sh -c "$F exec fwatch-web-1 cat /app/msg.txt | grep -q up-watch"
