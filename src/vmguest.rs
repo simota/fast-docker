@@ -1,11 +1,14 @@
 use crate::vmproto::{self, ExecRequest, Frame};
 use anyhow::{bail, Context, Result};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpStream};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::io::{AsRawFd, FromRawFd, RawFd};
-use std::os::unix::net::UnixStream;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -336,6 +339,9 @@ fn serve_exec(mut conn: UnixStream) -> Result<()> {
         unsafe { libc::kill(1, libc::SIGTERM) };
         return Ok(());
     }
+    if let Some(tunnel) = req.tunnel {
+        return serve_tunnel(conn, tunnel);
+    }
     let mut cmd = Command::new(FAST_DOCKER);
     cmd.args(&req.args);
     for kv in &req.env {
@@ -345,11 +351,79 @@ fn serve_exec(mut conn: UnixStream) -> Result<()> {
     }
     cmd.current_dir(if fs::metadata(&req.cwd).map(|m| m.is_dir()).unwrap_or(false) { req.cwd.as_str() } else { "/" });
     let out = Arc::new(Mutex::new(conn.try_clone()?));
+    let mut dialer = None;
+    if let Some(mut endpoint) = req.endpoint.clone() {
+        if let Some(remote) = &mut endpoint.remote {
+            let d = Dialer::listen(out.clone())?;
+            remote.tunnel = Some(d.path.clone());
+            dialer = Some(d);
+        }
+        cmd.env(crate::engine::ENDPOINT_ENV, serde_json::to_string(&endpoint)?);
+    }
     let code = if req.tty { exec_tty(cmd, &req, conn, out.clone())? } else { exec_pipes(cmd, conn, out.clone())? };
+    drop(dialer);
     let mut w = out.lock().unwrap();
     vmproto::write_frame(&mut *w, &Frame::Exit(code))?;
     w.shutdown(Shutdown::Write)?;
     Ok(())
+}
+
+static WAITING: Mutex<BTreeMap<String, UnixStream>> = Mutex::new(BTreeMap::new());
+
+struct Dialer {
+    session: String,
+    path: PathBuf,
+    closed: Arc<AtomicBool>,
+}
+
+impl Dialer {
+    fn listen(out: Arc<Mutex<UnixStream>>) -> Result<Dialer> {
+        let session = crate::util::random_id();
+        let path = PathBuf::from(format!("/run/fast-docker-engine-{}.sock", &session[..16]));
+        let listener = UnixListener::bind(&path).with_context(|| format!("listen on {}", path.display()))?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+        let closed = Arc::new(AtomicBool::new(false));
+        std::thread::spawn({
+            let (session, closed) = (session.clone(), closed.clone());
+            move || {
+                for (n, client) in listener.incoming().flatten().enumerate() {
+                    if closed.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    let key = format!("{session}/{n}");
+                    WAITING.lock().unwrap().insert(key.clone(), client);
+                    if vmproto::write_frame(&mut *out.lock().unwrap(), &Frame::Dial(key)).is_err() {
+                        return;
+                    }
+                }
+            }
+        });
+        Ok(Dialer { session, path, closed })
+    }
+}
+
+impl Drop for Dialer {
+    fn drop(&mut self) {
+        self.closed.store(true, Ordering::SeqCst);
+        if let Err(e) = UnixStream::connect(&self.path) {
+            eprintln!("fast-docker agent: close {}: {}", self.path.display(), e);
+        }
+        if let Err(e) = fs::remove_file(&self.path) {
+            eprintln!("fast-docker agent: remove {}: {}", self.path.display(), e);
+        }
+        WAITING.lock().unwrap().retain(|key, _| !key.starts_with(&self.session));
+    }
+}
+
+fn serve_tunnel(engine: UnixStream, tunnel: vmproto::Tunnel) -> Result<()> {
+    let Some(mut client) = WAITING.lock().unwrap().remove(&tunnel.key) else {
+        bail!("no command is waiting for this engine connection");
+    };
+    writeln!(client, "{}", tunnel.error.as_deref().unwrap_or(crate::engine::TUNNEL_OPEN))?;
+    if tunnel.error.is_some() {
+        return Ok(());
+    }
+    splice(client, engine)
 }
 
 fn exit_code(st: std::process::ExitStatus) -> i32 {

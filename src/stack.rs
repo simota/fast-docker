@@ -1,5 +1,5 @@
 use crate::health::parse_duration;
-use crate::{format, network, swarm, util};
+use crate::{engine_swarm as swarm, format, network, util};
 use anyhow::{anyhow, bail, Context, Result};
 use base64::Engine;
 use clap::Subcommand;
@@ -538,17 +538,19 @@ fn deploy(files: &[String], stack: &str, prune: bool, detach: bool, quiet: bool)
         }
         let name = resource_name(stack, n, &def);
         if def["external"].as_bool().unwrap_or(false) {
-            network::find(&name).map_err(|_| anyhow!("network {:?} is declared as external, but could not be found. You need to create a swarm-scoped network before the stack is deployed", name))?;
+            if !swarm::network_exists(&name)? {
+                bail!("network {:?} is declared as external, but could not be found. You need to create a swarm-scoped network before the stack is deployed", name);
+            }
             continue;
         }
-        if network::find(&name).is_ok() {
+        if swarm::network_exists(&name)? {
             continue;
         }
         if !quiet {
             println!("Creating network {}", name);
         }
         let subnets: Vec<String> = def["ipam"]["config"].as_array().map(|a| a.iter().filter_map(|c| c["subnet"].as_str().map(String::from)).collect()).unwrap_or_default();
-        network::create(&name, network::CreateNet {
+        swarm::network_create(&name, network::CreateNet {
             driver: def["driver"].as_str().unwrap_or("overlay").to_string(),
             subnets,
             labels: labels_with_ns(stack, &def["labels"]),
@@ -628,7 +630,7 @@ fn remove(stack: &str) -> Result<bool> {
     let svcs = swarm::services(&ns_filter(stack), false)?;
     let secrets = swarm::secrets("secrets", &ns_filter(stack))?;
     let configs = swarm::secrets("configs", &ns_filter(stack))?;
-    let nets: Vec<network::Network> = network::list()?.into_iter().filter(|n| n.labels.get(NS_LABEL).map(|v| v == stack).unwrap_or(false)).collect();
+    let nets = swarm::networks_labelled(NS_LABEL, stack)?;
     if svcs.is_empty() && secrets.is_empty() && configs.is_empty() && nets.is_empty() {
         println!("Nothing found in stack: {}", stack);
         return Ok(true);
@@ -651,7 +653,7 @@ fn remove(stack: &str) -> Result<bool> {
         report("config", s["Spec"]["Name"].as_str().unwrap_or_default(), swarm::secret_remove("configs", s["ID"].as_str().unwrap_or_default()));
     }
     for n in &nets {
-        report("network", &n.name, network::remove(&n.name));
+        report("network", n, swarm::network_remove(n));
     }
     Ok(ok)
 }

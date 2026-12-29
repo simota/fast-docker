@@ -1,4 +1,7 @@
+mod remote;
+
 use crate::container::{self, Container};
+use crate::engine;
 use crate::exec::{self, ExecOpts};
 use crate::filters;
 use crate::format;
@@ -35,6 +38,8 @@ struct Cli {
     debug: bool,
     #[arg(short = 'H', long, hide = true)]
     host: Option<String>,
+    #[arg(skip)]
+    misplaced_host: bool,
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -1041,12 +1046,26 @@ fn parse_cli(args: &[String]) -> Result<Cli, clap::Error> {
         if cmd.get_name() != "service" { host = host.long("host"); }
         cmd.arg(host)
     });
-    Cli::from_arg_matches_mut(&mut command.try_get_matches_from(args)?)
+    let mut matches = command.try_get_matches_from(args)?;
+    let misplaced_host = matches.subcommand().is_some_and(|(_, m)| m.contains_id("engine_host"));
+    Ok(Cli { misplaced_host, ..Cli::from_arg_matches_mut(&mut matches)? })
 }
 
 pub fn main() -> i32 {
     exit_on_closed_stdout();
-    let args = rewrite_args(std::env::args().collect());
+    let mut args: Vec<String> = std::env::args().collect();
+    match engine::select(&args[1..]) {
+        Ok(Ok(rest)) => {
+            args.truncate(1);
+            args.extend(rest);
+        }
+        Ok(Err(code)) => return code,
+        Err(e) => {
+            eprintln!("{e:#}");
+            return crate::context::exit_code(&e);
+        }
+    }
+    let args = rewrite_args(args);
     let cli = match parse_cli(&args) {
         Ok(c) => c,
         Err(e) => {
@@ -1067,6 +1086,10 @@ pub fn main() -> i32 {
             return code;
         }
     };
+    if cli.misplaced_host {
+        eprintln!("-H/--host selects the engine and goes before the command: {} -H HOST COMMAND", prog());
+        return 125;
+    }
     // `run` and `create` frame errors like the docker CLI: flag errors found
     // before contacting the daemon get a usage hint and exit 125; daemon errors
     // do too for `run`, while `create` prints them plainly and exits 1.
@@ -1081,10 +1104,19 @@ pub fn main() -> i32 {
             return 1;
         }
     }
-    ops::restore_after_boot();
-    let _ = crate::swarm::ensure_daemon();
-    match dispatch(cli.cmd) {
+    let run = if engine::remote().is_some() {
+        remote::dispatch
+    } else {
+        ops::restore_after_boot();
+        let _ = crate::swarm::ensure_daemon();
+        dispatch
+    };
+    match run(cli.cmd) {
         Ok(code) => code,
+        Err(e) if e.is::<engine::ConnectError>() => {
+            eprintln!("{e}");
+            1
+        }
         Err(e) => {
             let msg = runtime::error_message(&e);
             let usage_hint = |sub: &str| eprintln!("\nRun '{} {} --help' for more information", prog(), sub);
@@ -1489,14 +1521,21 @@ fn cmd_ps(all: bool, quiet: bool, no_trunc: bool, latest: bool, last: Option<usi
         print!("{}", s);
         return Ok(0);
     }
+    let want = format::plain_fields(ps_format(fmt.as_deref(), size));
+    let rows: Vec<Value> = list.iter().map(|c| ps_row(c, no_trunc, want.as_deref())).collect();
+    show_ps(&rows, size, filtered, every, fmt.as_deref())
+}
+
+fn ps_format(fmt: Option<&str>, size: bool) -> &str {
     let default = if size {
         "table {{.ID}}\t{{.Image}}\t{{.Command}}\t{{.RunningFor}}\t{{.Status}}\t{{.Ports}}\t{{.Names}}\t{{.Size}}"
     } else {
         "table {{.ID}}\t{{.Image}}\t{{.Command}}\t{{.RunningFor}}\t{{.Status}}\t{{.Ports}}\t{{.Names}}"
     };
-    let f = fmt.as_deref().filter(|f| *f != "table").unwrap_or(default);
-    let want = format::plain_fields(f);
-    let rows: Vec<Value> = list.iter().map(|c| ps_row(c, no_trunc, want.as_deref())).collect();
+    fmt.filter(|f| *f != "table").unwrap_or(default)
+}
+
+fn show_ps(rows: &[Value], size: bool, filtered: bool, every: bool, fmt: Option<&str>) -> Result<i32> {
     let empty = if filtered {
         "No matching containers. Try fast-docker ps -a without filters."
     } else if every {
@@ -1504,7 +1543,7 @@ fn cmd_ps(all: bool, quiet: bool, no_trunc: bool, latest: bool, last: Option<usi
     } else {
         "No running containers. Try fast-docker ps -a."
     };
-    print!("{}", format::list_output(f, &rows, &PS_HEADERS, fmt.is_none().then_some(empty))?);
+    print!("{}", format::list_output(ps_format(fmt, size), rows, &PS_HEADERS, fmt.is_none().then_some(empty))?);
     Ok(0)
 }
 
@@ -1657,34 +1696,35 @@ pub fn print_inspect(items: &[Value], fmt: Option<&str>) -> Result<()> {
     Ok(())
 }
 
+fn log_time(s: &str) -> Option<i128> {
+    if let Some(t) = util::parse_rfc3339(s) {
+        return Some(t);
+    }
+    let (num, unit) = s.split_at(s.find(|ch: char| !ch.is_ascii_digit()).unwrap_or(s.len()));
+    let n: i128 = num.parse().ok()?;
+    let mult: i128 = match unit {
+        "s" | "" => 1,
+        "m" => 60,
+        "h" => 3600,
+        "d" => 86400,
+        _ => return None,
+    };
+    if unit.is_empty() {
+        return Some(n * 1_000_000_000);
+    }
+    Some(util::now_nanos() - n * mult * 1_000_000_000)
+}
+
 fn cmd_logs(name: &str, follow: bool, tail: Option<String>, timestamps: bool, details: bool, since: Option<String>, until: Option<String>) -> Result<i32> {
     let c = container::find(name)?;
     if c.spec.log_driver == "none" {
         bail!("configured logging driver does not support reading");
     }
-    let parse_time = |s: &str| -> Option<i128> {
-        if let Some(t) = util::parse_rfc3339(s) {
-            return Some(t);
-        }
-        let (num, unit) = s.split_at(s.find(|ch: char| !ch.is_ascii_digit()).unwrap_or(s.len()));
-        let n: i128 = num.parse().ok()?;
-        let mult: i128 = match unit {
-            "s" | "" => 1,
-            "m" => 60,
-            "h" => 3600,
-            "d" => 86400,
-            _ => return None,
-        };
-        if unit.is_empty() {
-            return Some(n * 1_000_000_000);
-        }
-        Some(util::now_nanos() - n * mult * 1_000_000_000)
-    };
     let opts = logs::ReadOpts {
         follow,
         tail: tail.filter(|t| t != "all").and_then(|t| t.parse().ok()),
-        since: since.as_deref().and_then(parse_time),
-        until: until.as_deref().and_then(parse_time),
+        since: since.as_deref().and_then(log_time),
+        until: until.as_deref().and_then(log_time),
         timestamps,
         details,
     };
@@ -1791,6 +1831,10 @@ fn cmd_start(names: Vec<String>, attach: bool, interactive: bool) -> Result<i32>
 
 fn cmd_images(quiet: bool, no_trunc: bool, digests: bool, filter: Vec<String>, fmt: Option<String>, repo: Option<String>, all: bool) -> Result<i32> {
     let rows = image_rows(all, no_trunc, digests, repo.as_deref(), &filter)?;
+    show_images(rows, quiet, digests, repo.is_some() || !filter.is_empty(), fmt)
+}
+
+fn show_images(rows: Vec<Value>, quiet: bool, digests: bool, narrowed: bool, fmt: Option<String>) -> Result<i32> {
     if quiet {
         let mut seen = Vec::new();
         for r in rows {
@@ -1807,7 +1851,7 @@ fn cmd_images(quiet: bool, no_trunc: bool, digests: bool, filter: Vec<String>, f
     } else {
         "table {{.Repository}}\t{{.Tag}}\t{{.ID}}\t{{.CreatedSince}}\t{{.Size}}"
     };
-    let empty = if repo.is_some() || !filter.is_empty() {
+    let empty = if narrowed {
         "No matching images. Try fast-docker images -a."
     } else {
         "No images listed. See fast-docker pull --help."
@@ -1979,21 +2023,29 @@ pub fn info_json() -> Result<Value> {
     Ok(v)
 }
 
+fn client_version() -> Value {
+    json!({"Version": VERSION, "ApiVersion": API_VERSION, "Os": "linux", "Arch": image::host_platform().0, "GoVersion": "rust", "GitCommit": "fast-docker", "Context": engine::context_name()})
+}
+
+fn print_client_version() {
+    println!("Client:");
+    println!(" Version:           {}", VERSION);
+    println!(" API version:       {}", API_VERSION);
+    println!(" OS/Arch:           linux/{}", image::host_platform().0);
+    println!(" Context:           {}\n", engine::context_name());
+}
+
 fn cmd_version(fmt: Option<String>) -> Result<i32> {
     let server = version_json();
     let v = json!({
-        "Client": {"Version": VERSION, "ApiVersion": API_VERSION, "Os": "linux", "Arch": server["Arch"], "GoVersion": "rust", "GitCommit": "fast-docker", "Context": "default"},
+        "Client": client_version(),
         "Server": server,
     });
     if let Some(f) = fmt {
         println!("{}", format::Template::new(&f)?.render(&v)?);
         return Ok(0);
     }
-    println!("Client:");
-    println!(" Version:           {}", VERSION);
-    println!(" API version:       {}", API_VERSION);
-    println!(" OS/Arch:           linux/{}", server["Arch"].as_str().unwrap_or_default());
-    println!(" Context:           default\n");
+    print_client_version();
     println!("Server: fast-docker Engine (daemonless)");
     println!(" Engine:");
     println!("  Version:          {}", VERSION);
@@ -2009,7 +2061,7 @@ fn cmd_info(fmt: Option<String>) -> Result<i32> {
         println!("{}", format::Template::new(&f)?.render(&v)?);
         return Ok(0);
     }
-    println!("Client:\n Version:    {}\n Context:    default\n", VERSION);
+    println!("Client:\n Version:    {}\n Context:    {}\n", VERSION, engine::context_name());
     println!("Server:");
     println!(" Containers: {}", v["Containers"]);
     println!("  Running: {}", v["ContainersRunning"]);
@@ -2150,7 +2202,6 @@ fn cmd_stats(all: bool, no_stream: bool, no_trunc: bool, fmt: Option<String>, na
 /// The `stats` display: `pick` chooses the containers again on every refresh,
 /// so containers that start later appear (`compose stats` shares this).
 pub fn stats_loop(pick: impl Fn() -> Result<Vec<Container>>, no_stream: bool, no_trunc: bool, fmt: Option<String>) -> Result<i32> {
-    let f = fmt.as_deref().unwrap_or("table {{.ID}}\t{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.MemPerc}}\t{{.NetIO}}\t{{.BlockIO}}\t{{.PIDs}}");
     let mut prev: BTreeMap<String, (u64, std::time::Instant)> = BTreeMap::new();
     for c in pick()? {
         let (_, p) = stats_row(&c, None, no_trunc);
@@ -2164,17 +2215,25 @@ pub fn stats_loop(pick: impl Fn() -> Result<Vec<Container>>, no_stream: bool, no
             prev.insert(c.id.clone(), p);
             rows.push(v);
         }
-        let out = format::list_output(f, &rows, &STATS_HEADERS, fmt.is_none().then_some("No containers to monitor. Try fast-docker ps -a."))?;
-        if no_stream {
-            print!("{}", out);
+        if !show_stats(&rows, no_stream, fmt.as_deref())? {
             return Ok(0);
         }
-        print!("\x1b[2J\x1b[H{}", out);
-        if fmt.is_none() && format::terminal_size(1).is_some_and(|(_, height)| height > 0 && out.lines().count() >= height) {
-            println!("Ctrl+C, then rerun with --no-stream.");
-        }
-        let _ = std::io::stdout().flush();
     }
+}
+
+pub fn show_stats(rows: &[Value], no_stream: bool, fmt: Option<&str>) -> Result<bool> {
+    let f = fmt.unwrap_or("table {{.ID}}\t{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.MemPerc}}\t{{.NetIO}}\t{{.BlockIO}}\t{{.PIDs}}");
+    let out = format::list_output(f, rows, &STATS_HEADERS, fmt.is_none().then_some("No containers to monitor. Try fast-docker ps -a."))?;
+    if no_stream {
+        print!("{}", out);
+        return Ok(false);
+    }
+    print!("\x1b[2J\x1b[H{}", out);
+    if fmt.is_none() && format::terminal_size(1).is_some_and(|(_, height)| height > 0 && out.lines().count() >= height) {
+        println!("Ctrl+C, then rerun with --no-stream.");
+    }
+    let _ = std::io::stdout().flush();
+    Ok(true)
 }
 
 const DF_HEADERS: [(&str, &str); 5] = [("Type", "TYPE"), ("TotalCount", "TOTAL"), ("Active", "ACTIVE"), ("Size", "SIZE"), ("Reclaimable", "RECLAIMABLE")];
@@ -2289,17 +2348,18 @@ fn df_verbose_rows(df: &Value, trunc: bool) -> Result<(Vec<Value>, Vec<Value>, V
             })
         })
         .collect();
+    let remote_rows = || -> Vec<Value> { df_items(df, "Containers").iter().map(|c| remote::ps_row(c, !trunc)).collect() };
     let sizes: std::collections::BTreeMap<String, u64> = df_items(df, "Containers").iter().map(|c| (c["Id"].as_str().unwrap_or_default().to_string(), c["SizeRw"].as_u64().unwrap_or(0))).collect();
     let mut containers = Vec::new();
     for (id, size) in &sizes {
-        let Ok(c) = container::find(id) else { continue };
+        let Some(c) = engine::remote().is_none().then(|| container::find(id).ok()).flatten() else { continue };
         let fields: Vec<String> = PS_HEADERS.iter().map(|(k, _)| k.to_string()).filter(|k| k != "Size").collect();
         let mut row = ps_row(&c, !trunc, Some(&fields));
         row["Size"] = json!(util::human_size_prec(*size, 3));
         containers.push((c.created, row));
     }
     containers.sort_by_key(|c| std::cmp::Reverse(c.0));
-    let containers = containers.into_iter().map(|(_, r)| r).collect();
+    let containers = if engine::remote().is_some() { remote_rows() } else { containers.into_iter().map(|(_, r)| r).collect() };
     let volumes = df_items(df, "Volumes")
         .iter()
         .map(|v| {
@@ -2338,7 +2398,10 @@ fn df_verbose_rows(df: &Value, trunc: bool) -> Result<(Vec<Value>, Vec<Value>, V
 }
 
 fn cmd_df(verbose: bool, fmt: Option<&str>) -> Result<i32> {
-    let df = crate::api::system_df(&[])?;
+    show_df(&crate::api::system_df(&[])?, verbose, fmt)
+}
+
+fn show_df(df: &Value, verbose: bool, fmt: Option<&str>) -> Result<i32> {
     let json_format = matches!(fmt, Some("json") | Some("{{json .}}"));
     if !verbose {
         let f = match fmt {
@@ -2346,11 +2409,11 @@ fn cmd_df(verbose: bool, fmt: Option<&str>) -> Result<i32> {
             Some(_) if json_format => "json",
             Some(f) => f,
         };
-        print!("{}", format::list_output(f, &df_summary(&df), &DF_HEADERS, fmt.is_none().then_some("No disk usage data."))?);
+        print!("{}", format::list_output(f, &df_summary(df), &DF_HEADERS, fmt.is_none().then_some("No disk usage data."))?);
         return Ok(0);
     }
     let table = matches!(fmt, None | Some("") | Some("table"));
-    let (images, containers, volumes, cache) = df_verbose_rows(&df, table)?;
+    let (images, containers, volumes, cache) = df_verbose_rows(df, table)?;
     if !table {
         let all = json!({"Images": images, "Containers": containers, "Volumes": volumes, "BuildCache": cache});
         if json_format {
@@ -2368,7 +2431,7 @@ fn cmd_df(verbose: bool, fmt: Option<&str>) -> Result<i32> {
     out += &format::list_output("table {{.ID}}\t{{.Image}}\t{{.Command}}\t{{.LocalVolumes}}\t{{.Size}}\t{{.RunningFor}}\t{{.Status}}\t{{.Names}}", &containers, &c_headers, fmt.is_none().then_some("None."))?;
     out += "\nLocal Volumes space usage:\n\n";
     out += &format::list_output("table {{.Name}}\t{{.Links}}\t{{.Size}}", &volumes, &DF_VOLUME_HEADERS, fmt.is_none().then_some("None."))?;
-    let builder: u64 = df_items(&df, "BuildCache").iter().filter(|b| !b["Shared"].as_bool().unwrap_or(false)).map(|b| b["Size"].as_u64().unwrap_or(0)).sum();
+    let builder: u64 = df_items(df, "BuildCache").iter().filter(|b| !b["Shared"].as_bool().unwrap_or(false)).map(|b| b["Size"].as_u64().unwrap_or(0)).sum();
     out += &format!("\nBuild cache usage: {}\n\n", util::human_size_prec(builder, 4));
     out += &format::list_output("table {{.ID}}\t{{.CacheType}}\t{{.Size}}\t{{.CreatedSince}}\t{{.LastUsedSince}}\t{{.UsageCount}}\t{{.Shared}}", &cache, &DF_CACHE_HEADERS, fmt.is_none().then_some("None."))?;
     print!("{}", out);
@@ -2391,37 +2454,40 @@ fn cmd_builder(cmd: BuilderCmd) -> Result<i32> {
             // Same selection as `builder prune --filter`, so `du` previews what
             // a prune with those filters would remove.
             let p = crate::build::CachePrune::from_filters(&filters::Filters::from_cli(&filter)?, 0)?;
-            let mut records: Vec<Value> = crate::build::cache_records().into_iter().filter(|r| p.matches(r)).collect();
-            records.sort_by(|a, b| b["Size"].as_u64().cmp(&a["Size"].as_u64()).then_with(|| a["ID"].as_str().cmp(&b["ID"].as_str())));
-            let total: u64 = records.iter().map(|r| r["Size"].as_u64().unwrap_or(0)).sum();
-            let when = |v: &Value| util::parse_rfc3339(v.as_str().unwrap_or_default()).map(util::ago).unwrap_or_default();
-            if verbose {
-                for r in &records {
-                    let rows = vec![
-                        vec!["ID:".to_string(), format::to_text(&r["ID"])],
-                        vec!["Created at:".into(), format::to_text(&r["CreatedAt"])],
-                        vec!["Mutable:".into(), "false".into()],
-                        vec!["Reclaimable:".into(), (!r["InUse"].as_bool().unwrap_or(false)).to_string()],
-                        vec!["Shared:".into(), r["Shared"].as_bool().unwrap_or(false).to_string()],
-                        vec!["Size:".into(), util::human_size_prec(r["Size"].as_u64().unwrap_or(0), 4)],
-                        vec!["Description:".into(), format::to_text(&r["Description"])],
-                        vec!["Usage count:".into(), format::to_text(&r["UsageCount"])],
-                        vec!["Last used:".into(), when(&r["LastUsedAt"])],
-                        vec!["Type:".into(), format::to_text(&r["Type"])],
-                    ];
-                    println!("{}", format::tabwrite(&rows));
-                }
-            } else {
-                let mut rows = vec![vec!["ID".to_string(), "RECLAIMABLE".into(), "SIZE".into(), "LAST ACCESSED".into()]];
-                for r in &records {
-                    rows.push(vec![format::to_text(&r["ID"]), (!r["InUse"].as_bool().unwrap_or(false)).to_string(), util::human_size_prec(r["Size"].as_u64().unwrap_or(0), 4), when(&r["LastUsedAt"])]);
-                }
-                print!("{}", format::tabwrite(&rows));
-            }
-            print!("{}", format::tabwrite(&[vec!["Reclaimable:".to_string(), util::human_size_prec(total, 4)], vec!["Total:".into(), util::human_size_prec(total, 4)]]));
-            Ok(0)
+            show_cache(crate::build::cache_records().into_iter().filter(|r| p.matches(r)).collect(), verbose)
         }
     }
+}
+
+fn show_cache(mut records: Vec<Value>, verbose: bool) -> Result<i32> {
+    records.sort_by(|a, b| b["Size"].as_u64().cmp(&a["Size"].as_u64()).then_with(|| a["ID"].as_str().cmp(&b["ID"].as_str())));
+    let total: u64 = records.iter().map(|r| r["Size"].as_u64().unwrap_or(0)).sum();
+    let when = |v: &Value| util::parse_rfc3339(v.as_str().unwrap_or_default()).map(util::ago).unwrap_or_default();
+    if verbose {
+        for r in &records {
+            let rows = vec![
+                vec!["ID:".to_string(), format::to_text(&r["ID"])],
+                vec!["Created at:".into(), format::to_text(&r["CreatedAt"])],
+                vec!["Mutable:".into(), "false".into()],
+                vec!["Reclaimable:".into(), (!r["InUse"].as_bool().unwrap_or(false)).to_string()],
+                vec!["Shared:".into(), r["Shared"].as_bool().unwrap_or(false).to_string()],
+                vec!["Size:".into(), util::human_size_prec(r["Size"].as_u64().unwrap_or(0), 4)],
+                vec!["Description:".into(), format::to_text(&r["Description"])],
+                vec!["Usage count:".into(), format::to_text(&r["UsageCount"])],
+                vec!["Last used:".into(), when(&r["LastUsedAt"])],
+                vec!["Type:".into(), format::to_text(&r["Type"])],
+            ];
+            println!("{}", format::tabwrite(&rows));
+        }
+    } else {
+        let mut rows = vec![vec!["ID".to_string(), "RECLAIMABLE".into(), "SIZE".into(), "LAST ACCESSED".into()]];
+        for r in &records {
+            rows.push(vec![format::to_text(&r["ID"]), (!r["InUse"].as_bool().unwrap_or(false)).to_string(), util::human_size_prec(r["Size"].as_u64().unwrap_or(0), 4), when(&r["LastUsedAt"])]);
+        }
+        print!("{}", format::tabwrite(&rows));
+    }
+    print!("{}", format::tabwrite(&[vec!["Reclaimable:".to_string(), util::human_size_prec(total, 4)], vec!["Total:".into(), util::human_size_prec(total, 4)]]));
+    Ok(0)
 }
 
 fn cmd_top(name: &str) -> Result<i32> {
@@ -2463,24 +2529,61 @@ fn cmd_top(name: &str) -> Result<i32> {
     Ok(0)
 }
 
+fn grant_privileges(name: &str, privileges: &Value) -> Result<bool> {
+    println!("Plugin \"{}\" is requesting the following privileges:", name);
+    for p in privileges.as_array().into_iter().flatten() {
+        let vals: Vec<&str> = p["Value"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).collect();
+        println!(" - {}: [{}]", p["Name"].as_str().unwrap_or_default(), vals.join(" "));
+    }
+    print!("Do you grant the above permissions? [y/N] ");
+    std::io::stdout().flush()?;
+    let mut ans = String::new();
+    std::io::stdin().read_line(&mut ans)?;
+    Ok(matches!(ans.trim(), "y" | "Y" | "yes"))
+}
+
+fn show_column(rows: &[Value], key: &str) -> Result<i32> {
+    for r in rows {
+        println!("{}", r[key].as_str().unwrap_or_default());
+    }
+    Ok(0)
+}
+
+fn show_plugins(rows: Vec<Value>, quiet: bool, fmt: Option<String>) -> Result<i32> {
+    if quiet {
+        return show_column(&rows, "ID");
+    }
+    let f = fmt.as_deref().unwrap_or("table {{.ID}}\t{{.Name}}\t{{.Description}}\t{{.Enabled}}");
+    print!("{}", format::list_output(f, &rows, &[("ID", "ID"), ("Name", "NAME"), ("Description", "DESCRIPTION"), ("Enabled", "ENABLED"), ("PluginReference", "PLUGIN REFERENCE")], fmt.is_none().then_some("No matching plugins. See fast-docker plugin ls --help."))?);
+    Ok(0)
+}
+
+fn show_networks(rows: Vec<Value>, quiet: bool, fmt: Option<String>) -> Result<i32> {
+    if quiet {
+        return show_column(&rows, "ID");
+    }
+    let f = fmt.as_deref().unwrap_or("table {{.ID}}\t{{.Name}}\t{{.Driver}}\t{{.Scope}}");
+    print!("{}", format::list_output(f, &rows, &[("ID", "NETWORK ID"), ("Name", "NAME"), ("Driver", "DRIVER"), ("Scope", "SCOPE"), ("IPv6", "IPV6"), ("Internal", "INTERNAL"), ("CreatedAt", "CREATED"), ("Labels", "LABELS")], fmt.is_none().then_some("No matching networks. Try fast-docker network ls without filters."))?);
+    Ok(0)
+}
+
+fn show_volumes(rows: Vec<Value>, quiet: bool, unfiltered: bool, fmt: Option<String>) -> Result<i32> {
+    if quiet {
+        return show_column(&rows, "Name");
+    }
+    let empty = if unfiltered { "No volumes. Try fast-docker volume create -h" } else { "No matches. Try fast-docker volume ls." };
+    let f = fmt.as_deref().unwrap_or("table {{.Driver}}\t{{.Name}}");
+    print!("{}", format::list_output(f, &rows, &format::VOLUME_HEADERS, fmt.is_none().then_some(empty))?);
+    Ok(0)
+}
+
 fn cmd_plugin(cmd: PluginCmd) -> Result<i32> {
     use crate::managed;
     match cmd {
         PluginCmd::Install { grant, alias, disable, remote, settings } => {
             let privs = managed::fetch_privileges(&remote)?;
-            if !privs.is_empty() && !grant {
-                println!("Plugin \"{}\" is requesting the following privileges:", remote);
-                for p in &privs {
-                    let vals: Vec<String> = p["Value"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
-                    println!(" - {}: [{}]", p["Name"].as_str().unwrap_or_default(), vals.join(" "));
-                }
-                print!("Do you grant the above permissions? [y/N] ");
-                std::io::stdout().flush()?;
-                let mut ans = String::new();
-                std::io::stdin().read_line(&mut ans)?;
-                if !matches!(ans.trim(), "y" | "Y" | "yes") {
-                    bail!("plugin privileges have not been granted");
-                }
+            if !privs.is_empty() && !grant && !grant_privileges(&remote, &json!(privs))? {
+                bail!("plugin privileges have not been granted");
             }
             let mut out = std::io::stdout();
             let p = managed::install(&remote, alias.as_deref(), &settings, &mut out)?;
@@ -2534,15 +2637,7 @@ fn cmd_plugin(cmd: PluginCmd) -> Result<i32> {
                     "PluginReference": p.reference,
                 }))
                 .collect();
-            if quiet {
-                for r in rows {
-                    println!("{}", r["ID"].as_str().unwrap_or_default());
-                }
-                return Ok(0);
-            }
-            let f = fmt.as_deref().unwrap_or("table {{.ID}}\t{{.Name}}\t{{.Description}}\t{{.Enabled}}");
-            print!("{}", format::list_output(f, &rows, &[("ID", "ID"), ("Name", "NAME"), ("Description", "DESCRIPTION"), ("Enabled", "ENABLED"), ("PluginReference", "PLUGIN REFERENCE")], fmt.is_none().then_some("No matching plugins. See fast-docker plugin ls --help."))?);
-            Ok(0)
+            show_plugins(rows, quiet, fmt)
         }
         PluginCmd::Inspect { format: fmt, names } => {
             let mut out = Vec::new();
@@ -2589,15 +2684,7 @@ fn cmd_network(cmd: NetworkCmd) -> Result<i32> {
                     "CreatedAt": util::rfc3339(n.created), "Labels": n.labels.iter().map(|(k, v)| format!("{}={}", k, v)).collect::<Vec<_>>().join(","),
                 }))
                 .collect();
-            if quiet {
-                for r in rows {
-                    println!("{}", r["ID"].as_str().unwrap_or_default());
-                }
-                return Ok(0);
-            }
-            let f = fmt.as_deref().unwrap_or("table {{.ID}}\t{{.Name}}\t{{.Driver}}\t{{.Scope}}");
-            print!("{}", format::list_output(f, &rows, &[("ID", "NETWORK ID"), ("Name", "NAME"), ("Driver", "DRIVER"), ("Scope", "SCOPE"), ("IPv6", "IPV6"), ("Internal", "INTERNAL"), ("CreatedAt", "CREATED"), ("Labels", "LABELS")], fmt.is_none().then_some("No matching networks. Try fast-docker network ls without filters."))?);
-            Ok(0)
+            show_networks(rows, quiet, fmt)
         }
         NetworkCmd::Rm { names, .. } => {
             let mut code = 0;
@@ -2658,21 +2745,13 @@ fn cmd_volume(cmd: VolumeCmd) -> Result<i32> {
             Ok(0)
         }
         VolumeCmd::Ls { quiet, format: fmt, filter } => {
-            let empty = if filter.is_empty() { "No volumes. Try fast-docker volume create -h" } else { "No matches. Try fast-docker volume ls." };
+            let unfiltered = filter.is_empty();
             let filter = filters::VolumeFilter::compile(filters::Filters::from_cli(&filter)?)?;
             let rows: Vec<Value> = ops::filtered_volumes(&filter)?
                 .into_iter()
                 .map(|v| format::volume_row(&v.name, &v.driver, &ops::volume_mountpoint(&v), "local", v.labels.iter().map(|(k, x)| (k.as_str(), x.as_str()))))
                 .collect();
-            if quiet {
-                for r in rows {
-                    println!("{}", r["Name"].as_str().unwrap_or_default());
-                }
-                return Ok(0);
-            }
-            let f = fmt.as_deref().unwrap_or("table {{.Driver}}\t{{.Name}}");
-            print!("{}", format::list_output(f, &rows, &format::VOLUME_HEADERS, fmt.is_none().then_some(empty))?);
-            Ok(0)
+            show_volumes(rows, quiet, unfiltered, fmt)
         }
         VolumeCmd::Rm { force, names } => {
             let mut code = 0;
@@ -2771,6 +2850,36 @@ fn cmd_system(cmd: SystemCmd) -> Result<i32> {
     }
 }
 
+fn show_search<'a>(found: impl Iterator<Item = &'a Value>, no_trunc: bool, fmt: Option<String>) -> Result<i32> {
+    let rows: Vec<Value> = found
+        .map(|r| {
+            let desc = r["description"].as_str().unwrap_or_default().replace('\n', " ");
+            let desc = if no_trunc || desc.chars().count() <= 45 { desc } else { format!("{}…", desc.chars().take(44).collect::<String>()) };
+            json!({"Name": r["name"], "Description": desc, "StarCount": r["star_count"], "IsOfficial": if r["is_official"] == true { "[OK]" } else { "" }, "IsAutomated": if r["is_automated"] == true { "[OK]" } else { "" }})
+        })
+        .collect();
+    let f = fmt.as_deref().unwrap_or("table {{.Name}}\t{{.Description}}\t{{.StarCount}}\t{{.IsOfficial}}");
+    print!("{}", format::list_output(f, &rows, &[("Name", "NAME"), ("Description", "DESCRIPTION"), ("StarCount", "STARS"), ("IsOfficial", "OFFICIAL"), ("IsAutomated", "AUTOMATED")], fmt.is_none().then_some("No matches. Try another search term."))?);
+    Ok(0)
+}
+
+fn event_printer(fmt: Option<&str>) -> Result<impl FnMut(&Value) -> bool> {
+    let tpl = match fmt {
+        Some("json") | Some("{{json .}}") | None => None,
+        Some(t) => Some(format::Template::new(t)?),
+    };
+    let as_json = fmt.is_some() && tpl.is_none();
+    let mut out = std::io::stdout();
+    Ok(move |ev: &Value| {
+        let line = match (&tpl, as_json) {
+            (Some(t), _) => t.render(ev).unwrap_or_default(),
+            (None, true) => ev.to_string(),
+            (None, false) => crate::events::human(ev),
+        };
+        writeln!(out, "{}", line).and_then(|_| out.flush()).is_ok()
+    })
+}
+
 fn dispatch(cmd: Cmd) -> Result<i32> {
     match cmd {
         Cmd::Run(a) => cmd_run(a, true),
@@ -2822,17 +2931,7 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
         Cmd::Inspect { format, kind, names, size } => cmd_inspect(names, format, kind, size),
         Cmd::Search { limit, filter, no_trunc, format: fmt, term } => {
             let filters = filters::Filters::from_cli(&filter)?;
-            let rows: Vec<Value> = crate::registry::search_filtered(&term, limit, &filters)?
-                .iter()
-                .map(|r| {
-                    let desc = r["description"].as_str().unwrap_or_default().replace('\n', " ");
-                    let desc = if no_trunc || desc.chars().count() <= 45 { desc } else { format!("{}…", desc.chars().take(44).collect::<String>()) };
-                    json!({"Name": r["name"], "Description": desc, "StarCount": r["star_count"], "IsOfficial": if r["is_official"] == true { "[OK]" } else { "" }, "IsAutomated": if r["is_automated"] == true { "[OK]" } else { "" }})
-                })
-                .collect();
-            let f = fmt.as_deref().unwrap_or("table {{.Name}}\t{{.Description}}\t{{.StarCount}}\t{{.IsOfficial}}");
-            print!("{}", format::list_output(f, &rows, &[("Name", "NAME"), ("Description", "DESCRIPTION"), ("StarCount", "STARS"), ("IsOfficial", "OFFICIAL"), ("IsAutomated", "AUTOMATED")], fmt.is_none().then_some("No matches. Try another search term."))?);
-            Ok(0)
+            show_search(crate::registry::search_filtered(&term, limit, &filters)?.iter(), no_trunc, fmt)
         }
         Cmd::Pull { quiet, platform, image: name, .. } => {
             let mut out = std::io::stdout();
@@ -2958,21 +3057,8 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
             let since = since.as_deref().and_then(crate::events::parse_time);
             let until = until.as_deref().and_then(crate::events::parse_time);
             let f = crate::events::Filter::new(filters::Filters::from_cli(&filter)?)?;
-            let tpl = match format.as_deref() {
-                Some("json") | Some("{{json .}}") => None,
-                Some(t) => Some(format::Template::new(t)?),
-                None => None,
-            };
-            let as_json = format.is_some() && tpl.is_none();
-            let mut out = std::io::stdout();
-            crate::events::read(since, until, until.is_none() || until.map(|u| u > util::now_nanos()).unwrap_or(false), &f, |ev| {
-                let line = match (&tpl, as_json) {
-                    (Some(t), _) => t.render(ev).unwrap_or_default(),
-                    (None, true) => ev.to_string(),
-                    (None, false) => crate::events::human(ev),
-                };
-                writeln!(out, "{}", line).and_then(|_| out.flush()).is_ok()
-            });
+            let print = event_printer(format.as_deref())?;
+            crate::events::read(since, until, until.is_none() || until.map(|u| u > util::now_nanos()).unwrap_or(false), &f, print);
             Ok(0)
         }
         Cmd::Checkpoint(ck) => match ck {

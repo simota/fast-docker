@@ -208,6 +208,10 @@ pub fn parse_triggers(name: &str, svc: &Value, resolve: &dyn Fn(&str) -> PathBuf
 }
 
 impl Trigger {
+    pub fn selects_files(&self) -> bool {
+        self.include.is_some()
+    }
+
     /// Whether a change to `p` concerns this rule: `p` is the watched path or
     /// below it, and neither it nor a directory on the way is ignored.
     pub fn matches(&self, p: &Path) -> bool {

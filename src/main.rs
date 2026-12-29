@@ -32,6 +32,10 @@ mod events;
 #[cfg(target_os = "linux")]
 mod exec;
 #[cfg(target_os = "linux")]
+mod engine;
+#[cfg(target_os = "linux")]
+mod engine_swarm;
+#[cfg(target_os = "linux")]
 mod errdefs;
 #[cfg(target_os = "linux")]
 mod filters;
@@ -76,6 +80,8 @@ mod reference;
 #[cfg(target_os = "linux")]
 mod registry;
 #[cfg(target_os = "linux")]
+mod remote;
+#[cfg(target_os = "linux")]
 mod rootless;
 #[cfg(target_os = "linux")]
 mod runtime;
@@ -94,8 +100,6 @@ mod swarm_cli;
 #[cfg(target_os = "linux")]
 mod swarm_rpc;
 #[cfg(target_os = "linux")]
-mod template;
-#[cfg(target_os = "linux")]
 mod term;
 #[cfg(target_os = "linux")]
 mod transfer;
@@ -110,6 +114,8 @@ mod machine;
 mod menubar;
 #[cfg(target_os = "linux")]
 mod vmguest;
+mod context;
+mod template;
 mod tty;
 mod vmproto;
 

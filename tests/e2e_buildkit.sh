@@ -1,5 +1,5 @@
 #!/bin/bash
-F=${FAST_DOCKER:-target/release/fast-docker}
+F="env -u DOCKER_HOST ${FAST_DOCKER:-target/release/fast-docker}"
 SOCK=/run/fast-docker-bk.sock
 export DOCKER_HOST=unix://$SOCK
 export DOCKER_BUILDKIT=1

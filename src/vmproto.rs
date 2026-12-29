@@ -1,3 +1,4 @@
+use crate::context::Endpoint;
 use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};
 
@@ -6,6 +7,7 @@ pub const API_PORT: u32 = 1025;
 pub const FORWARD_PORT: u32 = 1026;
 
 pub const POWEROFF: &str = "__vmpoweroff";
+pub const ENDPOINT_COMMAND: &str = "__endpoint";
 
 #[derive(Serialize, Deserialize, Debug, Default)]
 pub struct ExecRequest {
@@ -15,6 +17,16 @@ pub struct ExecRequest {
     pub env: Vec<String>,
     pub rows: u16,
     pub cols: u16,
+    #[serde(default)]
+    pub endpoint: Option<Endpoint>,
+    #[serde(default)]
+    pub tunnel: Option<Tunnel>,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+pub struct Tunnel {
+    pub key: String,
+    pub error: Option<String>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -26,6 +38,7 @@ pub enum Frame {
     Resize(u16, u16),
     Signal(i32),
     Exit(i32),
+    Dial(String),
 }
 
 const STDIN: u8 = 0;
@@ -35,6 +48,7 @@ const STDERR: u8 = 3;
 const RESIZE: u8 = 4;
 const SIGNAL: u8 = 5;
 const EXIT: u8 = 6;
+const DIAL: u8 = 7;
 
 pub fn write_frame(w: &mut impl Write, f: &Frame) -> io::Result<()> {
     let (kind, body): (u8, Vec<u8>) = match f {
@@ -45,6 +59,7 @@ pub fn write_frame(w: &mut impl Write, f: &Frame) -> io::Result<()> {
         Frame::Resize(r, c) => (RESIZE, [r.to_be_bytes(), c.to_be_bytes()].concat()),
         Frame::Signal(s) => (SIGNAL, s.to_be_bytes().to_vec()),
         Frame::Exit(c) => (EXIT, c.to_be_bytes().to_vec()),
+        Frame::Dial(key) => (DIAL, key.clone().into_bytes()),
     };
     let mut buf = Vec::with_capacity(5 + body.len());
     buf.push(kind);
@@ -74,6 +89,7 @@ pub fn read_frame(r: &mut impl Read) -> io::Result<Option<Frame>> {
         RESIZE if len == 4 => Frame::Resize(u16::from_be_bytes([body[0], body[1]]), u16::from_be_bytes([body[2], body[3]])),
         SIGNAL => Frame::Signal(int(&body)?),
         EXIT => Frame::Exit(int(&body)?),
+        DIAL => Frame::Dial(String::from_utf8(body).map_err(|_| short())?),
         _ => return Err(short()),
     }))
 }

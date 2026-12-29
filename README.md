@@ -27,6 +27,8 @@ Daemonless, Docker-compatible container engine.
 - Compose does not simulate changes. Commands with `compose --dry-run` exit with an error before execution. Use `fast-docker compose config` to inspect the project configuration.
 - Compose: `fast-docker compose --help`
 - Compose watch (`develop.watch`: `sync`, `sync+restart`, `sync+exec`, `restart`, `rebuild`): `fast-docker compose watch [--no-up] [--prune=false] [--quiet] [SERVICE...]` or `fast-docker compose up --watch`; rules, failure behavior and limits in [docs/compose-watch.md](docs/compose-watch.md)
+- Engine selection, in the docker CLI's order: `-H HOST` or `--context NAME` (before the command), `DOCKER_HOST`, `DOCKER_CONTEXT`, `currentContext` in `config.json`, then fast-docker's own engine; `unix://` and `tcp://` (TLS from the context, or `DOCKER_TLS_VERIFY` and `DOCKER_CERT_PATH`)
+- Contexts, stored as the docker CLI stores them: `fast-docker context ls|show|inspect|use|create|update|rm`; `fast-docker context use default` returns to fast-docker's own engine
 - Snapshots and volumes of a compose project: `fast-docker compose commit [-a AUTHOR] [-m MSG] [-c INSTR]... [-p=false] [--index N] SERVICE [REPO[:TAG]]` and `fast-docker compose volumes [-q] [--format table|json|TEMPLATE] [SERVICE...]`; `commit`, `compose commit` and `POST /commit` share `transfer::commit`
 - Disk usage and build cache: `fast-docker system df [-v] [--format json|TEMPLATE]` (same figures as `GET /system/df`); `fast-docker builder du [--verbose]`, `fast-docker builder prune [--filter ...] [--keep-storage SIZE]` (selection in `build::select_cache`, shared with `POST /build/prune`, BuildKit `Prune` and `system prune`)
 
@@ -41,6 +43,7 @@ Daemonless, Docker-compatible container engine.
   - Mutation checks: `tests/mutants_lookup.sh`, `tests/mutants_live.sh`
   - As root against a real binary: `tests/compat/lookup_stress.py`, `tests/compat/live_stress.py`, `tests/compat/dns_freshness.sh`, `python3 tests/compat/store_consistency.py --binary target/release/fast-docker --output store-consistency.json`
 - CLI help parity between two binaries: `tests/compat/cli_help_diff.py OLD NEW`
+- Commands on another engine, against the docker CLI (needs a context for a real Docker Engine; it creates and removes objects there and initializes a swarm): `REF=docker FAST_DOCKER=target/release/fast-docker tests/compat/remote_engine.sh CONTEXT [CASE...]`
 - Compose watch unit tests: `cargo test watch::`
 - macOS E2E: `tests/e2e_macos.sh`
 - E2E suites (inside `scripts/dev.sh bash`):
@@ -62,6 +65,10 @@ Entry and interfaces
 - `src/main.rs` — module list and entry point
 - `src/cli.rs` — docker-compatible CLI
 - `src/api.rs` — Docker Engine API server
+- `src/context.rs` — engine selection, the context store and `context` commands, on Linux and macOS
+- `src/engine.rs` — connection to the selected engine (in-process, `unix://`, `tcp://`, TLS) and the Engine API client
+- `src/cli/remote.rs`, `src/remote.rs` — CLI commands on another engine; streams, copies, builds and stats shared with compose
+- `src/engine_swarm.rs` — swarm calls on fast-docker's own store or on another engine
 - `src/errdefs.rs` — typed errors: invalid parameters, ordinary container lookup failures and store read failures; the API preserves read failures as 500 responses
 - `src/filters.rs` — list and prune filters (`--filter k=v` and `?filters=`): accepted keys, value validation and matching for containers, images, networks, volumes and prunes, shared by the CLI and the API
 - `src/events.rs` — event log for `events` / `GET /events`
@@ -113,7 +120,7 @@ Swarm
 
 macOS
 
-- `src/machine.rs` — macOS: Virtualization.framework VM host, command and API forwarding over vsock, port forwarding
+- `src/machine.rs` — macOS: Virtualization.framework VM host, command and API forwarding over vsock, connections to other engines, port forwarding
 - `src/menubar.rs` — macOS menu bar icon: VM state and running container count, drawn by a child of the VM host process
 - `src/vmguest.rs`, `src/vmproto.rs` — VM guest init and vsock agent; frame protocol shared with the host
 - `scripts/vm-assets.sh` — VM kernel and initramfs (Alpine `linux-virt`, minirootfs, guest `fast-docker`)

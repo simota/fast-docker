@@ -1,6 +1,7 @@
+use crate::context::{self, Address, Client, Endpoint, Remote};
 use crate::menubar::{self, MenuBar, Status};
 use crate::tty::{is_tty, RawMode};
-use crate::vmproto::{self, ExecRequest, Frame};
+use crate::vmproto::{self, ExecRequest, Frame, Tunnel};
 use anyhow::{anyhow, bail, Context, Result};
 use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchRetained};
@@ -61,8 +62,12 @@ pub fn main() -> i32 {
         Some("__vmhost") => vmhost_main(&args[2..]),
         Some(menubar::COMMAND) => menubar::main(),
         Some("machine") => machine_cmd(&args[2..]),
-        _ => forward(&args[1..]),
+        _ => return run(&args[1..]),
     };
+    finish(result)
+}
+
+fn finish(result: Result<i32>) -> i32 {
     match result {
         Ok(code) => code,
         Err(e) => {
@@ -341,17 +346,55 @@ fn winsize() -> (u16, u16) {
     (ws.ws_row, ws.ws_col)
 }
 
-fn forward(args: &[String]) -> Result<i32> {
-    let paths = Paths::new()?;
-    if !running(&paths) {
+fn run(args: &[String]) -> i32 {
+    let paths = match Paths::new() {
+        Ok(p) => p,
+        Err(e) => return finish(Err(e)),
+    };
+    let client = Client::from_env(paths.docker_sock.clone());
+    let selected = context::take_selection(args).and_then(|(selection, rest)| {
+        if rest.first().is_some_and(|a| a == "context") {
+            return Ok(Err(client.command(&selection, &rest[1..])?));
+        }
+        let endpoint = if context::needs_engine(&rest) { client.resolve(&selection)? } else { Endpoint { context: client.current(&selection)?, remote: None } };
+        Ok(Ok((endpoint, rest)))
+    });
+    match selected {
+        Ok(Ok((endpoint, rest))) => finish(forward(&paths, endpoint, rest)),
+        Ok(Err(code)) => code,
+        Err(e) => {
+            eprintln!("{e:#}");
+            context::exit_code(&e)
+        }
+    }
+}
+
+fn tunnel(run_sock: &Path, address: &Address, key: String) -> Result<()> {
+    let engine = context::dial(address);
+    let error = engine.as_ref().err().map(|e| context::dial_error(address, e));
+    let mut guest = UnixStream::connect(run_sock).with_context(|| format!("connect {}", run_sock.display()))?;
+    let req = ExecRequest { tunnel: Some(Tunnel { key, error }), ..Default::default() };
+    writeln!(guest, "{}", serde_json::to_string(&req)?)?;
+    if let Ok(engine) = engine {
+        splice(guest, engine)?;
+    }
+    Ok(())
+}
+
+fn forward(paths: &Paths, endpoint: Endpoint, mut args: Vec<String>) -> Result<i32> {
+    if !running(paths) {
         let (cpus, memory) = start_flags(&[])?;
-        start(&paths, cpus, memory)?;
+        start(paths, cpus, memory)?;
+    }
+    let address = endpoint.remote.as_ref().map(|r: &Remote| r.address.clone());
+    if address.is_some() {
+        args.insert(0, vmproto::ENDPOINT_COMMAND.into());
     }
     let tty = is_tty(0) && is_tty(1);
     let (rows, cols) = if tty { winsize() } else { (0, 0) };
     let env = std::env::vars().filter(|(k, _)| !HIDDEN_ENV.contains(&k.as_str())).map(|(k, v)| format!("{}={}", k, v)).collect();
     let cwd = std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_default();
-    let req = ExecRequest { args: args.to_vec(), tty, cwd, env, rows, cols };
+    let req = ExecRequest { args, tty, cwd, env, rows, cols, endpoint: Some(endpoint), tunnel: None };
     let mut conn = UnixStream::connect(&paths.run_sock).with_context(|| format!("connect {}", paths.run_sock.display()))?;
     writeln!(conn, "{}", serde_json::to_string(&req)?)?;
     let sender = Arc::new(Mutex::new(conn.try_clone()?));
@@ -415,6 +458,15 @@ fn forward(args: &[String]) -> Result<i32> {
             Some(Frame::Exit(c)) => {
                 let _ = io::copy(&mut conn, &mut io::sink());
                 break c;
+            }
+            Some(Frame::Dial(key)) => {
+                let Some(address) = address.clone() else { continue };
+                let run_sock = paths.run_sock.clone();
+                std::thread::spawn(move || {
+                    if let Err(e) = tunnel(&run_sock, &address, key) {
+                        eprintln!("connect to {address}: {e:#}");
+                    }
+                });
             }
             Some(_) => {}
             None => break 255,

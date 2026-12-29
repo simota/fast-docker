@@ -150,14 +150,14 @@ fn unescape_mountinfo(s: &str) -> String {
 /// error. Either way the entry never disagrees with its header, which would
 /// shift every later entry and corrupt the rest of the archive (the tar
 /// builder copies whatever the reader returns).
-struct SizedReader<R: Read> {
+pub struct SizedReader<R: Read> {
     inner: io::Take<R>,
     left: u64,
     path: PathBuf,
 }
 
 impl<R: Read> SizedReader<R> {
-    fn new(inner: R, len: u64, path: &Path) -> Self {
+    pub fn new(inner: R, len: u64, path: &Path) -> Self {
         SizedReader { inner: inner.take(len), left: len, path: path.to_path_buf() }
     }
 }
@@ -451,6 +451,9 @@ pub fn cp_with(src: &str, dst: &str, follow: bool) -> Result<()> {
 /// [`cp_with`] where a `-` source reads the tar stream from `input` (a file)
 /// instead of stdin, so one archive can be copied into several containers.
 pub fn cp_with_input(src: &str, dst: &str, follow: bool, input: Option<&Path>) -> Result<()> {
+    if crate::engine::remote().is_some() {
+        return cp_remote(src, dst, follow, false, input);
+    }
     match (split_container_path(src), split_container_path(dst)) {
         (Some((cname, cpath_s)), None) => {
             let c = container::find(cname)?;
@@ -501,6 +504,14 @@ pub fn cp_with_input(src: &str, dst: &str, follow: bool, input: Option<&Path>) -
                 }
             })
         }
+        _ => bail!("copying between containers is not supported"),
+    }
+}
+
+pub fn cp_remote(src: &str, dst: &str, follow: bool, archive: bool, input: Option<&Path>) -> Result<()> {
+    match (split_container_path(src), split_container_path(dst)) {
+        (Some((name, path)), None) => crate::remote::copy_from(name, path, dst, follow),
+        (None, Some((name, path))) => crate::remote::copy_to(src, name, path, follow, archive, input),
         _ => bail!("copying between containers is not supported"),
     }
 }
@@ -645,6 +656,9 @@ pub fn commit(name: &str, repo: Option<&str>, author: Option<String>, message: O
 }
 
 pub fn export(name: &str, output: Option<&str>) -> Result<()> {
+    if crate::engine::remote().is_some() {
+        return crate::remote::export(name, output);
+    }
     let c = container::find(name)?;
     if output.is_none() && crate::tty::is_tty(1) {
         bail!("cowardly refusing to save to a terminal. Use the -o flag or redirect");
@@ -732,6 +746,10 @@ pub fn history(name: &str, no_trunc: bool, quiet: bool, fmt: Option<String>) -> 
             "Comment": h.comment.clone().unwrap_or_default(),
         }));
     }
+    show_history(rows, quiet, fmt)
+}
+
+pub fn show_history(rows: Vec<Value>, quiet: bool, fmt: Option<String>) -> Result<()> {
     if quiet {
         for r in &rows {
             println!("{}", r["ID"].as_str().unwrap_or_default());
@@ -1149,6 +1167,9 @@ pub fn push(name: &str, quiet: bool) -> Result<()> {
 }
 
 pub fn push_to(name: &str, quiet: bool, out: &mut dyn Write) -> Result<()> {
+    if crate::engine::remote().is_some() {
+        return crate::remote::push(name, quiet, out);
+    }
     let r = Reference::parse(name)?;
     let id = image::resolve(name)?.ok_or_else(|| anyhow!("An image does not exist locally with the tag: {}", r.familiar_name()))?;
     if !quiet {

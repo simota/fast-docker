@@ -1,5 +1,6 @@
 use crate::container::{self, Container};
-use crate::{api, exec, format, logs, tty, util};
+use crate::engine::{self, enc, not_found, Api, ApiError};
+use crate::{exec, format, logs, tty, util};
 use anyhow::{anyhow, bail, Context, Result};
 use clap::{Args, Subcommand};
 use serde_json::{json, Map, Value};
@@ -512,145 +513,6 @@ enum ComposeCmd {
         detach_keys: Option<String>,
         service: String,
     },
-}
-
-struct Api;
-
-struct Response {
-    status: u16,
-    body: Box<dyn BufRead + Send>,
-}
-
-struct Chunked<R: BufRead> {
-    inner: R,
-    left: usize,
-    done: bool,
-}
-
-impl<R: BufRead> Read for Chunked<R> {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        if self.done {
-            return Ok(0);
-        }
-        if self.left == 0 {
-            let mut line = String::new();
-            self.inner.read_line(&mut line)?;
-            if line.trim().is_empty() {
-                line.clear();
-                self.inner.read_line(&mut line)?;
-            }
-            self.left = usize::from_str_radix(line.trim(), 16).unwrap_or(0);
-            if self.left == 0 {
-                self.done = true;
-                return Ok(0);
-            }
-        }
-        let want = buf.len().min(self.left);
-        let n = self.inner.read(&mut buf[..want])?;
-        self.left -= n;
-        Ok(n)
-    }
-}
-
-impl Api {
-    fn send(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Response> {
-        let payload = body.map(|b| b.to_string());
-        self.send_bytes(method, path, payload.as_ref().map(|p| ("application/json", p.as_bytes())))
-    }
-
-    fn send_bytes(&self, method: &str, path: &str, body: Option<(&str, &[u8])>) -> Result<Response> {
-        let mut s = api::connect_in_process()?;
-        let mut head = format!("{} {} HTTP/1.1\r\nHost: compose\r\nConnection: close\r\n", method, path);
-        if let Some((kind, payload)) = body {
-            head.push_str(&format!("Content-Type: {}\r\nContent-Length: {}\r\n", kind, payload.len()));
-        }
-        head.push_str("\r\n");
-        s.write_all(head.as_bytes())?;
-        s.write_all(body.map(|b| b.1).unwrap_or_default())?;
-        let mut r = BufReader::new(s);
-        let mut status = String::new();
-        r.read_line(&mut status)?;
-        let code: u16 = status.split_whitespace().nth(1).and_then(|c| c.parse().ok()).ok_or_else(|| anyhow!("bad API response: {:?}", status))?;
-        let (mut chunked, mut length) = (false, None);
-        loop {
-            let mut line = String::new();
-            if r.read_line(&mut line)? == 0 || line == "\r\n" {
-                break;
-            }
-            if let Some((k, v)) = line.split_once(':') {
-                if k.eq_ignore_ascii_case("transfer-encoding") && v.to_ascii_lowercase().contains("chunked") {
-                    chunked = true;
-                } else if k.eq_ignore_ascii_case("content-length") {
-                    length = v.trim().parse::<u64>().ok();
-                }
-            }
-        }
-        let body: Box<dyn BufRead + Send> = if chunked {
-            Box::new(BufReader::new(Chunked { inner: r, left: 0, done: false }))
-        } else if let Some(n) = length {
-            Box::new(BufReader::new(r.take(n)))
-        } else {
-            Box::new(r)
-        };
-        Ok(Response { status: code, body })
-    }
-
-    fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value> {
-        Self::decode(self.send(method, path, body)?)
-    }
-
-    fn put_archive(&self, path: &str, tar: &[u8]) -> Result<Value> {
-        Self::decode(self.send_bytes("PUT", path, Some(("application/x-tar", tar)))?)
-    }
-
-    fn decode(mut resp: Response) -> Result<Value> {
-        let mut text = String::new();
-        resp.body.read_to_string(&mut text)?;
-        let v: Value = if text.trim().is_empty() { Value::Null } else { serde_json::from_str(&text).unwrap_or(Value::String(text.clone())) };
-        if resp.status >= 400 {
-            let msg = v["message"].as_str().map(String::from).unwrap_or_else(|| text.trim().to_string());
-            return Err(ApiError { status: resp.status, message: msg }.into());
-        }
-        Ok(v)
-    }
-
-    fn get(&self, path: &str) -> Result<Value> {
-        self.call("GET", path, None)
-    }
-
-    fn post(&self, path: &str, body: Option<&Value>) -> Result<Value> {
-        self.call("POST", path, body)
-    }
-}
-
-#[derive(Debug)]
-struct ApiError {
-    status: u16,
-    message: String,
-}
-
-impl std::fmt::Display for ApiError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.message)
-    }
-}
-
-impl std::error::Error for ApiError {}
-
-fn not_found(e: &anyhow::Error) -> bool {
-    e.downcast_ref::<ApiError>().map(|a| a.status == 404).unwrap_or(false)
-}
-
-fn enc(s: &str) -> String {
-    let mut out = String::new();
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{:02X}", b));
-        }
-    }
-    out
 }
 
 fn label_filter(labels: &[String]) -> String {
@@ -1660,7 +1522,9 @@ impl Compose {
         if let Some(pl) = self.p.services()[service]["platform"].as_str() {
             path.push_str(&format!("&platform={}", enc(pl)));
         }
-        let mut resp = self.api.send("POST", &path, None)?;
+        let auth = if engine::remote().is_some() { vec![engine::registry_auth(image)?] } else { Vec::new() };
+        let auth: Vec<(&str, &str)> = auth.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let mut resp = self.api.send_with("POST", &path, &auth, None)?;
         let mut text = String::new();
         resp.body.read_to_string(&mut text)?;
         for line in text.lines() {
@@ -1678,6 +1542,16 @@ impl Compose {
             self.progress("", service, "Pulled");
         }
         Ok(())
+    }
+
+    fn run_build(&self, opts: &crate::build::BuildOpts, quiet: bool) -> Result<()> {
+        if engine::remote().is_some() {
+            let mut shown = Vec::new();
+            let out: &mut dyn Write = if quiet { &mut shown } else { &mut std::io::stderr() };
+            return crate::remote::build(opts, out).map(drop);
+        }
+        let sink: Box<dyn Write> = if quiet { Box::new(std::io::sink()) } else { Box::new(std::io::stderr()) };
+        crate::build::build_with_output(opts, sink).map(drop)
     }
 
     fn build(&self, service: &str, no_cache: bool, pull: bool, quiet: bool, extra_args: &[String]) -> Result<()> {
@@ -1714,8 +1588,7 @@ impl Compose {
         if !quiet {
             self.progress("Service", service, "Building");
         }
-        let sink: Box<dyn Write> = if quiet { Box::new(std::io::sink()) } else { Box::new(std::io::stderr()) };
-        crate::build::build_with_output(&opts, sink).map_err(|e| anyhow!("failed to solve: {:#}", e))?;
+        self.run_build(&opts, quiet).map_err(|e| anyhow!("failed to solve: {:#}", e))?;
         if !quiet {
             self.progress("Service", service, "Built");
         }
@@ -2359,7 +2232,7 @@ fn short_name(project: &str, name: &str) -> String {
     name.strip_prefix(&format!("{}-", project)).unwrap_or(name).to_string()
 }
 
-fn ports_text(summary: &Value) -> String {
+pub fn ports_text(summary: &Value) -> String {
     let mut parts: Vec<String> = Vec::new();
     for p in summary["Ports"].as_array().into_iter().flatten() {
         let proto = p["Type"].as_str().unwrap_or("tcp");
@@ -2480,21 +2353,47 @@ fn logs_opts(follow: bool, tail: Option<&str>, timestamps: bool, since: Option<&
     }
 }
 
-fn stream_logs(c: &Container, prefix: String, opts: &logs::ReadOpts, lock: Arc<Mutex<()>>) -> Result<()> {
-    let id = c.id.clone();
+fn read_logs(id: &str, opts: &logs::ReadOpts, mut sink: impl FnMut(&str, &[u8]) -> bool) -> Result<()> {
+    if engine::remote().is_none() {
+        let c = Container::load(id)?;
+        return logs::read(&c.log_path(), opts, || Container::load(id).map(|c| c.running() || c.state.status == "restarting").unwrap_or(false), |e, data| sink(&e.stream, data));
+    }
+    let tail = opts.tail.map(|n| n.to_string());
+    let (body, tty) = crate::remote::logs(id, &crate::remote::LogQuery { follow: opts.follow, tail: tail.as_deref(), timestamps: opts.timestamps, details: opts.details, since: opts.since, until: opts.until })?;
+    if tty {
+        let mut body = body;
+        let mut buf = [0u8; 8192];
+        loop {
+            match body.read(&mut buf)? {
+                n if n > 0 && sink("stdout", &buf[..n]) => {}
+                _ => return Ok(()),
+            }
+        }
+    }
+    let stopped = std::cell::Cell::new(false);
+    let result = engine::demux(body, |stream, data| {
+        if sink(if stream == 2 { "stderr" } else { "stdout" }, data) {
+            return Ok(());
+        }
+        stopped.set(true);
+        Err(std::io::ErrorKind::Interrupted.into())
+    });
+    if stopped.get() { Ok(()) } else { Ok(result?) }
+}
+
+fn stream_logs(id: &str, prefix: String, opts: &logs::ReadOpts, lock: Arc<Mutex<()>>) -> Result<()> {
     let mut pending: Vec<u8> = Vec::new();
-    logs::read(
-        &c.log_path(),
+    read_logs(
+        id,
         opts,
-        || Container::load(&id).map(|c| c.running() || c.state.status == "restarting").unwrap_or(false),
-        |e, data| {
+        |stream, data| {
             pending.extend_from_slice(data);
             while let Some(i) = pending.iter().position(|b| *b == b'\n') {
                 let line: Vec<u8> = pending.drain(..=i).collect();
                 let _g = lock.lock().unwrap();
                 let mut buf = prefix.as_bytes().to_vec();
                 buf.extend_from_slice(&line);
-                let r = if e.stream == "stderr" { std::io::stderr().write_all(&buf) } else { std::io::stdout().write_all(&buf).and_then(|_| std::io::stdout().flush()) };
+                let r = if stream == "stderr" { std::io::stderr().write_all(&buf) } else { std::io::stdout().write_all(&buf).and_then(|_| std::io::stdout().flush()) };
                 if r.is_err() {
                     return false;
                 }
@@ -2580,7 +2479,7 @@ impl Compose {
         let exits: Arc<Mutex<Vec<(String, String, i64)>>> = Arc::new(Mutex::new(Vec::new()));
         let (tx, rx) = std::sync::mpsc::channel::<std::result::Result<(String, String, i64), String>>();
         for c in &ctrs {
-            let ct = Container::load(&c.id)?;
+            let id = c.id.clone();
             let short = short_name(&self.p.name, &c.name);
             let prefix = if no_prefix { String::new() } else { format!("{:<w$} | ", short, w = width + 1) };
             let lock = lock.clone();
@@ -2588,8 +2487,8 @@ impl Compose {
             let svc = c.service.clone();
             std::thread::spawn(move || {
                 let opts = logs_opts(true, None, false, None, None);
-                let _ = stream_logs(&ct, prefix, &opts, lock);
-                let result = ops_wait(&ct).map(|code| (short, svc, code)).map_err(|e| format!("{:#}", e));
+                let _ = stream_logs(&id, prefix, &opts, lock);
+                let result = exit_of(&id).map(|code| (short, svc, code)).map_err(|e| format!("{:#}", e));
                 let _ = tx.send(result);
             });
         }
@@ -2698,14 +2597,14 @@ impl Compose {
         let width = self.attach_width(&ctrs);
         let lock = Arc::new(Mutex::new(()));
         let attach = |c: &Ctr| -> Result<()> {
-            let ct = Container::load(&c.id)?;
+            let id = c.id.clone();
             let short = short_name(&self.p.name, &c.name);
             let prefix = if no_prefix { String::new() } else { format!("{:<w$} | ", short, w = width.max(short.len()) + 1) };
             let lock = lock.clone();
             std::thread::spawn(move || {
                 let opts = logs_opts(true, None, false, None, None);
-                let _ = stream_logs(&ct, prefix, &opts, lock.clone());
-                if let Ok(code) = ops_wait(&ct) {
+                let _ = stream_logs(&id, prefix, &opts, lock.clone());
+                if let Ok(code) = exit_of(&id) {
                     let _g = lock.lock().unwrap();
                     println!("{} exited with code {}", short, code);
                 }
@@ -2798,14 +2697,14 @@ impl WatchSession<'_> {
                 }
             };
             for ct in ctrs {
-                let res = self.with_root(&ct, |root| {
+                let res = if engine::remote().is_some() { crate::remote::sync(&ct.id, t, &t.path) } else { self.with_root(&ct, |root| {
                     let diffs = t.initial_differences(root)?;
                     let mut n = 0;
                     for p in &diffs {
                         n += t.sync_into(root, p)?;
                     }
                     Ok(n)
-                });
+                }) };
                 match res {
                     Ok(0) => {}
                     Ok(n) => self.say(&format!("Initial sync: {} file(s) of {} to service {:?} ({})", n, self.triggers[i].path.display(), t.service, ct.name)),
@@ -2865,17 +2764,18 @@ impl WatchSession<'_> {
         if count > 0 {
             self.say(&format!("Syncing service {:?} after {} changes were detected", svc, count));
             for ct in &ctrs {
-                let res = self.with_root(ct, |root| {
+                let each = |sync: &dyn Fn(&crate::watch::Trigger, &Path) -> Result<usize>| {
                     let mut errs = Vec::new();
                     for i in &sync_idx {
                         for p in &routed[i] {
-                            if let Err(e) = self.triggers[*i].sync_into(root, p) {
+                            if let Err(e) = sync(&self.triggers[*i], p) {
                                 errs.push((*i, p.clone(), e));
                             }
                         }
                     }
                     Ok(errs)
-                });
+                };
+                let res = if engine::remote().is_some() { each(&|t, p| crate::remote::sync(&ct.id, t, p)) } else { self.with_root(ct, |root| each(&|t, p| t.sync_into(root, p))) };
                 match res {
                     Ok(errs) => {
                         for (i, p, e) in errs {
@@ -2918,13 +2818,21 @@ impl WatchSession<'_> {
     /// the container name; returns the exit code.
     fn exec(&self, ct: &Ctr, spec: &crate::watch::ExecSpec) -> Result<i32> {
         use std::os::fd::FromRawFd;
-        let c = container::find(&ct.id)?;
         let opts = exec::ExecOpts { cmd: spec.command.clone(), tty: false, interactive: false, detach: false, env: spec.env.clone(), user: spec.user.clone(), workdir: spec.workdir.clone(), privileged: spec.privileged };
+        let short = short_name(&self.c.p.name, &ct.name);
+        if engine::remote().is_some() {
+            let mut lines = Vec::new();
+            let code = crate::remote::exec_output(&ct.id, &opts, |_, data| lines.write_all(data))?;
+            for line in String::from_utf8_lossy(&lines).lines() {
+                self.say(&format!("{} | {}", short, line));
+            }
+            return Ok(code);
+        }
+        let c = container::find(&ct.id)?;
         let p = exec::spawn(&c, &opts, exec::ExecIo::Pipes)?;
         if let Some(fd) = p.stdin_w {
             util::close(fd);
         }
-        let short = short_name(&self.c.p.name, &ct.name);
         let mut readers = Vec::new();
         for fd in [p.stdout_r, p.stderr_r].into_iter().flatten() {
             let out = self.out.clone();
@@ -3011,6 +2919,21 @@ impl WatchSession<'_> {
                 }
             }
         }
+    }
+}
+
+fn exit_of(id: &str) -> Result<i64> {
+    if engine::remote().is_some() {
+        return match Api.post(&format!("/containers/{id}/wait"), None) {
+            Ok(v) => Ok(crate::remote::exit_status(&v)? as i64),
+            Err(e) if not_found(&e) => Ok(0),
+            Err(e) => Err(e),
+        };
+    }
+    match Container::load(id) {
+        Ok(c) => ops_wait(&c),
+        Err(e) if e.downcast_ref::<crate::errdefs::ContainerLookupError>().is_some() => Ok(0),
+        Err(e) => Err(e),
     }
 }
 
@@ -3257,8 +3180,8 @@ fn run(a: ComposeArgs) -> Result<i32> {
                     let opts = &opts;
                     let prefix = if no_log_prefix { String::new() } else { format!("{:<w$} | ", short_name(&project, &ct.name), w = width) };
                     sc.spawn(move || {
-                        if let Ok(container) = Container::load(&ct.id) {
-                            let _ = stream_logs(&container, prefix, opts, lock);
+                        if let Err(e) = stream_logs(&ct.id, prefix, opts, lock) {
+                            eprintln!("logs of {}: {:#}", ct.name, e);
                         }
                     });
                 }
@@ -3273,11 +3196,13 @@ fn run(a: ComposeArgs) -> Result<i32> {
                 None => ctrs.into_iter().next(),
             }
             .ok_or_else(|| ExitCode(1, format!("service {:?} is not running", service)))?;
-            let container = container::find(&ct.id)?;
             let env: Vec<String> = env.into_iter().map(|e| if e.contains('=') { e } else { match c.p.lookup_env(&e) { Some(v) => format!("{}={}", e, v), None => e } }).collect();
             let tty = !no_tty && tty::is_tty(0);
             let opts = exec::ExecOpts { cmd: command, tty, interactive: !detach, detach, env, user, workdir, privileged };
-            exec::run_cli(&container, &opts)
+            if engine::remote().is_some() {
+                return crate::remote::exec(&ct.id, &opts);
+            }
+            exec::run_cli(&container::find(&ct.id)?, &opts)
         }
         ComposeCmd::Run { detach, rm, no_tty, interactive, env, entrypoint, name, user, workdir, volume, publish, label, service_ports, use_aliases, no_deps, build, pull, quiet_pull, remove_orphans, service, command: cmd } => {
             c.p.service(&service)?;
@@ -3329,8 +3254,7 @@ fn run(a: ComposeArgs) -> Result<i32> {
                 println!("{}", cname);
                 return Ok(0);
             }
-            let container = container::find(&id)?;
-            let code = crate::cli::run_attached(&container, o.interactive, true)?;
+            let code = if engine::remote().is_some() { crate::remote::run_attached(&id, o.interactive, true)? } else { crate::cli::run_attached(&container::find(&id)?, o.interactive, true)? };
             if rm {
                 let _ = c.api.call("DELETE", &format!("/containers/{}?force=1", id), None);
             }
@@ -3449,6 +3373,10 @@ fn run(a: ComposeArgs) -> Result<i32> {
             if let Some(s) = &service {
                 c.p.service(s)?;
             }
+            if engine::remote().is_some() {
+                let pick = || Ok(c.containers(all, None)?.into_iter().filter(|x| service.as_ref().is_none_or(|s| *s == x.service)).map(|x| (x.id, x.name)).collect());
+                return crate::remote::stats(pick, no_stream, no_trunc, format);
+            }
             let pick = || -> Result<Vec<Container>> {
                 let ctrs = c.containers(all, None)?;
                 Ok(ctrs.iter().filter(|x| service.as_ref().is_none_or(|s| *s == x.service)).filter_map(|x| container::find(&x.id).ok()).filter(|x| all || x.running()).collect())
@@ -3507,8 +3435,11 @@ fn run(a: ComposeArgs) -> Result<i32> {
             session.run()?;
             Ok(0)
         }
-        ComposeCmd::Attach { index, no_stdin, sig_proxy: _, detach_keys: _, service } => {
+        ComposeCmd::Attach { index, no_stdin, sig_proxy, detach_keys: _, service } => {
             let ct = c.pick_container(&service, index, false)?;
+            if engine::remote().is_some() {
+                return crate::remote::attach(&ct.id, no_stdin, sig_proxy);
+            }
             crate::cli::cmd_attach(&ct.id, no_stdin)
         }
         ComposeCmd::Commit { author, change, index, message, pause, service, reference } => {
@@ -3634,16 +3565,20 @@ fn cmd_events(c: &Compose, json_out: bool, since: Option<&str>, until: Option<&s
     let mut f = crate::filters::Filters::default();
     f.add("type", "container");
     f.add("label", &format!("{}={}", L_PROJECT, c.p.name));
-    let filter = crate::events::Filter::new(f)?;
     let follow = until.is_none_or(|u| u > util::now_nanos());
     let mut out = std::io::stdout();
-    crate::events::read(since, until, follow, &filter, |ev| {
+    let show = |ev: &Value| {
         let attrs = &ev["Actor"]["Attributes"];
         if attrs[L_ONEOFF].as_str() == Some("True") || (!services.is_empty() && !services.iter().any(|s| attrs[L_SERVICE].as_str() == Some(s.as_str()))) {
             return true;
         }
         writeln!(out, "{}", compose_event(ev, json_out)).and_then(|_| out.flush()).is_ok()
-    });
+    };
+    if engine::remote().is_some() {
+        crate::remote::events(since, until, &json!(f.to_hash_map()).to_string(), show)?;
+    } else {
+        crate::events::read(since, until, follow, &crate::events::Filter::new(f)?, show);
+    }
     Ok(0)
 }
 

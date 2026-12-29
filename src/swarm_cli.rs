@@ -1,5 +1,5 @@
 use crate::health::parse_duration;
-use crate::{format, swarm, util};
+use crate::{engine_swarm as swarm, format, util};
 use anyhow::{anyhow, bail, Result};
 use base64::Engine;
 use clap::{Args, Subcommand};
@@ -956,7 +956,7 @@ pub fn cmd_swarm(c: SwarmCmd) -> Result<i32> {
             }
             let node = swarm::init(&req)?;
             let s = swarm::inspect()?;
-            let addr = swarm::info_json()["NodeAddr"].as_str().unwrap_or_default().to_string();
+            let addr = swarm::info_json()?["NodeAddr"].as_str().unwrap_or_default().to_string();
             println!("Swarm initialized: current node ({}) is now a manager.\n\nTo add a worker to this swarm, run the following command:\n\n    docker swarm join --token {} {}:2377\n\nTo add a manager to this swarm, run 'docker swarm join-token manager' and follow the instructions.\n", node, s["JoinTokens"]["Worker"].as_str().unwrap_or_default(), addr);
             if autolock {
                 print_unlock_command(swarm::unlock_key()?["UnlockKey"].as_str().unwrap_or_default());
@@ -993,7 +993,7 @@ pub fn cmd_swarm(c: SwarmCmd) -> Result<i32> {
             if quiet {
                 println!("{}", token);
             } else {
-                let addr = swarm::info_json()["NodeAddr"].as_str().unwrap_or_default().to_string();
+                let addr = swarm::info_json()?["NodeAddr"].as_str().unwrap_or_default().to_string();
                 println!("To add a {} to this swarm, run the following command:\n\n    docker swarm join --token {} {}:2377\n", role, token, addr);
             }
             Ok(0)
@@ -1054,7 +1054,7 @@ pub fn cmd_swarm(c: SwarmCmd) -> Result<i32> {
             Ok(0)
         }
         SwarmCmd::Unlock => {
-            match swarm::info_json()["LocalNodeState"].as_str() {
+            match swarm::info_json()?["LocalNodeState"].as_str() {
                 Some("locked") => {}
                 Some("inactive") | None => return Err(crate::cli::client_err("Error: This node is not part of a swarm")),
                 _ => return Err(crate::cli::client_err("Error: swarm is not locked")),
@@ -1158,7 +1158,7 @@ fn print_trust_root() -> Result<i32> {
 pub fn cmd_node(c: NodeCmd) -> Result<i32> {
     match c {
         NodeCmd::Ls { quiet, format: fmt, filter } => {
-            let me = swarm::info_json()["NodeID"].as_str().unwrap_or_default().to_string();
+            let me = swarm::info_json()?["NodeID"].as_str().unwrap_or_default().to_string();
             let rows: Vec<Value> = swarm::nodes(&parse_filters(&filter))?
                 .iter()
                 .map(|n| {
