@@ -18,9 +18,9 @@
    "test": "api::a18_prop_archive_describes_the_symlink_not_its_target",
    "edits": [
     {
-     "file": "src/api.rs",
-     "old": "        let rel = std::path::Path::new(&p);\n        let full = match (rel.parent(), rel.file_name()) {\n            (Some(parent), Some(base)) => crate::mounts::secure_join(root, &parent.to_string_lossy()).join(base),\n            _ => crate::mounts::secure_join(root, &p),\n        };",
-     "new": "        let full = crate::mounts::secure_join(root, &p);"
+     "file": "src/transfer.rs",
+     "old": "resolve_in_root(root, p, names_directory(p))",
+     "new": "resolve_in_root(root, p, true)"
     }
    ],
    "system": true

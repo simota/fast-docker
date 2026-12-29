@@ -13,6 +13,7 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 
 pub const DEFAULT_NETWORK: &str = "bridge";
+const HOST_GATEWAY: &str = "host-gateway";
 const MTU: u32 = 1500;
 const OVERLAY_MTU: u32 = 1450;
 pub const BRIDGE_NAME_OPTION: &str = "com.docker.network.bridge.name";
@@ -1247,17 +1248,34 @@ pub fn uses_embedded_dns(c: &Container) -> bool {
     c.attachments().iter().any(|a| a.name != DEFAULT_NETWORK)
 }
 
+fn extra_host_lines(extra_hosts: &[String], gateway: &str) -> String {
+    extra_hosts
+        .iter()
+        .filter_map(|h| h.split_once(':'))
+        .map(|(name, addr)| format!("{}\t{}\n", if addr == HOST_GATEWAY { gateway } else { addr }, name))
+        .collect()
+}
+
+pub fn host_network_hosts(hosts: &str, extra_hosts: &[String]) -> Result<String> {
+    let gateway = match crate::vmguest::host_address() {
+        Some(ip) => ip.to_string(),
+        None if extra_hosts.iter().any(|h| h.split_once(':').is_some_and(|(_, addr)| addr == HOST_GATEWAY)) => {
+            let bridge = default_bridge();
+            ensure_bridge(&bridge)?;
+            bridge.gateway
+        }
+        None => String::new(),
+    };
+    let separator = if hosts.is_empty() || hosts.ends_with('\n') { "" } else { "\n" };
+    Ok(format!("{hosts}{separator}{}", extra_host_lines(extra_hosts, &gateway)))
+}
+
 pub fn hosts_file(c: &Container, own: &[EndpointState], links: &str) -> String {
     let mut s = String::from(
         "127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\nfe00::\tip6-localnet\nff00::\tip6-mcastprefix\nff02::1\tip6-allnodes\nff02::2\tip6-allrouters\n",
     );
-    let gw = own.first().map(|e| e.gateway.clone()).unwrap_or_default();
-    for h in &c.spec.extra_hosts {
-        if let Some((name, addr)) = h.split_once(':') {
-            let addr = if addr == "host-gateway" { gw.clone() } else { addr.to_string() };
-            s.push_str(&format!("{}\t{}\n", addr, name));
-        }
-    }
+    let gw = crate::vmguest::host_address().map(|ip| ip.to_string()).or_else(|| own.first().map(|e| e.gateway.clone())).unwrap_or_default();
+    s.push_str(&extra_host_lines(&c.spec.extra_hosts, &gw));
     s.push_str(links);
     let names = if c.spec.domainname.is_empty() { c.spec.hostname.clone() } else { format!("{}.{} {}", c.spec.hostname, c.spec.domainname, c.spec.hostname) };
     for e in own {
@@ -1283,6 +1301,13 @@ eth1\t0041A8C0\t00000000\t0001\t0\t0\t0\t00FFFFFF\n";
         assert_eq!(route_subnets(routes, "fast-docker0"), vec!["10.88.0.0/16", "192.168.65.0/24"]);
         assert_eq!(free_bridge_subnet(&route_subnets(routes, "fast-docker0")).as_deref(), Some("10.89.0.0/16"));
         assert_eq!(free_bridge_subnet(&[]).as_deref(), Some("10.88.0.0/16"));
+    }
+
+    #[test]
+    fn host_network_keeps_the_host_entries_and_adds_extra_hosts() {
+        let extra = ["probe.test:192.0.2.9".to_string(), "v6.test:2001:db8::1".to_string()];
+        assert_eq!(host_network_hosts("127.0.0.1\tlocalhost", &extra).unwrap(), "127.0.0.1\tlocalhost\n192.0.2.9\tprobe.test\n2001:db8::1\tv6.test\n");
+        assert_eq!(host_network_hosts("127.0.0.1\tlocalhost\n", &[]).unwrap(), "127.0.0.1\tlocalhost\n");
     }
 
     #[test]

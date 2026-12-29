@@ -1,20 +1,23 @@
 use crate::context::{self, Address, Client, Endpoint, Remote};
+use crate::dns_forward::{forward_tcp, forward_udp};
 use crate::menubar::{self, MenuBar, Status};
 use crate::tty::{is_tty, RawMode};
+use crate::vmflow;
 use crate::vmproto::{self, ExecRequest, Frame, Tunnel};
 use anyhow::{anyhow, bail, Context, Result};
 use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchRetained};
 use objc2::rc::Retained;
-use objc2::AnyThread;
+use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
+use objc2::{define_class, msg_send, AnyThread, DefinedClass};
 use objc2_foundation::{NSArray, NSString, NSURL};
 use objc2_virtualization::*;
 use std::collections::HashMap;
 use std::fs;
 use std::hash::{DefaultHasher, Hasher};
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::{Shutdown, TcpListener};
-use std::os::unix::io::{AsRawFd, FromRawFd, RawFd};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::os::unix::io::{AsRawFd, FromRawFd, IntoRawFd, RawFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -388,8 +391,11 @@ fn run(args: &[String]) -> i32 {
         Ok(p) => p,
         Err(e) => return finish(Err(e)),
     };
-    let client = Client::from_env(paths.docker_sock.clone());
     let selected = context::take_selection(args).and_then(|(selection, rest)| {
+        if let Some(dir) = selection.config.clone().or_else(|| context::process_env(context::CONFIG_DIR_ENV)) {
+            std::env::set_var(context::CONFIG_DIR_ENV, without_links(&std::path::absolute(dir)?));
+        }
+        let client = Client::from_env(paths.docker_sock.clone());
         if rest.first().is_some_and(|a| a == "context") {
             return Ok(Err(client.command(&selection, &rest[1..])?));
         }
@@ -403,6 +409,14 @@ fn run(args: &[String]) -> i32 {
             eprintln!("{e:#}");
             context::exit_code(&e)
         }
+    }
+}
+
+fn without_links(path: &Path) -> PathBuf {
+    match (path.canonicalize(), path.parent(), path.file_name()) {
+        (Ok(real), _, _) => real,
+        (Err(_), Some(parent), Some(name)) => without_links(parent).join(name),
+        _ => path.to_path_buf(),
     }
 }
 
@@ -533,20 +547,82 @@ fn ns_err(e: &objc2_foundation::NSError) -> anyhow::Error {
     anyhow!("{}", e.localizedDescription())
 }
 
-fn host_nameservers(resolv_conf: &str) -> Vec<String> {
-    resolv_conf
-        .lines()
-        .filter_map(|l| l.strip_prefix("nameserver"))
-        .map(str::trim)
-        .filter(|ns| ns.parse::<std::net::IpAddr>().map(|ip| !ip.is_loopback()).unwrap_or(false))
-        .map(String::from)
-        .collect()
+fn host_nameservers(resolv_conf: &str) -> Vec<SocketAddr> {
+    let mut servers = Vec::new();
+    for ns in resolv_conf.lines().filter_map(|l| l.strip_prefix("nameserver")).map(str::trim) {
+        for server in (ns, 53).to_socket_addrs().into_iter().flatten() {
+            let server = match server.ip().to_canonical() {
+                ip if ip.is_ipv4() => SocketAddr::new(ip, 53),
+                _ => server,
+            };
+            if !servers.contains(&server) {
+                servers.push(server);
+            }
+        }
+    }
+    servers
+}
+
+fn answer_dns(mut guest: UnixStream) -> Result<()> {
+    let mut transport = [0u8; 1];
+    guest.read_exact(&mut transport)?;
+    let query = vmproto::read_message(&mut guest)?;
+    let servers = host_nameservers(&fs::read_to_string("/etc/resolv.conf").context("read /etc/resolv.conf")?);
+    let answer = match transport[0] {
+        vmproto::DNS_OVER_UDP => forward_udp(&query, &servers),
+        vmproto::DNS_OVER_TCP => forward_tcp(&query, &servers),
+        other => bail!("unknown transport {other}"),
+    };
+    let answer = answer.ok_or_else(|| anyhow!("no answer from {servers:?}"))?;
+    Ok(vmproto::write_message(&mut guest, &answer)?)
+}
+
+fn connect_localhost(mut guest: UnixStream) -> Result<()> {
+    let port: u16 = vmproto::read_line(&mut guest)?.trim().parse().context("port")?;
+    let server = TcpStream::connect(("localhost", port)).with_context(|| format!("connect localhost:{port}"))?;
+    Ok(splice(guest, unsafe { UnixStream::from_raw_fd(server.into_raw_fd()) })?)
+}
+
+type GuestHandler = fn(UnixStream) -> Result<()>;
+
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = AnyThread]
+    #[ivars = (&'static str, GuestHandler)]
+    struct GuestConnections;
+
+    unsafe impl NSObjectProtocol for GuestConnections {}
+
+    unsafe impl VZVirtioSocketListenerDelegate for GuestConnections {
+        #[unsafe(method(listener:shouldAcceptNewConnection:fromSocketDevice:))]
+        fn accept(&self, _listener: &VZVirtioSocketListener, connection: &VZVirtioSocketConnection, _device: &VZVirtioSocketDevice) -> bool {
+            let (what, handle) = *self.ivars();
+            let fd = unsafe { libc::fcntl(connection.fileDescriptor(), libc::F_DUPFD_CLOEXEC, 0) };
+            if fd < 0 {
+                eprintln!("{what}: {}", io::Error::last_os_error());
+            } else {
+                let guest = unsafe { UnixStream::from_raw_fd(fd) };
+                std::thread::spawn(move || {
+                    if let Err(e) = vmflow::controlled(guest).map_err(Into::into).and_then(handle) {
+                        eprintln!("{what}: {e:#}");
+                    }
+                });
+            }
+            fd >= 0
+        }
+    }
+);
+
+impl GuestConnections {
+    fn new(what: &'static str, handle: GuestHandler) -> Retained<Self> {
+        let this = Self::alloc().set_ivars((what, handle));
+        unsafe { msg_send![super(this), init] }
+    }
 }
 
 fn configure(paths: &Paths, cpus: usize, memory_mib: u64) -> Result<Retained<VZVirtualMachineConfiguration>> {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs();
-    let dns = host_nameservers(&fs::read_to_string("/etc/resolv.conf").unwrap_or_default()).join(",");
-    let cmdline = format!("console=hvc0 rdinit=/init quiet fast-docker.home={} fast-docker.time={} fast-docker.dns={}", paths.home.display(), now, dns);
+    let cmdline = format!("console=hvc0 rdinit=/init quiet fast-docker.home={} fast-docker.time={}", paths.home.display(), now);
     unsafe {
         let boot = VZLinuxBootLoader::initWithKernelURL(VZLinuxBootLoader::alloc(), &url(&paths.vm_image.join("Image")));
         boot.setInitialRamdiskURL(Some(&url(&paths.vm_image.join("initrd.gz"))));
@@ -573,11 +649,17 @@ fn configure(paths: &Paths, cpus: usize, memory_mib: u64) -> Result<Retained<VZV
         config.setSocketDevices(&NSArray::from_retained_slice(&[Retained::into_super(VZVirtioSocketDeviceConfiguration::new())]));
         config.setEntropyDevices(&NSArray::from_retained_slice(&[Retained::into_super(VZVirtioEntropyDeviceConfiguration::new())]));
 
-        let shared = VZSharedDirectory::initWithURL_readOnly(VZSharedDirectory::alloc(), &url(&paths.home), false);
-        let share = VZSingleDirectoryShare::initWithDirectory(VZSingleDirectoryShare::alloc(), &shared);
-        let fsdev = VZVirtioFileSystemDeviceConfiguration::initWithTag(VZVirtioFileSystemDeviceConfiguration::alloc(), &NSString::from_str("home"));
-        fsdev.setShare(Some(&share));
-        config.setDirectorySharingDevices(&NSArray::from_retained_slice(&[Retained::into_super(fsdev)]));
+        let shares = vmproto::HOST_SHARES.map(|(tag, path)| (tag, Path::new(path))).into_iter().chain([("home", paths.home.as_path())]);
+        let devices: Vec<_> = shares
+            .map(|(tag, path)| {
+                let shared = VZSharedDirectory::initWithURL_readOnly(VZSharedDirectory::alloc(), &url(path), false);
+                let share = VZSingleDirectoryShare::initWithDirectory(VZSingleDirectoryShare::alloc(), &shared);
+                let device = VZVirtioFileSystemDeviceConfiguration::initWithTag(VZVirtioFileSystemDeviceConfiguration::alloc(), &NSString::from_str(tag));
+                device.setShare(Some(&share));
+                Retained::into_super(device)
+            })
+            .collect();
+        config.setDirectorySharingDevices(&NSArray::from_retained_slice(&devices));
 
         config.validateWithError().map_err(|e| ns_err(&e))?;
         Ok(config)
@@ -598,8 +680,22 @@ impl Host {
             });
             unsafe { vm.vm.startWithCompletionHandler(&block) };
         });
+        host.listen(vmproto::HOST_CONNECT_PORT, "connection to host.docker.internal", connect_localhost);
+        host.listen(vmproto::HOST_DNS_PORT, "DNS query", answer_dns);
         rx.recv_timeout(Duration::from_secs(30)).map_err(|_| anyhow!("virtual machine start timed out"))??;
         Ok(host)
+    }
+
+    fn listen(&self, port: u32, what: &'static str, handle: GuestHandler) {
+        let vm = self.vm.clone();
+        self.queue.exec_async(move || unsafe {
+            let device: Retained<VZVirtioSocketDevice> = Retained::cast_unchecked(vm.vm.socketDevices().firstObject().expect("configure adds a vsock device"));
+            let delegate = GuestConnections::new(what, handle);
+            let listener = VZVirtioSocketListener::new();
+            listener.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+            device.setSocketListener_forPort(&listener, port);
+            std::mem::forget(delegate);
+        });
     }
 
     fn stopped(&self) -> bool {
@@ -639,7 +735,7 @@ impl Host {
             dev.connectToPort_completionHandler(port, &block);
         });
         let fd = rx.recv_timeout(Duration::from_secs(10)).map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "vsock connect timed out"))??;
-        Ok(unsafe { UnixStream::from_raw_fd(fd) })
+        vmflow::controlled(unsafe { UnixStream::from_raw_fd(fd) })
     }
 }
 
@@ -805,7 +901,7 @@ impl Forwarder {
                         if writeln!(guest, "{}", port).is_err() {
                             return;
                         }
-                        let client = unsafe { UnixStream::from_raw_fd(std::os::unix::io::IntoRawFd::into_raw_fd(client)) };
+                        let client = unsafe { UnixStream::from_raw_fd(client.into_raw_fd()) };
                         let _ = splice(client, guest);
                     });
                 }
@@ -917,9 +1013,14 @@ mod tests {
     }
 
     #[test]
-    fn host_nameservers_skip_loopback_and_comments() {
-        let conf = "# generated\nnameserver 127.0.0.1\nnameserver 1.1.1.1\nnameserver ::1\nnameserver 2606:4700:4700::1111\nsearch lan\n";
-        assert_eq!(host_nameservers(conf), vec!["1.1.1.1", "2606:4700:4700::1111"]);
+    fn host_nameservers_include_loopback_resolvers_once() {
+        let conf = "# generated\nnameserver 127.0.2.2\nnameserver ::ffff:7f00:202\nnameserver 1.1.1.1\nnameserver 2606:4700:4700::1111\nnameserver bad host\nsearch lan\n";
+        assert_eq!(host_nameservers(conf), ["127.0.2.2:53", "1.1.1.1:53", "[2606:4700:4700::1111]:53"].map(|s| s.parse().unwrap()));
+    }
+
+    #[test]
+    fn config_directories_lose_links_even_before_they_exist() {
+        assert_eq!(without_links(Path::new("/tmp/fast-docker-none/config")), Path::new("/private/tmp/fast-docker-none/config"));
     }
 
     #[test]

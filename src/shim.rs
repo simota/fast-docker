@@ -53,8 +53,23 @@ impl Handle {
     }
 }
 
-pub fn attach_socket_path(c: &Container) -> std::path::PathBuf {
-    c.dir().join("attach.sock")
+const ATTACH_SOCKET: &str = "attach.sock";
+
+fn at_attach_socket<T>(dir: &std::path::Path, open: impl FnOnce(&std::path::Path) -> std::io::Result<T>) -> std::io::Result<T> {
+    let dir = std::fs::File::open(dir)?;
+    open(&std::path::PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd())).join(ATTACH_SOCKET))
+}
+
+fn listen_for_clients(dir: &std::path::Path) -> std::io::Result<UnixListener> {
+    match std::fs::remove_file(dir.join(ATTACH_SOCKET)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    at_attach_socket(dir, |path| UnixListener::bind(path))
+}
+
+pub fn connect_client(dir: &std::path::Path) -> std::io::Result<std::os::unix::net::UnixStream> {
+    at_attach_socket(dir, |path| std::os::unix::net::UnixStream::connect(path))
 }
 
 pub fn spawn(id: &str, attach: Option<AttachIo>, wait_clients: usize, restore: Option<&std::path::Path>) -> Result<Handle> {
@@ -209,33 +224,40 @@ pub fn supervise(id: &str, attach: Option<AttachIo>, result_fd: RawFd, wait_clie
         }
     };
     c = publish_allocated_ports(c, ports)?;
-    let sock_path = attach_socket_path(&c);
-    let _ = std::fs::remove_file(&sock_path);
-    let listener = UnixListener::bind(&sock_path).ok();
-    let mut pre_clients: Vec<Client> = Vec::new();
-    if let Some(l) = &listener {
-        for _ in 0..wait_clients {
-            let mut p = libc::pollfd { fd: l.as_raw_fd(), events: libc::POLLIN, revents: 0 };
-            if unsafe { libc::poll(&mut p, 1, 10_000) } <= 0 {
-                break;
-            }
-            if let Ok((s, _)) = l.accept() {
-                let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(5)));
-                let fd = s.into_raw_fd();
-                let mut cl = Client { fd, stdin: false, want_out: true, want_err: true, header_done: false, header: Vec::new(), reading: true };
-                let mut b = [0u8; 1];
-                while let Ok(1) = util::read_fd(fd, &mut b) {
-                    if b[0] == b'\n' {
-                        cl.apply_header();
-                        break;
-                    }
-                    cl.header.push(b[0]);
-                }
-                pre_clients.push(cl);
-            }
+    let listener = match listen_for_clients(&c.dir()) {
+        Ok(l) => l,
+        Err(e) => {
+            let msg = format!("failed to create task for container: listen on {}: {}", c.dir().join(ATTACH_SOCKET).display(), e);
+            report(result_fd, &format!("err 125 {}", msg));
+            c.update_state(|s| {
+                s.status = "created".into();
+                s.error = msg.clone();
+            })?;
+            return Ok(());
         }
-        l.set_nonblocking(true)?;
+    };
+    let mut pre_clients: Vec<Client> = Vec::new();
+    for _ in 0..wait_clients {
+        let mut p = libc::pollfd { fd: listener.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        if unsafe { libc::poll(&mut p, 1, 10_000) } <= 0 {
+            break;
+        }
+        if let Ok((s, _)) = listener.accept() {
+            let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+            let fd = s.into_raw_fd();
+            let mut cl = Client { fd, stdin: false, want_out: true, want_err: true, header_done: false, header: Vec::new(), reading: true };
+            let mut b = [0u8; 1];
+            while let Ok(1) = util::read_fd(fd, &mut b) {
+                if b[0] == b'\n' {
+                    cl.apply_header();
+                    break;
+                }
+                cl.header.push(b[0]);
+            }
+            pre_clients.push(cl);
+        }
     }
+    listener.set_nonblocking(true)?;
     let mut attach = attach;
     let mut result_fd = result_fd;
     let mut restarts: i64 = c.state.restart_count;
@@ -304,7 +326,7 @@ pub fn supervise(id: &str, attach: Option<AttachIo>, result_fd: RawFd, wait_clie
         } else {
             None
         };
-        let code = monitor(&cur, &l, &mut log, attach, listener.as_ref(), sfd, std::mem::take(&mut pre_clients));
+        let code = monitor(&cur, &l, &mut log, attach, &listener, sfd, std::mem::take(&mut pre_clients));
         for p in [proxy, dns].into_iter().flatten() {
             unsafe {
                 libc::kill(p, libc::SIGKILL);
@@ -377,7 +399,7 @@ pub fn supervise(id: &str, attach: Option<AttachIo>, result_fd: RawFd, wait_clie
         }
     }
     log.flush();
-    let _ = std::fs::remove_file(&sock_path);
+    let _ = std::fs::remove_file(c.dir().join(ATTACH_SOCKET));
     Ok(())
 }
 
@@ -482,7 +504,7 @@ fn start_probe(id: &str, h: &crate::health::HealthConfig) -> Option<RawFd> {
     Some(r)
 }
 
-fn monitor(c: &Container, l: &Launched, log: &mut LogWriter, attach: Option<AttachIo>, listener: Option<&UnixListener>, sfd: RawFd, pre: Vec<Client>) -> i32 {
+fn monitor(c: &Container, l: &Launched, log: &mut LogWriter, attach: Option<AttachIo>, listener: &UnixListener, sfd: RawFd, pre: Vec<Client>) -> i32 {
     let tty = l.pty.is_some();
     let mut stdin_w = l.stdin_w;
     let mut outs: Vec<(RawFd, usize)> = Vec::new();
@@ -569,9 +591,7 @@ fn monitor(c: &Container, l: &Launched, log: &mut LogWriter, attach: Option<Atta
             pfds.push(libc::pollfd { fd, events: ev, revents: 0 });
         }
         let lis_idx = pfds.len();
-        if let Some(lis) = listener {
-            pfds.push(libc::pollfd { fd: lis.as_raw_fd(), events: ev, revents: 0 });
-        }
+        pfds.push(libc::pollfd { fd: listener.as_raw_fd(), events: ev, revents: 0 });
         let mut polled: Vec<(usize, usize)> = Vec::new();
         for (ci, cl) in clients.iter().enumerate() {
             if cl.reading {
@@ -687,12 +707,10 @@ fn monitor(c: &Container, l: &Launched, log: &mut LogWriter, attach: Option<Atta
                 }
             }
         }
-        if listener.is_some() && pfds[lis_idx].revents != 0 {
-            if let Some(lis) = listener {
-                while let Ok((s, _)) = lis.accept() {
-                    let fd = s.into_raw_fd();
-                    clients.push(Client { fd, stdin: false, want_out: true, want_err: true, header_done: false, header: Vec::new(), reading: true });
-                }
+        if pfds[lis_idx].revents != 0 {
+            while let Ok((s, _)) = listener.accept() {
+                let fd = s.into_raw_fd();
+                clients.push(Client { fd, stdin: false, want_out: true, want_err: true, header_done: false, header: Vec::new(), reading: true });
             }
         }
         let mut drop_fds = Vec::new();
@@ -765,3 +783,26 @@ mod bug_pbt_store;
 #[cfg(test)]
 #[path = "bug_pbt/shim_g4b.rs"]
 mod bug_pbt_g4b;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn attach_socket_works_below_a_path_longer_than_a_socket_address() {
+        let root = std::env::temp_dir().join(format!("fast-docker-attach-{}", std::process::id()));
+        let dir = root.join("d".repeat(200)).join("a".repeat(64));
+        std::fs::create_dir_all(&dir).unwrap();
+        for _ in 0..2 {
+            let listener = listen_for_clients(&dir).unwrap();
+            let mut client = connect_client(&dir).unwrap();
+            std::io::Write::write_all(&mut client, b"hi").unwrap();
+            drop(client);
+            let mut got = String::new();
+            std::io::Read::read_to_string(&mut listener.accept().unwrap().0, &mut got).unwrap();
+            assert_eq!(got, "hi");
+        }
+        assert!(listen_for_clients(&root.join("missing")).is_err());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}

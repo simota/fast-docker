@@ -469,6 +469,107 @@ fn last_component(p: &str) -> Option<&str> {
     (!base.is_empty() && base != "." && base != "..").then_some(base)
 }
 
+fn names_root(p: &str) -> bool {
+    !p.is_empty() && p.trim_start_matches('/').is_empty()
+}
+
+fn names_contents(p: &str) -> bool {
+    p == "." || p.ends_with("/.") || names_root(p)
+}
+
+fn archive_name(p: &str, name: &std::ffi::OsStr) -> String {
+    if names_root(p) {
+        "/".into()
+    } else if names_contents(p) {
+        ".".into()
+    } else {
+        name.to_string_lossy().into_owned()
+    }
+}
+
+pub fn names_directory(p: &str) -> bool {
+    p.ends_with('/') || names_contents(p)
+}
+
+pub fn resolve_archive_source(root: &Path, p: &str) -> (PathBuf, String) {
+    let (full, name) = resolve_in_root(root, p, names_directory(p));
+    (full, archive_name(p, &name))
+}
+
+fn append_raw<W: Write>(b: &mut tar::Builder<W>, h: &mut tar::Header, name: &[u8], link: Option<&[u8]>, data: impl Read) -> Result<()> {
+    let mut extend = |kind: tar::EntryType, value: &[u8]| -> Result<()> {
+        let mut long = tar::Header::new_gnu();
+        long.as_gnu_mut().expect("new_gnu makes a GNU header").name[..13].copy_from_slice(b"././@LongLink");
+        long.set_entry_type(kind);
+        long.set_mode(0o644);
+        long.set_uid(0);
+        long.set_gid(0);
+        long.set_mtime(0);
+        long.set_size(value.len() as u64 + 1);
+        long.set_cksum();
+        Ok(b.append(&long, value.chain(&[0u8][..]))?)
+    };
+    let fields = h.as_gnu_mut().expect("header_for makes a GNU header");
+    for (value, field, kind) in [(Some(name), &mut fields.name, tar::EntryType::GNULongName), (link, &mut fields.linkname, tar::EntryType::GNULongLink)] {
+        let Some(value) = value else { continue };
+        if value.len() > field.len() {
+            extend(kind, value)?;
+        }
+        let shown = value.len().min(field.len());
+        field[..shown].copy_from_slice(&value[..shown]);
+    }
+    h.set_cksum();
+    Ok(b.append(h, data)?)
+}
+
+pub fn write_copy_archive(from: &Path, name: &str, out: impl Write) -> Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let mut b = tar::Builder::new(out);
+    let mut links: HashMap<(u64, u64), Vec<u8>> = HashMap::new();
+    let mut stack: Vec<(PathBuf, Vec<u8>)> = vec![(from.to_path_buf(), name.as_bytes().to_vec())];
+    while let Some((path, mut stored)) = stack.pop() {
+        let md = fs::symlink_metadata(&path).with_context(|| format!("read {}", path.display()))?;
+        let ft = md.file_type();
+        if ft.is_dir() {
+            if !stored.ends_with(b"/") {
+                stored.push(b'/');
+            }
+            append_raw(&mut b, &mut header_for(&md, tar::EntryType::Directory), &stored, None, io::empty())?;
+            let mut names: Vec<_> = fs::read_dir(&path)?.map(|e| e.map(|e| e.file_name())).collect::<io::Result<_>>()?;
+            names.sort();
+            stack.extend(names.into_iter().rev().map(|n| (path.join(&n), [&stored[..], n.as_bytes()].concat())));
+        } else if ft.is_symlink() {
+            let target = fs::read_link(&path)?;
+            append_raw(&mut b, &mut header_for(&md, tar::EntryType::Symlink), &stored, Some(target.as_os_str().as_bytes()), io::empty())?;
+        } else if ft.is_file() {
+            if md.nlink() > 1 {
+                if let Some(first) = links.get(&(md.dev(), md.ino())) {
+                    append_raw(&mut b, &mut header_for(&md, tar::EntryType::Link), &stored, Some(first), io::empty())?;
+                    continue;
+                }
+                links.insert((md.dev(), md.ino()), stored.clone());
+            }
+            let mut h = header_for(&md, tar::EntryType::Regular);
+            h.set_size(md.len());
+            let file = fs::File::open(&path).with_context(|| format!("open {}", path.display()))?;
+            append_raw(&mut b, &mut h, &stored, None, SizedReader::new(file, md.len(), &path))?;
+        } else if ft.is_char_device() || ft.is_block_device() || ft.is_fifo() {
+            let kind = if ft.is_char_device() {
+                tar::EntryType::Char
+            } else if ft.is_block_device() {
+                tar::EntryType::Block
+            } else {
+                tar::EntryType::Fifo
+            };
+            let mut h = header_for(&md, kind);
+            h.set_device_major(libc::major(md.rdev()))?;
+            h.set_device_minor(libc::minor(md.rdev()))?;
+            append_raw(&mut b, &mut h, &stored, None, io::empty())?;
+        }
+    }
+    Ok(b.finish()?)
+}
+
 /// Resolves a path inside a container root the way `docker cp` does: every
 /// symlink on the way is followed within `root`, and so is the final
 /// component when `follow` (`-L`) is set; otherwise a final symlink is the
@@ -507,21 +608,15 @@ pub fn cp_with_input(src: &str, dst: &str, follow: bool, input: Option<&Path>) -
             let dst = if dst == "-" { PathBuf::from("-") } else { std::path::absolute(dst)? };
             let cpath_s = cpath_s.to_string();
             with_rootfs(&c, move |root| {
-                let (p, name) = resolve_in_root(root, &cpath_s, follow);
+                let (p, name) = resolve_in_root(root, &cpath_s, follow || names_directory(&cpath_s));
                 if fs::symlink_metadata(&p).is_err() {
                     bail!("Could not find the file {} in container {}", cpath_s, cname);
                 }
                 if dst == Path::new("-") {
-                    let mut b = tar::Builder::new(io::stdout());
-                    b.follow_symlinks(false);
-                    let md = fs::symlink_metadata(&p)?;
-                    if md.is_dir() {
-                        b.append_dir_all(&name, &p)?;
-                    } else {
-                        b.append_path_with_name(&p, &name)?;
-                    }
-                    b.finish()?;
-                    return Ok(());
+                    return write_copy_archive(&p, &archive_name(&cpath_s, &name), io::stdout());
+                }
+                if names_contents(&cpath_s) && dst.is_dir() {
+                    return mounts::copy_tree(&p, &dst);
                 }
                 copy_into(&p, &name, &dst)
             })
@@ -539,6 +634,7 @@ pub fn cp_with_input(src: &str, dst: &str, follow: bool, input: Option<&Path>) -
                 Some((from, name))
             };
             let cpath_s = cpath_s.to_string();
+            let contents = names_contents(src);
             let running = c.running();
             with_rootfs(&c, move |root| {
                 let p = mounts::secure_join(root, &cpath_s);
@@ -554,6 +650,7 @@ pub fn cp_with_input(src: &str, dst: &str, follow: bool, input: Option<&Path>) -
                             image::unpack_tar(tar, &p)
                         }
                     }
+                    Some((from, _)) if contents && p.is_dir() => mounts::copy_tree(from, &p),
                     Some((from, name)) => copy_into(from, name, &p),
                 }
             })
@@ -1746,6 +1843,41 @@ mod tests {
         let mut single = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
         single.write_all(&small).unwrap();
         assert_eq!(w.finish().unwrap(), single.finish().unwrap());
+    }
+
+    #[test]
+    fn copy_archive_names_match_docker() {
+        let dir = std::env::temp_dir().join(format!("fast-docker-cp-names-{}", std::process::id()));
+        let deep = "n".repeat(120);
+        fs::create_dir_all(dir.join("o/d")).unwrap();
+        fs::write(dir.join("o/d/f"), "x").unwrap();
+        fs::write(dir.join("o").join(&deep), "deep").unwrap();
+        fs::write(dir.join("f"), "x").unwrap();
+        std::os::unix::fs::symlink(format!("d/{deep}"), dir.join("o/s")).unwrap();
+        std::os::unix::fs::symlink("/o", dir.join("l")).unwrap();
+        let listed = |p: &str| -> Vec<String> {
+            let (from, name) = resolve_archive_source(&dir, p);
+            let mut out = Vec::new();
+            write_copy_archive(&from, &name, &mut out).unwrap();
+            let mut archive = tar::Archive::new(&out[..]);
+            archive.entries().unwrap().map(|e| {
+                let e = e.unwrap();
+                if e.path_bytes().ends_with(b"/s") {
+                    assert_eq!(e.link_name_bytes().unwrap(), format!("d/{deep}").as_bytes());
+                }
+                String::from_utf8(e.path_bytes().into_owned()).unwrap()
+            }).collect()
+        };
+        let tree = |root: &str| vec![root.to_string(), format!("{root}d/"), format!("{root}d/f"), format!("{root}{deep}"), format!("{root}s")];
+        assert_eq!(listed("/o/."), tree("./"));
+        assert_eq!(listed("/l/."), tree("./"));
+        assert_eq!(listed("/o"), tree("o/"));
+        assert_eq!(listed("/o/"), tree("o/"));
+        assert_eq!(listed("/l/"), tree("l/"));
+        assert_eq!(listed("/l"), ["l"]);
+        assert_eq!(listed("/f"), ["f"]);
+        assert_eq!(listed("/")[..2], ["/", "/f"]);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

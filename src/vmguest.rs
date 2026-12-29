@@ -1,14 +1,15 @@
+use crate::vmflow;
 use crate::vmproto::{self, ExecRequest, Frame};
 use anyhow::{bail, Context, Result};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Read, Write};
-use std::net::{Shutdown, TcpStream};
+use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream, UdpSocket};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::io::{AsRawFd, FromRawFd, RawFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -20,6 +21,11 @@ const DATA_DISK: &str = "/dev/vda";
 const API_SOCKET: &str = "/var/run/docker.sock";
 const DHCP_RESOLV_CONF: &str = "/run/udhcpc-resolv.conf";
 const DHCP: &[&str] = &["-i", "eth0", "-f", "-t", "20", "-T", "1"];
+const HOST_ADDRESS: Ipv4Addr = Ipv4Addr::new(192, 168, 65, 254);
+const HOST_NAME: &str = "host.docker.internal";
+const HOST_PROXY_PORT: u16 = 1027;
+const SHARED_PATHS_ENV: &str = "FAST_DOCKER_VM_SHARED_PATHS";
+const ALPINE_PLACEHOLDER_DIRS: [&str; 4] = ["/home", "/mnt", "/opt", "/srv"];
 const LEASE_TIMEOUT: Duration = Duration::from_secs(25);
 const MODULES: &[&str] = &[
     "virtio_blk",
@@ -45,21 +51,42 @@ pub fn init_main() -> i32 {
     }
 }
 
+fn shared_paths() -> Option<Vec<PathBuf>> {
+    std::env::var_os(SHARED_PATHS_ENV).map(|paths| std::env::split_paths(&paths).collect())
+}
+
+pub fn host_address() -> Option<Ipv4Addr> {
+    std::env::var_os(SHARED_PATHS_ENV).map(|_| HOST_ADDRESS)
+}
+
+pub fn bind_source(path: PathBuf) -> Result<PathBuf> {
+    match shared_paths() {
+        Some(shared) => host_source(path, &shared, Path::exists),
+        None => Ok(path),
+    }
+}
+
+fn host_source(path: PathBuf, shared: &[PathBuf], in_guest: impl Fn(&Path) -> bool) -> Result<PathBuf> {
+    let path = if path.starts_with("/tmp") || path.starts_with("/var/folders") { Path::new("/private").join(path.strip_prefix("/")?) } else { path };
+    if shared.iter().any(|s| path.starts_with(s)) || in_guest(&path) {
+        return Ok(path);
+    }
+    let shared: Vec<_> = shared.iter().map(|s| s.display().to_string()).collect();
+    Err(crate::errdefs::invalid_parameter(format!("Mounts denied: the path {} is not shared with the fast-docker machine; shared paths: {}", path.display(), shared.join(", "))))
+}
+
 struct BootParams {
     home: Option<String>,
     time: Option<i64>,
-    dns: Vec<String>,
 }
 
 fn boot_params(cmdline: &str) -> BootParams {
-    let mut p = BootParams { home: None, time: None, dns: Vec::new() };
+    let mut p = BootParams { home: None, time: None };
     for word in cmdline.split_whitespace() {
         if let Some(v) = word.strip_prefix("fast-docker.home=") {
             p.home = Some(v.to_string());
         } else if let Some(v) = word.strip_prefix("fast-docker.time=") {
             p.time = v.parse().ok();
-        } else if let Some(v) = word.strip_prefix("fast-docker.dns=") {
-            p.dns = v.split(',').filter(|s| !s.is_empty()).map(String::from).collect();
         }
     }
     p
@@ -121,16 +148,25 @@ fn boot() -> Result<Child> {
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    let mut conf: String = params.dns.iter().map(|ns| format!("nameserver {}\n", ns)).collect();
-    conf.push_str(&fs::read_to_string(DHCP_RESOLV_CONF).unwrap_or_default());
-    fs::write("/etc/resolv.conf", conf).context("write /etc/resolv.conf")?;
+    let host = HOST_ADDRESS.to_string();
+    run("/sbin/ip", &["addr", "add", &format!("{host}/32"), "dev", "lo"])?;
+    for chain in ["PREROUTING", "OUTPUT"] {
+        run("iptables", &["-w", "-t", "nat", "-A", chain, "-d", &host, "-p", "tcp", "!", "--dport", "53", "-j", "REDIRECT", "--to-ports", &HOST_PROXY_PORT.to_string()])?;
+    }
+    fs::write("/etc/resolv.conf", format!("nameserver {host}\n")).context("write /etc/resolv.conf")?;
     if !has_ext4(DATA_DISK)? {
         run("/sbin/mkfs.ext4", &["-q", "-F", DATA_DISK])?;
     }
     mount(DATA_DISK, "/var/lib/fast-docker", "ext4", 0, "")?;
-    if let Some(home) = params.home {
-        mount("home", &home, "virtiofs", 0, "")?;
+    for dir in ALPINE_PLACEHOLDER_DIRS {
+        fs::remove_dir(dir).with_context(|| format!("remove {dir}"))?;
     }
+    let mut shares: Vec<(&str, String)> = vmproto::HOST_SHARES.iter().map(|(tag, path)| (*tag, path.to_string())).collect();
+    shares.extend(params.home.map(|home| ("home", home)));
+    for (tag, path) in &shares {
+        mount(tag, path, "virtiofs", 0, "")?;
+    }
+    std::env::set_var(SHARED_PATHS_ENV, std::env::join_paths(shares.iter().map(|(_, path)| path))?);
     Ok(dhcp)
 }
 
@@ -252,16 +288,117 @@ pub fn agent_main() -> i32 {
             }
             let stream = unsafe { UnixStream::from_raw_fd(conn) };
             std::thread::spawn(move || {
-                if let Err(e) = handler(stream) {
+                if let Err(e) = vmflow::controlled(stream).map_err(Into::into).and_then(handler) {
                     eprintln!("fast-docker agent: port {}: {:#}", port, e);
                 }
             });
+        }));
+    }
+    for serve in [serve_host_connections, serve_dns_datagrams, serve_dns_streams] {
+        threads.push(std::thread::spawn(move || {
+            if let Err(e) = serve() {
+                eprintln!("fast-docker agent: {e:#}");
+                std::process::exit(1);
+            }
         }));
     }
     for t in threads {
         let _ = t.join();
     }
     0
+}
+
+fn vsock_connect_host(port: u32) -> Result<UnixStream> {
+    unsafe {
+        let fd = libc::socket(libc::AF_VSOCK, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0);
+        if fd < 0 {
+            bail!("vsock socket: {}", io::Error::last_os_error());
+        }
+        let stream = UnixStream::from_raw_fd(fd);
+        let mut addr: libc::sockaddr_vm = std::mem::zeroed();
+        addr.svm_family = libc::AF_VSOCK as libc::sa_family_t;
+        addr.svm_port = port;
+        addr.svm_cid = libc::VMADDR_CID_HOST;
+        if libc::connect(fd, &addr as *const _ as *const libc::sockaddr, std::mem::size_of::<libc::sockaddr_vm>() as libc::socklen_t) < 0 {
+            bail!("connect to the host on vsock port {}: {}", port, io::Error::last_os_error());
+        }
+        Ok(vmflow::controlled(stream)?)
+    }
+}
+
+fn original_destination(conn: &TcpStream) -> io::Result<(Ipv4Addr, u16)> {
+    let mut addr: libc::sockaddr_in = unsafe { std::mem::zeroed() };
+    let mut len = std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t;
+    if unsafe { libc::getsockopt(conn.as_raw_fd(), libc::SOL_IP, libc::SO_ORIGINAL_DST, &mut addr as *mut _ as *mut libc::c_void, &mut len) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok((Ipv4Addr::from(u32::from_be(addr.sin_addr.s_addr)), u16::from_be(addr.sin_port)))
+}
+
+fn serve_host_connections() -> Result<()> {
+    let listener = TcpListener::bind(("0.0.0.0", HOST_PROXY_PORT)).context("listen for connections to the host")?;
+    for conn in listener.incoming().flatten() {
+        std::thread::spawn(move || {
+            if let Err(e) = connect_to_host(conn) {
+                eprintln!("fast-docker agent: {HOST_NAME}: {e:#}");
+            }
+        });
+    }
+    Ok(())
+}
+
+fn connect_to_host(conn: TcpStream) -> Result<()> {
+    let (ip, port) = original_destination(&conn)?;
+    if ip != HOST_ADDRESS {
+        return Ok(());
+    }
+    let mut host = vsock_connect_host(vmproto::HOST_CONNECT_PORT)?;
+    writeln!(host, "{port}")?;
+    splice(conn, host)
+}
+
+fn resolve_on_host(query: &[u8], transport: u8) -> Option<Vec<u8>> {
+    let question = crate::dns::parse_question(query);
+    if let Some(q) = question.as_ref().filter(|q| q.name == HOST_NAME) {
+        let answers = if matches!(q.qtype, 1 | 255) { vec![(1, HOST_ADDRESS.octets().to_vec())] } else { vec![] };
+        return Some(crate::dns::reply(query, q, 0, &answers));
+    }
+    let relayed = vsock_connect_host(vmproto::HOST_DNS_PORT).and_then(|mut host| {
+        host.write_all(&[transport])?;
+        vmproto::write_message(&mut host, query)?;
+        Ok(vmproto::read_message(&mut host)?)
+    });
+    relayed.ok().or_else(|| question.map(|q| crate::dns::reply(query, &q, 2, &[])))
+}
+
+fn serve_dns_datagrams() -> Result<()> {
+    let socket = UdpSocket::bind((HOST_ADDRESS, 53)).context("listen for DNS queries")?;
+    let mut buf = [0u8; 65535];
+    loop {
+        let (n, from) = socket.recv_from(&mut buf)?;
+        let (query, socket) = (buf[..n].to_vec(), socket.try_clone()?);
+        std::thread::spawn(move || {
+            if let Some(answer) = resolve_on_host(&query, vmproto::DNS_OVER_UDP) {
+                let _ = socket.send_to(&answer, from);
+            }
+        });
+    }
+}
+
+fn serve_dns_streams() -> Result<()> {
+    let listener = TcpListener::bind((HOST_ADDRESS, 53)).context("listen for DNS connections")?;
+    for mut conn in listener.incoming().flatten() {
+        std::thread::spawn(move || {
+            let _ = conn.set_read_timeout(Some(Duration::from_secs(5)));
+            while let Ok(query) = vmproto::read_message(&mut conn) {
+                let Some(answer) = resolve_on_host(&query, vmproto::DNS_OVER_TCP) else { return };
+                if vmproto::write_message(&mut conn, &answer).is_err() {
+                    return;
+                }
+            }
+        });
+    }
+    Ok(())
 }
 
 fn vsock_listen(port: u32) -> Result<RawFd> {
@@ -557,11 +694,28 @@ mod tests {
 
     #[test]
     fn boot_params_read_home_and_time() {
-        let p = boot_params("console=hvc0 fast-docker.home=/Users/me fast-docker.time=1765000000 fast-docker.dns=1.1.1.1,9.9.9.9 quiet");
+        let p = boot_params("console=hvc0 fast-docker.home=/Users/me fast-docker.time=1765000000 quiet");
         assert_eq!(p.home.as_deref(), Some("/Users/me"));
         assert_eq!(p.time, Some(1765000000));
-        assert_eq!(p.dns, vec!["1.1.1.1", "9.9.9.9"]);
         let none = boot_params("console=hvc0");
-        assert!(none.home.is_none() && none.dns.is_empty());
+        assert!(none.home.is_none());
+    }
+
+    #[test]
+    fn bind_sources_are_shared_known_to_the_guest_or_denied() {
+        let shared = ["/private/tmp", "/private/var/folders", "/Users/me"].map(PathBuf::from);
+        let source = |p: &str| host_source(p.into(), &shared, |p| p == Path::new("/var/run/docker.sock"));
+        for (given, want) in [
+            ("/Users/me/new", "/Users/me/new"),
+            ("/tmp/a", "/private/tmp/a"),
+            ("/var/folders/x/T", "/private/var/folders/x/T"),
+            ("/private/tmp/a", "/private/tmp/a"),
+            ("/var/run/docker.sock", "/var/run/docker.sock"),
+        ] {
+            assert_eq!(source(given).unwrap(), Path::new(want));
+        }
+        for denied in ["/Users/other", "/Users/me2/x", "/Volumes/disk", "/tmpfile"] {
+            assert!(source(denied).unwrap_err().to_string().contains("Mounts denied"), "{denied}");
+        }
     }
 }

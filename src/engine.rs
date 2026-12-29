@@ -29,8 +29,11 @@ pub fn select(args: &[String]) -> Result<std::result::Result<Vec<String>, i32>> 
         let rest = args.strip_prefix(&[crate::vmproto::ENDPOINT_COMMAND.to_string()]).unwrap_or(args);
         return Ok(Ok(rest.to_vec()));
     }
-    let client = context::Client::from_env(PathBuf::from(LOCAL_SOCKET));
     let (selection, rest) = context::take_selection(args)?;
+    if let Some(dir) = &selection.config {
+        std::env::set_var(context::CONFIG_DIR_ENV, dir);
+    }
+    let client = context::Client::from_env(PathBuf::from(LOCAL_SOCKET));
     if rest.first().is_some_and(|a| a == "context") {
         return Ok(Err(client.command(&selection, &rest[1..])?));
     }

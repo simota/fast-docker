@@ -224,7 +224,7 @@ impl ContainerFilter {
             && f.any("health", |v| if c.state.health.is_empty() { v == "none" } else { c.state.health == v })
             && f.any("isolation", |v| v == "default")
             && self.is_task.is_none_or(|want| want == c.spec.labels.contains_key("com.docker.swarm.task.id"))
-            && f.any("publish", |v| c.spec.ports.iter().any(|p| port_match(v, p.container_port, &p.proto)))
+            && f.any("publish", |v| c.spec.ports.iter().any(|p| port_match(v, p.host_port, &p.proto)))
             && f.any("expose", |v| exposed_ports(c).any(|(port, proto)| port_match(v, port, &proto)))
             && self.before.is_none_or(|t| c.created < t)
             && self.since.is_none_or(|t| c.created > t)
@@ -498,8 +498,8 @@ mod tests {
         assert_eq!(names(&cfilter(cli(&["name=/older"])).unwrap(), &cs), ["older"]);
         assert_eq!(names(&cfilter(cli(&["health=healthy"])).unwrap(), &cs), ["new"]);
         assert_eq!(names(&cfilter(cli(&["health=none"])).unwrap(), &cs), ["older"]);
-        assert_eq!(names(&cfilter(cli(&["publish=80"])).unwrap(), &cs), ["new"]);
-        assert_eq!(names(&cfilter(cli(&["publish=8080"])).unwrap(), &cs), Vec::<String>::new());
+        assert_eq!(names(&cfilter(cli(&["publish=8080/tcp"])).unwrap(), &cs), ["new"]);
+        assert_eq!(names(&cfilter(cli(&["publish=80"])).unwrap(), &cs), Vec::<String>::new());
         assert_eq!(names(&cfilter(cli(&["expose=50-60/udp"])).unwrap(), &cs), ["new"]);
         assert_eq!(names(&cfilter(cli(&["expose=80/tcp"])).unwrap(), &cs), ["new"]);
         assert_eq!(names(&cfilter(cli(&["volume=data"])).unwrap(), &cs), ["new"]);

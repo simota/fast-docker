@@ -34,7 +34,7 @@
    "edits": [
     {
      "file": "src/filters.rs",
-     "old": "&& f.any(\"publish\", |v| c.spec.ports.iter().any(|p| port_match(v, p.container_port, &p.proto)))",
+     "old": "&& f.any(\"publish\", |v| c.spec.ports.iter().any(|p| port_match(v, p.host_port, &p.proto)))",
      "new": "&& f.any(\"publish\", |_| true)"
     }
    ],

@@ -1762,8 +1762,7 @@ pub fn cmd_attach(name: &str, no_stdin: bool) -> Result<i32> {
 
 fn attach_socket(c: &Container, stdin: bool) -> Result<i32> {
     use std::io::Read;
-    use std::os::unix::net::UnixStream;
-    let mut s = UnixStream::connect(shim::attach_socket_path(c)).context("attach to container monitor")?;
+    let mut s = shim::connect_client(&c.dir()).context("attach to container monitor")?;
     s.write_all(format!("{}\n", json!({"stdin": stdin, "stdout": true, "stderr": true})).as_bytes())?;
     let tty = c.spec.tty;
     let raw = if tty && stdin { crate::tty::RawMode::enable(0) } else { None };
