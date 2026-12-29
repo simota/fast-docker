@@ -49,7 +49,8 @@ fast-docker run --rm alpine echo hello
 
 ## Verify
 
-- `make check` on Linux, `scripts/dev.sh make check` elsewhere (the `tests/bug_pbt_system` target needs Linux-only crates): `scripts/check_refs.py`, `tests/bug_pbt/ledger.py`, `cargo clippy --all-targets -- -D warnings`, `cargo test`; passes when it exits 0. CI runs the same target.
+- `make check`: `scripts/check_refs.py`, `tests/bug_pbt/ledger.py`, clippy with warnings denied, `cargo test`; passes when it exits 0. CI runs it on Linux and macOS.
+- On macOS it covers the macOS build only; `scripts/dev.sh make check` covers the Linux code and `tests/bug_pbt_system`
 
 ## Build and install
 
@@ -72,6 +73,7 @@ fast-docker run --rm alpine echo hello
 
 ## Tests
 
+- Tests of one feature: [docs/feature-map.md](docs/feature-map.md)
 - Unit tests, as root: `cargo test` (any profile; also `scripts/dev.sh cargo test --release`); from a non-root shell set `CARGO_TARGET_<TRIPLE>_RUNNER="sudo -E"`, as CI does
 - CI (`.github/workflows/ci.yml`) runs `make check` and the CLI/API parity check
 - CLI/API parity (inside `scripts/dev.sh bash`, or any root shell with cgroup v2 and a docker CLI): `FAST_DOCKER=target/release/fast-docker DOCKER=docker-cli tests/compat/cli_api_parity.sh` runs the same commands through `fast-docker` and through the docker CLI against fast-docker's Engine API and fails on any difference

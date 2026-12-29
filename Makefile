@@ -18,8 +18,20 @@ all: build
 check:
 	python3 scripts/check_refs.py
 	python3 tests/bug_pbt/ledger.py
-	$(CARGO) clippy --all-targets -- -D warnings
-	$(CARGO) test
+	$(CHECK_CODE)
+
+ifeq ($(UNAME_S),Darwin)
+define CHECK_CODE
+$(CARGO) clippy --bins -- -D warnings
+$(CARGO) clippy --bins --profile test -- -D warnings
+$(CARGO) test --bins
+endef
+else
+define CHECK_CODE
+$(CARGO) clippy --all-targets -- -D warnings
+$(CARGO) test
+endef
+endif
 
 ifeq ($(UNAME_S),Linux)
 build:

@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Fails when a repository path named in a doc or a source comment does not exist.
+"""Fails when a repository path named in a doc or a source comment does not exist, or
+when a module is missing from the Source map in README.md.
 
 Checked: relative Markdown links and backticked repository paths (src/, tests/,
 scripts/, docs/, init/, .github/, .cargo/) in tracked *.md files, and docs/ paths in
 comments of tracked sources and in JSON data. Prints one line per broken reference: FILE:LINE: PATH.
+Every tracked src/**/*.rs is named in the Source map, itself or by a listed directory.
 """
 import os
 import re
@@ -32,9 +34,18 @@ def exists(base, ref):
     return os.path.exists(cand)
 
 
+def unlisted(paths):
+    readme = open(os.path.join(REPO, "README.md"), encoding="utf-8").read()
+    source_map = re.search(r"^## Source map$(.*?)(?=^## |\Z)", readme, re.M | re.S).group(1)
+    named = TICK.findall(source_map)
+    dirs = tuple(n for n in named if n.startswith("src/") and n.endswith("/"))
+    return [p for p in paths if p.startswith("src/") and p.endswith(".rs") and p not in named and not p.startswith(dirs)]
+
+
 def main():
     broken = []
-    for path in tracked():
+    paths = tracked()
+    for path in paths:
         full = os.path.join(REPO, path)
         base = os.path.dirname(path)
         if path.endswith(".md"):
@@ -52,10 +63,13 @@ def main():
                 for ref in DOCREF.findall(text):
                     if not exists("", ref):
                         broken.append(f"{path}:{no}: {ref}")
+    missing = unlisted(paths)
     for b in broken:
         print(b)
-    print(f"check_refs: {len(broken)} broken reference(s)")
-    return 1 if broken else 0
+    for m in missing:
+        print(f"README.md: Source map does not list {m}")
+    print(f"check_refs: {len(broken)} broken reference(s), {len(missing)} unlisted module(s)")
+    return 1 if broken or missing else 0
 
 
 if __name__ == "__main__":
