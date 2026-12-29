@@ -11,7 +11,12 @@ GUEST_BIN := target/$(GUEST_TARGET)/release/fast-docker
 VM_DIR := target/release/vm
 GUEST_ENV := CC_aarch64_unknown_linux_musl=$(CURDIR)/scripts/zig-cc AR_aarch64_unknown_linux_musl="zig ar" CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld
 
-.PHONY: all build install uninstall guest vm check
+DIST_DIR := target/dist
+DIST_NAME := fast-docker-$(UNAME_S)-$(shell uname -m)
+DIST_STAGE := $(DIST_DIR)/$(DIST_NAME)
+DIST_LICENSE_DIR := $(DIST_STAGE)/share/doc/fast-docker
+
+.PHONY: all build install uninstall guest vm check dist
 
 all: build
 
@@ -43,6 +48,10 @@ install: build
 
 uninstall:
 	rm -f $(DESTDIR)$(BINDIR)/fast-docker
+
+DIST_TARGET := $(shell uname -m)-unknown-linux-musl
+DIST_BUILD := CARGO_BUILD_TARGET=$(DIST_TARGET) $(MAKE) install BIN=target/$(DIST_TARGET)/release/fast-docker
+DIST_TAR := tar --owner=0 --group=0
 else ifeq ($(UNAME_S),Darwin)
 build: vm
 	$(CARGO) build --release
@@ -63,7 +72,19 @@ install: build
 uninstall:
 	rm -f $(DESTDIR)$(BINDIR)/fast-docker
 	rm -rf $(DESTDIR)$(SHAREDIR)
+
+DIST_BUILD := $(MAKE) install
+DIST_TAR := COPYFILE_DISABLE=1 tar --uid 0 --gid 0
 else
-build install uninstall:
+build install uninstall dist:
 	$(error fast-docker runs on Linux, or on macOS through its own Linux VM; $(UNAME_S) is not supported)
+endif
+
+ifneq ($(DIST_BUILD),)
+dist:
+	rm -rf $(DIST_STAGE)
+	$(DIST_BUILD) DESTDIR=$(CURDIR)/$(DIST_STAGE) PREFIX= BINDIR=/bin SHAREDIR=/share/fast-docker
+	install -d $(DIST_LICENSE_DIR)
+	install -m 0644 LICENSE $(DIST_LICENSE_DIR)/LICENSE
+	cd $(DIST_STAGE) && find bin share -type f | $(DIST_TAR) -czf ../$(DIST_NAME).tar.gz -T -
 endif
