@@ -276,7 +276,19 @@ fn ipv4_range(cidr: &str) -> Option<(u32, u32)> {
     Some((start, start | !mask))
 }
 
+fn ipv6_range(cidr: &str) -> Option<(u128, u128)> {
+    let (ip, len) = cidr.split_once('/')?;
+    let ip: Ipv6Addr = ip.parse().ok()?;
+    let len: u32 = len.parse().ok().filter(|l| *l <= 128)?;
+    let mask = if len == 0 { 0 } else { u128::MAX << (128 - len) };
+    let start = u128::from(ip) & mask;
+    Some((start, start | !mask))
+}
+
 fn subnets_overlap(a: &str, b: &str) -> bool {
+    if let (Some((a0, a1)), Some((b0, b1))) = (ipv6_range(a), ipv6_range(b)) {
+        return a0 <= b1 && b0 <= a1;
+    }
     match (ipv4_range(a), ipv4_range(b)) {
         (Some((a0, a1)), Some((b0, b1))) => a0 <= b1 && b0 <= a1,
         _ => false,
@@ -348,6 +360,11 @@ fn create_local(name: &str, opts: CreateNet) -> Result<Network> {
         options.insert(VXLAN_OPTION.into(), vni.to_string());
     }
     let explicit6 = pick(true);
+    if let Some((s6, _)) = explicit6.as_ref().filter(|_| driver == "bridge") {
+        if all.iter().any(|n| subnets_overlap(&n.subnet6, s6)) {
+            bail!("invalid pool request: Pool overlaps with other one on this address space");
+        }
+    }
     let subnet6_auto = explicit6.is_none();
     let ipv6 = opts.ipv6 || explicit6.is_some();
     let (subnet6, gateway6) = if ipv6 {
@@ -1174,30 +1191,39 @@ pub fn host_resolv(dns: &[String], search: &[String], options: &[String]) -> Str
 /// `host_resolv` without `--dns`: the host's resolv.conf `host` with its
 /// loopback nameservers dropped and `search`/`options` overriding the host's.
 fn resolv_from_host(host: &str, search: &[String], options: &[String]) -> String {
-    let mut out = String::new();
-    let options_line = if options.is_empty() { String::new() } else { format!("options {}\n", options.join(" ")) };
-    if !search.is_empty() {
-        out.push_str(&format!("search {}\n", search.join(" ")));
-    }
-    let mut has_ns = false;
+    let mut nameservers = String::new();
+    let mut host_search = None;
+    let mut host_options: Vec<&str> = Vec::new();
+    let mut others = String::new();
     for line in host.lines() {
         let t = line.trim();
         if t.starts_with("nameserver") {
-            if t.contains(" 127.") || t.contains("::1") {
-                continue;
+            if !t.contains(" 127.") && !t.contains("::1") {
+                nameservers.push_str(&format!("{}\n", line));
             }
-            has_ns = true;
+        } else if let Some(s) = t.strip_prefix("search") {
+            host_search = Some(s.trim());
+        } else if let Some(o) = t.strip_prefix("options") {
+            host_options.push(o.trim());
+        } else {
+            others.push_str(&format!("{}\n", line));
         }
-        if (t.starts_with("search") && !search.is_empty()) || (t.starts_with("options") && !options.is_empty()) {
-            continue;
-        }
-        out.push_str(line);
-        out.push('\n');
     }
-    if !has_ns {
-        out.push_str("nameserver 8.8.8.8\nnameserver 8.8.4.4\n");
+    if nameservers.is_empty() {
+        nameservers.push_str("nameserver 8.8.8.8\nnameserver 8.8.4.4\n");
     }
-    out.push_str(&options_line);
+    let mut out = nameservers;
+    if !search.is_empty() {
+        out.push_str(&format!("search {}\n", search.join(" ")));
+    } else if let Some(s) = host_search {
+        out.push_str(&format!("search {}\n", s));
+    }
+    if !options.is_empty() {
+        out.push_str(&format!("options {}\n", options.join(" ")));
+    } else if !host_options.is_empty() {
+        out.push_str(&format!("options {}\n", host_options.join(" ")));
+    }
+    out.push_str(&others);
     out
 }
 

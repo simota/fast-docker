@@ -45,6 +45,5 @@
     }
    ]
   }
- ],
- "note": "CURRENT BUG at HEAD: without --dns (host-derived resolv.conf), --dns-search still puts the search line before the host's nameservers; a60_prop_host_derived_resolv_keeps_the_same_layout is #[ignore]d with the counterexample."
+ ]
 }

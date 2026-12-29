@@ -198,7 +198,8 @@ pub fn supervise(id: &str, attach: Option<AttachIo>, result_fd: RawFd, wait_clie
     let listeners = match network::bind_ports(&mut ports) {
         Ok(l) => l,
         Err(e) => {
-            let msg = format!("failed to set up container networking: driver failed programming external connectivity on endpoint {} ({}): {}", c.name, util::random_id_stable(&c.id, &c.spec.network), e);
+            let endpoint = network::find(&c.spec.network).map(|n| network::endpoint_id(&c.id, &n)).unwrap_or_default();
+            let msg = format!("failed to set up container networking: driver failed programming external connectivity on endpoint {} ({}): {}", c.name, endpoint, e);
             report(result_fd, &format!("err 125 {}", msg));
             c.update_state(|s| {
                 s.status = "created".into();
@@ -295,8 +296,8 @@ pub fn supervise(id: &str, attach: Option<AttachIo>, result_fd: RawFd, wait_clie
             s.prefix_len = plen;
             s.endpoints = eps.clone();
         })?;
-        report(result_fd, &format!("ok {}", l.pid));
         crate::events::container("start", &cur, &[]);
+        report(result_fd, &format!("ok {}", l.pid));
         let dns = l.dns_pid;
         let proxy = if !listeners.is_empty() && !ip.is_empty() {
             spawn_proxy(&listeners, ip.parse().unwrap_or(std::net::Ipv4Addr::LOCALHOST))

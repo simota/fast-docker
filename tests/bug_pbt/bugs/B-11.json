@@ -28,6 +28,5 @@
         }
       ]
     }
-  ],
-  "note": "CURRENT BUG AT HEAD: lifecycle::b11_prop_restart_reported_after_start (strict order, #[ignore] fails at HEAD): the CLI emits restart as soon as the shim reports the start, while the shim emits start only after reporting, so restart can precede start (counterexample [Restart(0), Wait, Start]). The mutant's property compares a restart's start/restart pair in either order."
+  ]
 }

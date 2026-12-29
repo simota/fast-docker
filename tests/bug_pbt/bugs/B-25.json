@@ -55,6 +55,5 @@
     }
    ]
   }
- ],
- "note": "CURRENT BUG at HEAD: overlapping explicit IPv6 subnets are accepted (create_local checks IPv4 only; e.g. fd00::/48 twice). b25_prop_explicit_ipv6_subnets_never_overlap is #[ignore]d with the counterexample."
+ ]
 }
