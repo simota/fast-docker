@@ -1454,10 +1454,17 @@ impl Builder<'_> {
                     let name = s.rsplit('/').next().filter(|n| !n.is_empty()).unwrap_or("index.html").to_string();
                     let t = target_in(&name);
                     fs::create_dir_all(t.parent().unwrap())?;
-                    let mut data = Vec::new();
-                    resp.into_reader().read_to_end(&mut data)?;
-                    h.update(&data);
-                    fs::write(&t, &data)?;
+                    let mut body = resp.into_reader();
+                    let mut file = fs::File::create(&t)?;
+                    let mut buf = vec![0u8; 1 << 16];
+                    loop {
+                        let n = body.read(&mut buf)?;
+                        if n == 0 {
+                            break;
+                        }
+                        h.update(&buf[..n]);
+                        file.write_all(&buf[..n])?;
+                    }
                     fs::set_permissions(&t, fs::Permissions::from_mode(0o600))?;
                     continue;
                 }
