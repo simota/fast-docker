@@ -65,7 +65,7 @@ Entry and interfaces
 - `src/errdefs.rs` — typed errors: invalid parameters, ordinary container lookup failures and store read failures; the API preserves read failures as 500 responses
 - `src/filters.rs` — list and prune filters (`--filter k=v` and `?filters=`): accepted keys, value validation and matching for containers, images, networks, volumes and prunes, shared by the CLI and the API
 - `src/events.rs` — event log for `events` / `GET /events`
-- `src/inspect.rs`, `src/format.rs` — inspect JSON, Go-template `--format`
+- `src/inspect.rs`, `src/template.rs`, `src/format.rs` — inspect JSON, Go templates, `--format` output
 - `src/util.rs` — data root, ID generation and shared helpers
 
 Containers

@@ -94,6 +94,8 @@ mod swarm_cli;
 #[cfg(target_os = "linux")]
 mod swarm_rpc;
 #[cfg(target_os = "linux")]
+mod template;
+#[cfg(target_os = "linux")]
 mod term;
 #[cfg(target_os = "linux")]
 mod transfer;

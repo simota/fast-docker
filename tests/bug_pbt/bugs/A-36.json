@@ -20,7 +20,7 @@
       "test": "format::bug_pbt_g3::a36_prop_strict_render_fails_exactly_on_missing_map_keys",
       "edits": [
         {
-          "file": "src/format.rs",
+          "file": "src/template.rs",
           "old": "fn lookup_checked(v: &Value, path: &str, tok: &str, ctx: &Ctx) -> Result<Value> {\n    if !ctx.strict {",
           "new": "fn lookup_checked(v: &Value, path: &str, tok: &str, ctx: &Ctx) -> Result<Value> {\n    if !ctx.strict || true {"
         }
@@ -33,7 +33,7 @@
       "test": "format::bug_pbt_g3::a36_prop_strict_render_fails_exactly_on_missing_map_keys",
       "edits": [
         {
-          "file": "src/format.rs",
+          "file": "src/template.rs",
           "old": "key_offset: consumed.saturating_sub(1), key: part.to_string() }));\n                }\n            },\n            _ => &NULL,",
           "new": "key_offset: consumed, key: part.to_string() }));\n                }\n            },\n            _ => &NULL,"
         }
