@@ -104,6 +104,8 @@ mod watch;
 
 #[cfg(target_os = "macos")]
 mod machine;
+#[cfg(target_os = "macos")]
+mod menubar;
 #[cfg(target_os = "linux")]
 mod vmguest;
 mod tty;

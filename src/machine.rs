@@ -1,3 +1,4 @@
+use crate::menubar::{self, MenuBar, Status};
 use crate::tty::{is_tty, RawMode};
 use crate::vmproto::{self, ExecRequest, Frame};
 use anyhow::{anyhow, bail, Context, Result};
@@ -58,6 +59,7 @@ pub fn main() -> i32 {
     let args: Vec<String> = std::env::args().collect();
     let result = match args.get(1).map(String::as_str) {
         Some("__vmhost") => vmhost_main(&args[2..]),
+        Some(menubar::COMMAND) => menubar::main(),
         Some("machine") => machine_cmd(&args[2..]),
         _ => forward(&args[1..]),
     };
@@ -614,6 +616,7 @@ struct Forwarder {
     host: Arc<Host>,
     listeners: Mutex<HashMap<(String, u16), PortListener>>,
     reconciling: Mutex<()>,
+    menubar: MenuBar,
 }
 
 fn api_get(host: &Host, path: &str) -> Result<Vec<u8>> {
@@ -671,7 +674,9 @@ impl Forwarder {
                 return;
             }
         };
-        let want = published(&serde_json::from_slice(&body).unwrap_or_default());
+        let containers: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+        self.menubar.show(Status::Running { containers: containers.as_array().map_or(0, Vec::len) });
+        let want = published(&containers);
         let mut listeners = self.listeners.lock().unwrap();
         let gone: Vec<(String, u16)> = listeners.keys().filter(|k| !want.contains(k)).cloned().collect();
         for key in gone {
@@ -760,9 +765,11 @@ fn vmhost_main(args: &[String]) -> Result<i32> {
     let (cpus, memory) = start_flags(args)?;
     fs::write(paths.file("vmhost.pid"), std::process::id().to_string())?;
     let config = configure(&paths, cpus, memory)?;
+    let menubar = MenuBar::launch();
+    menubar.show(Status::Starting);
     let host = Arc::new(Host::boot(&config)?);
     wait_ready(&host)?;
-    let fwd = Arc::new(Forwarder { host: host.clone(), listeners: Mutex::new(HashMap::new()), reconciling: Mutex::new(()) });
+    let fwd = Arc::new(Forwarder { host: host.clone(), listeners: Mutex::new(HashMap::new()), reconciling: Mutex::new(()), menubar });
     fwd.reconcile();
     std::thread::spawn({
         let fwd = fwd.clone();

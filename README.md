@@ -114,6 +114,7 @@ Swarm
 macOS
 
 - `src/machine.rs` — macOS: Virtualization.framework VM host, command and API forwarding over vsock, port forwarding
+- `src/menubar.rs` — macOS menu bar icon: VM state and running container count, drawn by a child of the VM host process
 - `src/vmguest.rs`, `src/vmproto.rs` — VM guest init and vsock agent; frame protocol shared with the host
 - `scripts/vm-assets.sh` — VM kernel and initramfs (Alpine `linux-virt`, minirootfs, guest `fast-docker`)
 
