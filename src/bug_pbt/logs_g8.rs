@@ -12,6 +12,7 @@
 use super::*;
 use proptest::prelude::*;
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 struct Dir(PathBuf);
@@ -74,6 +75,16 @@ struct Run {
     got: Vec<usize>,
     /// Sequence numbers in the file at the log path when the follower ended.
     final_file: Vec<usize>,
+    /// Sequence numbers held by the log files at any of the follower's reopens.
+    on_disk: BTreeSet<usize>,
+}
+
+fn numbers(file: &Path) -> Vec<usize> {
+    fs::read_to_string(file)
+        .unwrap_or_default()
+        .lines()
+        .map(|l| number(serde_json::from_str::<serde_json::Value>(l).unwrap()["log"].as_str().unwrap()))
+        .collect()
 }
 
 fn run(s: &Schedule) -> Run {
@@ -87,6 +98,7 @@ fn run(s: &Schedule) -> Run {
         after: Vec<usize>,
         step: usize,
         race: usize,
+        on_disk: BTreeSet<usize>,
     }
     impl W {
         fn put(&mut self, n: usize, record: bool) {
@@ -99,7 +111,7 @@ fn run(s: &Schedule) -> Run {
             }
         }
     }
-    let w = RefCell::new(W { w: LogWriter::open_rotating(&path, true, max_size, s.max_file), next: 0, after: Vec::new(), step: 0, race: 0 });
+    let w = RefCell::new(W { w: LogWriter::open_rotating(&path, true, max_size, s.max_file), next: 0, after: Vec::new(), step: 0, race: 0, on_disk: BTreeSet::new() });
     w.borrow_mut().put(s.before, false);
     let opts = ReadOpts { follow: true, tail: Some(0), since: None, until: None, timestamps: false, details: false };
     let mut got = Vec::new();
@@ -122,17 +134,14 @@ fn run(s: &Schedule) -> Run {
             let mut w = w.borrow_mut();
             let race = std::mem::take(&mut w.race);
             w.put(race, true);
+            w.on_disk.extend((1..4).map(|i| rotated(p, i)).chain([p.to_path_buf()]).flat_map(|f| numbers(&f)));
             fs::File::open(p)
         },
     )
     .unwrap();
-    let final_file = fs::read_to_string(&path)
-        .unwrap_or_default()
-        .lines()
-        .map(|l| number(serde_json::from_str::<serde_json::Value>(l).unwrap()["log"].as_str().unwrap()))
-        .collect();
-    let after = w.into_inner().after;
-    Run { after, got, final_file }
+    let final_file = numbers(&path);
+    let W { after, on_disk, .. } = w.into_inner();
+    Run { after, got, final_file, on_disk }
 }
 
 proptest! {
@@ -160,20 +169,34 @@ proptest! {
         }
     }
 
-    /// D-35/D-36 full contract: the follower outputs exactly the records
-    /// written after it started, each once, in order. Fails at HEAD: when the
-    /// follower is idle and the file it reads is rotated away, it switches to
-    /// the new file without draining what was appended to the old one first
-    /// (at least the record that triggered the rotation). Minimal counterexample
-    /// (proptest): `Schedule { max_size: 0 (1 byte), max_file: 1, before: 0,
-    /// steps: [(1, 0)] }`: record 0 is written while the follower is idle and
-    /// rotates the file at once; the follower switches to the new, empty file
-    /// and emits nothing. The same happens with max_file 2 and 3.
+    /// D-35: the follower emits every record written after it started that a
+    /// log file still holds when it notices a rotation.
     #[test]
-    #[ignore = "fails at HEAD: follow switches to a rotated-in file without draining the old one"]
+    fn d35_prop_follower_reads_every_record_still_on_disk(s in schedule(1u32..4)) {
+        let r = run(&s);
+        for n in r.on_disk.iter().filter(|n| r.after.contains(n)) {
+            prop_assert!(r.got.contains(n), "record {} was on disk but not emitted: got {:?}, on disk {:?}", n, r.got, r.on_disk);
+        }
+    }
+
+    /// D-35/D-36 full contract: the follower outputs exactly the records
+    /// written after it started, each once, in order. Counterexample at HEAD:
+    /// max_file 1 and two rotations between two polls; the first replacement
+    /// file is deleted before the follower can open it.
+    #[test]
+    #[ignore = "fails at HEAD: records in files that rotation deletes between two polls are lost"]
     fn d35_prop_follower_outputs_exactly_the_records_written_after_start(s in schedule(1u32..4)) {
         let r = run(&s);
         prop_assert_eq!(r.got, r.after);
+    }
+}
+
+/// D-35: the record that triggers the rotation is read from the file rotated away.
+#[test]
+fn d35_example_record_that_rotates_the_file_is_emitted() {
+    for max_file in 1..4 {
+        let r = run(&Schedule { max_size: 0, max_file, before: 0, steps: vec![(1, 0)] });
+        assert_eq!(r.got, [0], "max_file {}", max_file);
     }
 }
 
@@ -282,13 +305,9 @@ proptest! {
         check_details(&attrs, &lines, timestamps, |s| s.to_string())?;
     }
 
-    /// C-21 with any attrs text. Fails at HEAD (and differs from Docker, whose
-    /// `attrsByteSlice` url.QueryEscape()s keys and values): fast-docker prints
-    /// keys and values raw, so `,` `=` and spaces in a value make the details
-    /// ambiguous. Minimal counterexample (proptest): attrs {"A": " "}, line ""
-    /// prints `A=  ` where Docker prints `A=+ `.
+    /// C-21 with any attrs text: moby's `attrsByteSlice` url.QueryEscape()s keys
+    /// and values.
     #[test]
-    #[ignore = "fails at HEAD: --details does not query-escape attrs as Docker does"]
     fn c21_prop_details_escape_attrs_like_docker(
         attrs in attrs("[ -~é]{0,6}"),
         lines in proptest::collection::vec("[ -~]{0,12}", 1..3),

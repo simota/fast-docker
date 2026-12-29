@@ -8,12 +8,12 @@
   "contract": "json-file records keep the attrs selected by labels/env log options; logs --details prints them as k=v pairs joined by ',' (sorted by key) and a space before the line (after the timestamp); without --details the line is unchanged",
   "status": "pbt",
   "tests": [
-    "logs::bug_pbt_g8::c21_prop_details_print_the_recorded_attrs"
+    "logs::bug_pbt_g8::c21_prop_details_print_the_recorded_attrs",
+    "logs::bug_pbt_g8::c21_prop_details_escape_attrs_like_docker"
   ],
   "examples": [
     "logs::bug_pbt_g8::c21_example_details_print_label_attrs"
   ],
-  "note": "Docker query-escapes attrs keys/values in --details (moby attrsByteSlice uses url.QueryEscape); fast-docker prints them raw. The ignored property logs::bug_pbt_g8::c21_prop_details_escape_attrs_like_docker keeps the counterexample; the adopted property uses keys/values that QueryEscape leaves unchanged.",
   "mutants": [
     {
       "name": "c21_attrs_not_recorded",

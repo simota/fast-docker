@@ -441,13 +441,97 @@ fn reopen_rotated(path: &Path, ino: &mut u64, open: &mut impl FnMut(&Path) -> io
     Some(f)
 }
 
+/// The files rotated away from `path` after inode `from` and before inode
+/// `to`, oldest first.
+fn rotated_between(path: &Path, from: u64, to: u64) -> Vec<fs::File> {
+    use std::os::unix::fs::MetadataExt;
+    let mut newer: Vec<(u64, fs::File)> = Vec::new();
+    for i in 1..100 {
+        let Ok(f) = fs::File::open(rotated(path, i)) else { break };
+        let Ok(ino) = f.metadata().map(|m| m.ino()) else { break };
+        if ino == from {
+            break;
+        }
+        if ino == to {
+            newer.clear();
+        } else if !newer.iter().any(|(n, _)| *n == ino) {
+            newer.push((ino, f));
+        }
+    }
+    newer.into_iter().rev().map(|(_, f)| f).collect()
+}
+
+/// Passes each complete line up to the end of the file to `emit`, keeping an
+/// unfinished one in `partial`; false when `emit` stopped the replay.
+fn emit_lines(reader: &mut impl BufRead, partial: &mut String, emit: &mut impl FnMut(&str) -> bool) -> io::Result<bool> {
+    while reader.read_line(partial)? > 0 {
+        if partial.ends_with('\n') {
+            if !emit(partial) {
+                return Ok(false);
+            }
+            partial.clear();
+        }
+    }
+    Ok(true)
+}
+
+fn follow(
+    path: &Path,
+    mut reader: BufReader<fs::File>,
+    mut ino: u64,
+    mut partial: String,
+    mut alive: impl FnMut() -> bool,
+    mut emit: impl FnMut(&str) -> bool,
+    mut open: impl FnMut(&Path) -> io::Result<fs::File>,
+) -> Result<()> {
+    let mut idle_after_dead = 0;
+    loop {
+        if !emit_lines(&mut reader, &mut partial, &mut emit)? {
+            return Ok(());
+        }
+        if !alive() {
+            idle_after_dead += 1;
+            if idle_after_dead > 2 {
+                return Ok(());
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let from = ino;
+        if let Some(f) = reopen_rotated(path, &mut ino, &mut open) {
+            let had_log = reader.get_ref().metadata()?.is_file();
+            let missed = if had_log { rotated_between(path, from, ino) } else { Vec::new() };
+            if !emit_lines(&mut reader, &mut partial, &mut emit)? {
+                return Ok(());
+            }
+            for m in missed {
+                partial.clear();
+                if !emit_lines(&mut BufReader::new(m), &mut partial, &mut emit)? {
+                    return Ok(());
+                }
+            }
+            partial.clear();
+            reader = BufReader::new(f);
+            continue;
+        }
+        let pos = reader.stream_position()?;
+        reader.seek(SeekFrom::Start(pos))?;
+    }
+}
+
+/// The `--details` column: `k=v` pairs, each side escaped as Go's
+/// `url.QueryEscape` does.
+fn details(e: &Entry) -> String {
+    let escape = |s: &str| crate::engine::enc(s).replace("%20", "+");
+    e.attrs.iter().map(|(k, v)| format!("{}={}", escape(k), escape(v))).collect::<Vec<_>>().join(",")
+}
+
 /// [`read`] with the follow loop's reopen done by `open`.
 fn read_opening(
     path: &PathBuf,
     opts: &ReadOpts,
-    mut alive: impl FnMut() -> bool,
+    alive: impl FnMut() -> bool,
     mut sink: impl FnMut(&Entry, &[u8]) -> bool,
-    mut open: impl FnMut(&Path) -> io::Result<fs::File>,
+    open: impl FnMut(&Path) -> io::Result<fs::File>,
 ) -> Result<()> {
     use std::os::unix::fs::MetadataExt;
     let mut old: Vec<PathBuf> = (1..100).map(|i| rotated(path, i)).take_while(|p| p.exists()).collect();
@@ -498,7 +582,7 @@ fn read_opening(
         Err(_) if !had_old_lines => return Ok(()),
         Err(_) => fs::File::open("/dev/null")?,
     };
-    let mut ino = file.metadata().map(|m| m.ino()).unwrap_or(0);
+    let ino = file.metadata().map(|m| m.ino()).unwrap_or(0);
     // A current-file error must fail before emitting even the older history.
     // The validation pass avoids retaining one allocation per historical line.
     let mut current = Snapshot::scan(file, false, count_through)?;
@@ -520,7 +604,7 @@ fn read_opening(
                 out.push(b' ');
             }
             if opts.details {
-                out.extend_from_slice(e.attrs.iter().map(|(k, v)| format!("{}={}", k, v)).collect::<Vec<_>>().join(",").as_bytes());
+                out.extend_from_slice(details(e).as_bytes());
                 out.push(b' ');
             }
             out.extend_from_slice(&e.log);
@@ -572,38 +656,7 @@ fn read_opening(
     // History descriptors have gone. A long-running follower only needs its
     // current file and a replacement while switching to a new inode.
     reservation.shrink(2);
-    let mut partial = buf;
-    let mut idle_after_dead = 0;
-    loop {
-        let mut chunk = String::new();
-        let n = reader.read_line(&mut chunk)?;
-        if n > 0 {
-            partial.push_str(&chunk);
-            if partial.ends_with('\n') {
-                if let Some(e) = parse_line(&partial) {
-                    if !emit(&e, &mut sink) {
-                        return Ok(());
-                    }
-                }
-                partial.clear();
-            }
-            continue;
-        }
-        if !alive() {
-            idle_after_dead += 1;
-            if idle_after_dead > 2 {
-                return Ok(());
-            }
-        }
-        std::thread::sleep(std::time::Duration::from_millis(100));
-        if let Some(f) = reopen_rotated(path, &mut ino, &mut open) {
-            reader = BufReader::new(f);
-            partial.clear();
-            continue;
-        }
-        let pos = reader.stream_position()?;
-        reader.seek(SeekFrom::Start(pos))?;
-    }
+    follow(path, reader, ino, buf, alive, |line| parse_line(line).is_none_or(|e| emit(&e, &mut sink)), open)
 }
 
 // Fallback for EMFILE/ENFILE before the first payload: buffers each file and
@@ -612,9 +665,9 @@ fn read_opening(
 fn read_buffered(
     path: &PathBuf,
     opts: &ReadOpts,
-    mut alive: impl FnMut() -> bool,
+    alive: impl FnMut() -> bool,
     mut sink: impl FnMut(&Entry, &[u8]) -> bool,
-    mut open: impl FnMut(&Path) -> io::Result<fs::File>,
+    open: impl FnMut(&Path) -> io::Result<fs::File>,
 ) -> Result<()> {
     use std::os::unix::fs::MetadataExt;
     let mut lines: Vec<String> = Vec::new();
@@ -630,7 +683,7 @@ fn read_buffered(
         Err(_) if lines.is_empty() => return Ok(()),
         Err(_) => fs::File::open("/dev/null")?,
     };
-    let mut ino = file.metadata().map(|m| m.ino()).unwrap_or(0);
+    let ino = file.metadata().map(|m| m.ino()).unwrap_or(0);
     let mut reader = BufReader::new(file);
     let mut buf = String::new();
     while reader.read_line(&mut buf)? > 0 {
@@ -656,7 +709,7 @@ fn read_buffered(
                 out.push(b' ');
             }
             if opts.details {
-                out.extend_from_slice(e.attrs.iter().map(|(k, v)| format!("{}={}", k, v)).collect::<Vec<_>>().join(",").as_bytes());
+                out.extend_from_slice(details(e).as_bytes());
                 out.push(b' ');
             }
             out.extend_from_slice(&e.log);
@@ -675,38 +728,7 @@ fn read_buffered(
     if !opts.follow {
         return Ok(());
     }
-    let mut partial = pending;
-    let mut idle_after_dead = 0;
-    loop {
-        let mut chunk = String::new();
-        let n = reader.read_line(&mut chunk)?;
-        if n > 0 {
-            partial.push_str(&chunk);
-            if partial.ends_with('\n') {
-                if let Some(e) = parse_line(&partial) {
-                    if !emit(&e, &mut sink) {
-                        return Ok(());
-                    }
-                }
-                partial.clear();
-            }
-            continue;
-        }
-        if !alive() {
-            idle_after_dead += 1;
-            if idle_after_dead > 2 {
-                return Ok(());
-            }
-        }
-        std::thread::sleep(std::time::Duration::from_millis(100));
-        if let Some(f) = reopen_rotated(path, &mut ino, &mut open) {
-            reader = BufReader::new(f);
-            partial.clear();
-            continue;
-        }
-        let pos = reader.stream_position()?;
-        reader.seek(SeekFrom::Start(pos))?;
-    }
+    follow(path, reader, ino, pending, alive, |line| parse_line(line).is_none_or(|e| emit(&e, &mut sink)), open)
 }
 
 #[cfg(test)]
