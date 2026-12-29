@@ -56,6 +56,7 @@ fast-docker run --rm alpine echo hello
 
 - Install a release (Linux x86_64 and aarch64): `curl -fsSL "https://github.com/simota/fast-docker/releases/latest/download/fast-docker-$(uname -s)-$(uname -m).tar.gz" | sudo tar -xz --no-same-owner -C /usr/local`
 - Install a release (macOS, Apple Silicon): `mkdir -p "$HOME/.local"`, then the same `curl` piped to `tar -xz -C "$HOME/.local"`
+- VM image (macOS): the first `fast-docker machine start` or container command after an install or upgrade runs `scripts/vm-assets.sh`, which downloads the Linux kernel and packages from Alpine Linux (`ALPINE_MIRROR` selects a mirror) into `~/.fast-docker/vm`
 - Release archive: `make dist` writes `target/dist/fast-docker-<OS>-<arch>.tar.gz` (Linux needs `musl-gcc` and `rustup target add <arch>-unknown-linux-musl`); pushing a `v<version>` tag that matches `Cargo.toml` attaches the archives and `SHA256SUMS` to its GitHub release (`.github/workflows/release.yml`)
 - Build (Linux, privileged dev container): `scripts/dev.sh cargo build --release`
 - Install (Linux): `make install` (`PREFIX`, default `/usr/local`; `DESTDIR` for staging), `make uninstall`

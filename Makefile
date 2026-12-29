@@ -61,13 +61,14 @@ guest:
 	$(GUEST_ENV) $(CARGO) build --release --target $(GUEST_TARGET)
 
 vm: guest
-	mkdir -p $(VM_DIR)
-	scripts/vm-assets.sh $(CURDIR)/$(VM_DIR) $(CURDIR)/$(GUEST_BIN)
+	install -d $(VM_DIR)
+	install -m 0755 $(GUEST_BIN) $(VM_DIR)/guest
+	install -m 0755 scripts/vm-assets.sh $(VM_DIR)/vm-assets.sh
 
 install: build
 	install -d $(DESTDIR)$(BINDIR) $(DESTDIR)$(SHAREDIR)
 	install -m 0755 $(BIN) $(DESTDIR)$(BINDIR)/fast-docker
-	install -m 0644 $(VM_DIR)/Image $(VM_DIR)/initrd.gz $(DESTDIR)$(SHAREDIR)/
+	install -m 0755 $(VM_DIR)/guest $(VM_DIR)/vm-assets.sh $(DESTDIR)$(SHAREDIR)/
 
 uninstall:
 	rm -f $(DESTDIR)$(BINDIR)/fast-docker

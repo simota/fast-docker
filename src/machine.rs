@@ -11,6 +11,7 @@ use objc2_foundation::{NSArray, NSString, NSURL};
 use objc2_virtualization::*;
 use std::collections::HashMap;
 use std::fs;
+use std::hash::{DefaultHasher, Hasher};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpListener};
 use std::os::unix::io::{AsRawFd, FromRawFd, RawFd};
@@ -30,6 +31,7 @@ const HIDDEN_ENV: &[&str] = &["PATH", "HOME", "TMPDIR", "SHELL", "PWD", "OLDPWD"
 struct Paths {
     home: PathBuf,
     state: PathBuf,
+    vm_image: PathBuf,
     run_sock: PathBuf,
     docker_sock: PathBuf,
 }
@@ -38,22 +40,56 @@ impl Paths {
     fn new() -> Result<Paths> {
         let home = PathBuf::from(std::env::var_os("HOME").ok_or_else(|| anyhow!("HOME is not set"))?);
         let base = home.join(".fast-docker");
-        Ok(Paths { state: base.join("machine"), run_sock: base.join("run.sock"), docker_sock: base.join("docker.sock"), home })
+        Ok(Paths { state: base.join("machine"), vm_image: base.join("vm"), run_sock: base.join("run.sock"), docker_sock: base.join("docker.sock"), home })
     }
     fn file(&self, name: &str) -> PathBuf {
         self.state.join(name)
     }
 }
 
-fn assets_dir() -> Result<PathBuf> {
+fn share_dir() -> Result<PathBuf> {
     let exe = std::env::current_exe()?.canonicalize()?;
     let dir = exe.parent().unwrap_or(Path::new("/"));
     for candidate in [dir.join("vm"), dir.join("../share/fast-docker")] {
-        if candidate.join("Image").exists() && candidate.join("initrd.gz").exists() {
+        if candidate.join("guest").exists() && candidate.join("vm-assets.sh").exists() {
             return Ok(candidate);
         }
     }
-    bail!("Linux VM image not found next to {} (expected vm/Image and vm/initrd.gz, or ../share/fast-docker); build it with make", exe.display())
+    bail!("Linux guest not found next to {} (expected vm/guest and vm/vm-assets.sh, or ../share/fast-docker); build it with make", exe.display())
+}
+
+fn prepare_vm_image(share: &Path, image: &Path) -> Result<()> {
+    let (guest, script) = (share.join("guest"), share.join("vm-assets.sh"));
+    let mut hasher = DefaultHasher::new();
+    for source in [&guest, &script] {
+        hasher.write(&fs::read(source).with_context(|| format!("read {}", source.display()))?);
+    }
+    let sources = format!("{:016x}", hasher.finish());
+    let built_from = image.join("built-from");
+    if fs::read_to_string(&built_from).is_ok_and(|built| built == sources) {
+        return Ok(());
+    }
+    if is_tty(2) {
+        eprintln!("Downloading the Linux kernel and packages from Alpine Linux to build the VM image...");
+    }
+    fs::create_dir_all(image).with_context(|| format!("create {}", image.display()))?;
+    if built_from.exists() {
+        fs::remove_file(&built_from)?;
+    }
+    let out = Command::new("/bin/sh")
+        .args([&script, image, &guest])
+        .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+        .stdin(Stdio::null())
+        .output()
+        .with_context(|| format!("run {}", script.display()))?;
+    if !out.status.success() {
+        bail!(
+            "building the Linux VM image failed with {}; it needs access to dl-cdn.alpinelinux.org, or to the mirror in ALPINE_MIRROR\n{}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim_end()
+        );
+    }
+    fs::write(&built_from, sources).with_context(|| format!("write {}", built_from.display()))
 }
 
 pub fn main() -> i32 {
@@ -255,7 +291,7 @@ fn tail(path: &Path, lines: usize) -> String {
 }
 
 fn start(paths: &Paths, cpus: usize, memory: u64) -> Result<()> {
-    assets_dir()?;
+    let share = share_dir()?;
     fs::create_dir_all(&paths.state).with_context(|| format!("create {}", paths.state.display()))?;
     let lock = fs::File::create(paths.file("start.lock"))?;
     if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) } != 0 {
@@ -269,6 +305,7 @@ fn start(paths: &Paths, cpus: usize, memory: u64) -> Result<()> {
             bail!("fast-docker machine host process {} is running but not answering; see {}", pid, paths.file("host.log").display());
         }
     }
+    prepare_vm_image(&share, &paths.vm_image)?;
     let disk = paths.file("data.img");
     if !disk.exists() {
         let f = fs::File::create(&disk).with_context(|| format!("create {}", disk.display()))?;
@@ -507,13 +544,12 @@ fn host_nameservers(resolv_conf: &str) -> Vec<String> {
 }
 
 fn configure(paths: &Paths, cpus: usize, memory_mib: u64) -> Result<Retained<VZVirtualMachineConfiguration>> {
-    let assets = assets_dir()?;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs();
     let dns = host_nameservers(&fs::read_to_string("/etc/resolv.conf").unwrap_or_default()).join(",");
     let cmdline = format!("console=hvc0 rdinit=/init quiet fast-docker.home={} fast-docker.time={} fast-docker.dns={}", paths.home.display(), now, dns);
     unsafe {
-        let boot = VZLinuxBootLoader::initWithKernelURL(VZLinuxBootLoader::alloc(), &url(&assets.join("Image")));
-        boot.setInitialRamdiskURL(Some(&url(&assets.join("initrd.gz"))));
+        let boot = VZLinuxBootLoader::initWithKernelURL(VZLinuxBootLoader::alloc(), &url(&paths.vm_image.join("Image")));
+        boot.setInitialRamdiskURL(Some(&url(&paths.vm_image.join("initrd.gz"))));
         boot.setCommandLine(&NSString::from_str(&cmdline));
 
         let config = VZVirtualMachineConfiguration::new();
@@ -841,6 +877,30 @@ fn vmhost_main(args: &[String]) -> Result<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vm_image_is_rebuilt_only_after_a_failure_or_a_new_guest() {
+        let dir = std::env::temp_dir().join(format!("fast-docker-vm-image-{}", std::process::id()));
+        let (share, image) = (dir.join("share"), dir.join("vm"));
+        fs::create_dir_all(&share).unwrap();
+        let runs = || fs::read_to_string(image.join("runs")).unwrap_or_default().lines().count();
+        fs::write(share.join("guest"), "one").unwrap();
+        fs::write(share.join("vm-assets.sh"), "echo run >>\"$1/runs\"\ngrep -v broken \"$2\" >\"$1/initrd.gz\" || { echo no network >&2; exit 1; }\n").unwrap();
+
+        prepare_vm_image(&share, &image).unwrap();
+        prepare_vm_image(&share, &image).unwrap();
+        assert_eq!(runs(), 1);
+
+        fs::write(share.join("guest"), "broken").unwrap();
+        let error = prepare_vm_image(&share, &image).unwrap_err().to_string();
+        assert!(error.contains("no network") && error.contains("ALPINE_MIRROR"), "{error}");
+
+        fs::write(share.join("guest"), "one").unwrap();
+        prepare_vm_image(&share, &image).unwrap();
+        assert_eq!(runs(), 3);
+        assert_eq!(fs::read_to_string(image.join("initrd.gz")).unwrap(), "one\n");
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn published_ports_keep_ipv4_tcp_once() {
