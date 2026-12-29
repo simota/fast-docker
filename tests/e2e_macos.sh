@@ -160,6 +160,13 @@ $F volume rm mac-e2e-vol >/dev/null
 docker network create mac-e2e-crash >/dev/null
 docker volume create mac-e2e-crash >/dev/null
 for i in 1 2 3 4 5 6; do docker run -d --name mac-e2e-crash$i alpine sleep 600 >/dev/null; done
+dir=$(mktemp -d "$HOME/.fast-docker-e2e.XXXXXX")
+printf 'FROM alpine\nRUN echo layer-data >/kept\n' >"$dir/Dockerfile"
+$F build -q -t mac-e2e-crash "$dir" >/dev/null
+$F save -o "$dir/image.tar" mac-e2e-crash
+$F rmi mac-e2e-crash >/dev/null
+$F load -i "$dir/image.tar" >/dev/null
+rm -r "$dir"
 sleep 7
 kill -9 "$(cat ~/.fast-docker/machine/vmhost.pid)"
 sleep 1
@@ -167,7 +174,9 @@ $F machine start >/dev/null
 check "containers survive a killed machine" "6" "$(docker ps -a --filter name=mac-e2e-crash --format '{{.Status}}' 2>&1 | grep -c 'Exited (137)')"
 check "networks survive a killed machine" "mac-e2e-crash" "$(docker network ls 2>&1)"
 check "volumes survive a killed machine" "mac-e2e-crash" "$(docker volume ls 2>&1)"
+check "image layers survive a killed machine" "layer-data" "$(docker run --rm mac-e2e-crash cat /kept 2>&1)"
 docker rm -f mac-e2e-crash{1,2,3,4,5,6} >/dev/null
+docker rmi mac-e2e-crash >/dev/null
 docker volume rm mac-e2e-crash >/dev/null
 docker network rm mac-e2e-crash >/dev/null
 

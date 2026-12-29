@@ -1499,8 +1499,7 @@ pub fn seal_built_image(id: &str, provenance: Option<&Provenance>) -> Result<Str
         let _ = image::recover_layer_blob(d);
         if image::layer_blob_info(d).is_none() {
             let lf = layer_to_file(d, true)?;
-            fs::rename(&lf.path, image::layer_blob(d))?;
-            util::write_json(&image::layer_dir(d).with_extension("blobinfo"), &image::BlobInfo { media_type: "application/vnd.oci.image.layer.v1.tar+gzip".into(), digest: lf.digest.clone(), size: lf.size })?;
+            image::adopt_layer_blob(&lf.path, d, &image::BlobInfo { media_type: "application/vnd.oci.image.layer.v1.tar+gzip".into(), digest: lf.digest.clone(), size: lf.size })?;
         }
     }
     let layers: Vec<Value> = layer_descs(id)?

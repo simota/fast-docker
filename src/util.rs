@@ -228,6 +228,14 @@ pub fn parse_bytes(s: &str) -> Result<i64> {
     Ok((v * mult as f64) as i64)
 }
 
+pub fn sync_filesystem(dir: &Path) -> Result<()> {
+    let handle = fs::File::open(dir).with_context(|| format!("open {}", dir.display()))?;
+    match unsafe { libc::syncfs(handle.as_raw_fd()) } {
+        0 => Ok(()),
+        _ => Err(std::io::Error::last_os_error()).with_context(|| format!("sync the file system of {}", dir.display())),
+    }
+}
+
 fn start_writeback(file: &fs::File) -> std::io::Result<()> {
     match unsafe { libc::sync_file_range(file.as_raw_fd(), 0, 0, libc::SYNC_FILE_RANGE_WRITE) } {
         0 => Ok(()),
