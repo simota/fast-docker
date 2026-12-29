@@ -127,6 +127,10 @@ pub fn terminal_size(fd: libc::c_int) -> Option<(usize, usize)> {
     (ok && size.ws_col != 0).then_some((usize::from(size.ws_col), usize::from(size.ws_row)))
 }
 
+pub fn console_size() -> [u32; 2] {
+    terminal_size(0).or_else(|| terminal_size(1)).map_or([0, 0], |(width, height)| [height as u32, width as u32])
+}
+
 fn emphasis() -> bool {
     std::env::var("TERM").is_ok_and(|t| t != "dumb" && !t.is_empty()) && std::env::var_os("NO_COLOR").is_none()
 }

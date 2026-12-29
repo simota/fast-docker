@@ -1041,7 +1041,7 @@ const HOST_CONFIG_ALWAYS: [&str; 60] = [
 /// serialises, whatever the spec and API version.
 #[test]
 fn a28_prop_host_config_has_docker_always_present_keys() {
-    store_prop("api::bug_pbt_g3::a28_prop_host_config_has_docker_always_present_keys", 24, (spec_fields(), api_minor()), |(f, minor)| {
+    store_prop("api::bug_pbt_g3::a28_prop_host_config_has_docker_always_present_keys", 24, (spec_fields(), api_minor(), any::<[u32; 2]>()), |(f, minor, size)| {
         let c = put_spec_container(&f);
         let v = get(&format!("/v1.{}/containers/{}/json", minor, c.id));
         let hc = keys(&v["HostConfig"]);
@@ -1049,6 +1049,11 @@ fn a28_prop_host_config_has_docker_always_present_keys() {
         prop_assert!(missing.is_empty(), "v1.{} HostConfig lacks {:?}", minor, missing);
         prop_assert_eq!(v["HostConfig"]["CpuCount"].as_i64(), Some(0));
         prop_assert_eq!(&v["HostConfig"]["ConsoleSize"], &json!([0, 0]));
+        let create = json!({"Image": "alpine", "HostConfig": {"ConsoleSize": size}});
+        let received = create_opts_from_api(None, &create, None).unwrap().spec.console_size;
+        let sized = put_container(1, None, "exited", |s| s.console_size = received);
+        let v = get(&format!("/v1.{}/containers/{}/json", minor, sized.id));
+        prop_assert_eq!(&v["HostConfig"]["ConsoleSize"], &json!(size));
         Ok(())
     });
 }

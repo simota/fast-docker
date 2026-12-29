@@ -241,9 +241,8 @@ fn supervise(dhcp: Child) -> i32 {
     }
 }
 
-fn power_off() -> i32 {
-    unsafe { libc::kill(-1, libc::SIGTERM) };
-    let deadline = Instant::now() + Duration::from_secs(10);
+fn reap_all(timeout: Duration) {
+    let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
         let pid = unsafe { libc::waitpid(-1, std::ptr::null_mut(), libc::WNOHANG) };
         if pid < 0 {
@@ -253,8 +252,24 @@ fn power_off() -> i32 {
             std::thread::sleep(Duration::from_millis(50));
         }
     }
+}
+
+fn record_interrupted_containers() -> Result<()> {
+    for c in crate::container::list_all()? {
+        c.record_interruption()?;
+    }
+    Ok(())
+}
+
+fn power_off() -> i32 {
+    unsafe { libc::kill(-1, libc::SIGTERM) };
+    reap_all(Duration::from_secs(10));
+    unsafe { libc::kill(-1, libc::SIGKILL) };
+    reap_all(Duration::from_secs(5));
+    if let Err(e) = record_interrupted_containers() {
+        eprintln!("fast-docker init: record container exits: {e:#}");
+    }
     unsafe {
-        libc::kill(-1, libc::SIGKILL);
         libc::sync();
         let target = std::ffi::CString::new("/var/lib/fast-docker").unwrap();
         libc::umount2(target.as_ptr(), libc::MNT_DETACH);

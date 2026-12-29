@@ -446,7 +446,7 @@ fn create_body(a: &CreateArgs) -> Result<Value> {
             "BlkioDeviceReadIOps": list_or_null(&s.blkio_read_iops), "BlkioDeviceWriteIOps": list_or_null(&s.blkio_write_iops),
             "PidsLimit": s.pids_limit, "OomScoreAdj": s.oom_score_adj, "OomKillDisable": a.oom_kill_disable, "Annotations": s.annotations,
             "Privileged": s.privileged, "CapAdd": s.cap_add, "CapDrop": s.cap_drop, "SecurityOpt": security, "ReadonlyRootfs": s.read_only,
-            "ShmSize": s.shm_size, "Init": if s.init { json!(true) } else { Value::Null },
+            "ShmSize": s.shm_size, "ConsoleSize": s.console_size, "Init": if s.init { json!(true) } else { Value::Null },
             "Dns": s.dns, "DnsSearch": s.dns_search, "DnsOptions": s.dns_options, "ExtraHosts": s.extra_hosts, "GroupAdd": s.group_add,
             "IpcMode": s.ipc_mode, "PidMode": s.pid_mode, "UTSMode": s.uts_mode, "UsernsMode": a.userns.as_deref().unwrap_or_default(),
             "CgroupnsMode": s.cgroupns_mode, "CgroupParent": s.cgroup_parent, "Runtime": a.runtime.as_deref().unwrap_or_default(),

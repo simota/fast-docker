@@ -118,6 +118,7 @@ mod context;
 mod dns_forward;
 mod template;
 mod tty;
+mod polled;
 mod vmflow;
 mod vmproto;
 

@@ -171,6 +171,7 @@ pub struct Spec {
     pub restart_policy: String,
     pub restart_max: i64,
     pub shm_size: i64,
+    pub console_size: [u32; 2],
     pub init: bool,
     pub ulimits: Vec<String>,
     pub sysctls: BTreeMap<String, String>,
@@ -213,6 +214,20 @@ pub struct State {
     pub health: String,
     pub health_failing: i64,
     pub health_log: Vec<crate::health::HealthLog>,
+}
+
+impl State {
+    fn interrupt(&mut self) {
+        self.status = "exited".into();
+        if self.finished_at == 0 || self.finished_at < self.started_at {
+            self.finished_at = util::now_nanos();
+            self.exit_code = 137;
+        }
+    }
+
+    fn since_finished(&self) -> String {
+        if self.finished_at == 0 { String::new() } else { format!(" {}", util::ago(self.finished_at)) }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -386,11 +401,7 @@ impl Container {
         }
         let monitor_recording = c.state.monitor_pid > 0 && util::process_live(c.state.monitor_pid);
         if (c.state.status == "running" || c.state.status == "restarting") && !c.is_alive() && !monitor_recording {
-            c.state.status = "exited".into();
-            if c.state.finished_at == 0 {
-                c.state.finished_at = util::now_nanos();
-                c.state.exit_code = 137;
-            }
+            c.state.interrupt();
         }
         Ok(c)
     }
@@ -482,6 +493,15 @@ impl Container {
         Ok(st)
     }
 
+    pub fn record_interruption(&self) -> Result<State> {
+        self.update_state(|s| {
+            if index::live_status(&s.status) {
+                s.interrupt();
+                s.pid = 0;
+            }
+        })
+    }
+
     pub fn live(&self) -> bool {
         self.running() || self.state.status == "restarting"
     }
@@ -499,14 +519,14 @@ impl Container {
                 s
             }
             "restarting" => format!(
-                "Restarting ({}) {}",
+                "Restarting ({}){}",
                 self.state.exit_code,
-                util::ago(self.state.finished_at)
+                self.state.since_finished()
             ),
             "exited" => format!(
-                "Exited ({}) {}",
+                "Exited ({}){}",
                 self.state.exit_code,
-                util::ago(self.state.finished_at)
+                self.state.since_finished()
             ),
             "created" => "Created".into(),
             other => other.to_string(),
@@ -2309,6 +2329,13 @@ mod store_tests {
             assert_eq!(find_in(&store.0, &c.id).unwrap().incarnation, c.incarnation);
             assert_eq!(name_holder_in(&store.0, &c.name).unwrap().unwrap().id, c.id);
         }
+    }
+
+    #[test]
+    fn exited_status_omits_an_unrecorded_finish_time() {
+        let status = |finished_at| Container { state: State { status: "exited".into(), started_at: 1, finished_at, ..Default::default() }, ..Default::default() }.status_string();
+        assert_eq!(status(0), "Exited (0)");
+        assert_eq!(status(util::now_nanos() - 5_000_000_000), "Exited (0) 5 seconds ago");
     }
 }
 
