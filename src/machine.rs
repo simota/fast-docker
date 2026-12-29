@@ -1,6 +1,7 @@
 use crate::context::{self, Address, Client, Endpoint, Remote};
 use crate::dns_forward::{forward_tcp, forward_udp};
 use crate::menubar::{self, MenuBar, Status};
+use crate::polled::PolledStream;
 use crate::tty::{is_tty, RawMode};
 use crate::vmflow;
 use crate::vmproto::{self, ExecRequest, Frame, Tunnel};
@@ -348,7 +349,7 @@ fn start(paths: &Paths, cpus: usize, memory: u64) -> Result<()> {
 }
 
 fn stop(paths: &Paths) -> Result<()> {
-    if let Ok(mut s) = UnixStream::connect(&paths.run_sock) {
+    if let Ok(mut s) = UnixStream::connect(&paths.run_sock).map(PolledStream::from) {
         let req = ExecRequest { args: vec![vmproto::POWEROFF.to_string()], ..Default::default() };
         writeln!(s, "{}", serde_json::to_string(&req)?)?;
         let _ = io::copy(&mut s, &mut io::sink());
@@ -446,7 +447,7 @@ fn forward(paths: &Paths, endpoint: Endpoint, mut args: Vec<String>) -> Result<i
     let env = std::env::vars().filter(|(k, _)| !HIDDEN_ENV.contains(&k.as_str())).map(|(k, v)| format!("{}={}", k, v)).collect();
     let cwd = std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_default();
     let req = ExecRequest { args, tty, cwd, env, rows, cols, endpoint: Some(endpoint), tunnel: None };
-    let mut conn = UnixStream::connect(&paths.run_sock).with_context(|| format!("connect {}", paths.run_sock.display()))?;
+    let mut conn = PolledStream::from(UnixStream::connect(&paths.run_sock).with_context(|| format!("connect {}", paths.run_sock.display()))?);
     writeln!(conn, "{}", serde_json::to_string(&req)?)?;
     let sender = Arc::new(Mutex::new(conn.try_clone()?));
 
@@ -563,7 +564,7 @@ fn host_nameservers(resolv_conf: &str) -> Vec<SocketAddr> {
     servers
 }
 
-fn answer_dns(mut guest: UnixStream) -> Result<()> {
+fn answer_dns(mut guest: PolledStream) -> Result<()> {
     let mut transport = [0u8; 1];
     guest.read_exact(&mut transport)?;
     let query = vmproto::read_message(&mut guest)?;
@@ -577,13 +578,13 @@ fn answer_dns(mut guest: UnixStream) -> Result<()> {
     Ok(vmproto::write_message(&mut guest, &answer)?)
 }
 
-fn connect_localhost(mut guest: UnixStream) -> Result<()> {
+fn connect_localhost(mut guest: PolledStream) -> Result<()> {
     let port: u16 = vmproto::read_line(&mut guest)?.trim().parse().context("port")?;
     let server = TcpStream::connect(("localhost", port)).with_context(|| format!("connect localhost:{port}"))?;
     Ok(splice(guest, unsafe { UnixStream::from_raw_fd(server.into_raw_fd()) })?)
 }
 
-type GuestHandler = fn(UnixStream) -> Result<()>;
+type GuestHandler = fn(PolledStream) -> Result<()>;
 
 define_class!(
     #[unsafe(super(NSObject))]
@@ -603,7 +604,7 @@ define_class!(
             } else {
                 let guest = unsafe { UnixStream::from_raw_fd(fd) };
                 std::thread::spawn(move || {
-                    if let Err(e) = vmflow::controlled(guest).map_err(Into::into).and_then(handle) {
+                    if let Err(e) = vmflow::controlled(guest).map_err(Into::into).and_then(|guest| handle(guest.into())) {
                         eprintln!("{what}: {e:#}");
                     }
                 });
@@ -708,7 +709,7 @@ impl Host {
         rx.recv().unwrap_or(true)
     }
 
-    fn connect(&self, port: u32) -> io::Result<UnixStream> {
+    fn connect(&self, port: u32) -> io::Result<PolledStream> {
         let (tx, rx) = mpsc::channel::<io::Result<RawFd>>();
         let vm = self.vm.clone();
         self.queue.exec_async(move || unsafe {
@@ -735,16 +736,17 @@ impl Host {
             dev.connectToPort_completionHandler(port, &block);
         });
         let fd = rx.recv_timeout(Duration::from_secs(10)).map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "vsock connect timed out"))??;
-        vmflow::controlled(unsafe { UnixStream::from_raw_fd(fd) })
+        vmflow::controlled(unsafe { UnixStream::from_raw_fd(fd) }).map(PolledStream::from)
     }
 }
 
-fn copy_close(mut from: UnixStream, mut to: impl Write + AsRawFd) {
+fn copy_close(mut from: PolledStream, mut to: impl Write + AsRawFd) {
     let _ = io::copy(&mut from, &mut to);
     unsafe { libc::shutdown(to.as_raw_fd(), libc::SHUT_WR) };
 }
 
-fn splice(a: UnixStream, b: UnixStream) -> io::Result<()> {
+fn splice(a: impl Into<PolledStream>, b: impl Into<PolledStream>) -> io::Result<()> {
+    let (a, b) = (a.into(), b.into());
     let (a2, b2) = (a.try_clone()?, b.try_clone()?);
     let t = std::thread::spawn(move || copy_close(a2, b2));
     copy_close(b, a);
@@ -756,7 +758,7 @@ fn serve_socket(host: Arc<Host>, path: &Path, port: u32, after: Option<Arc<Forwa
     let _ = fs::remove_file(path);
     let listener = UnixListener::bind(path).with_context(|| format!("listen on {}", path.display()))?;
     std::thread::spawn(move || {
-        for client in listener.incoming().flatten() {
+        for client in listener.incoming().flatten().map(PolledStream::from) {
             let host = host.clone();
             let after = after.clone();
             std::thread::spawn(move || {

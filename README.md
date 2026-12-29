@@ -168,6 +168,7 @@ macOS
 
 - `src/machine.rs` — macOS: Virtualization.framework VM host, command and API forwarding over vsock, connections to other engines, port forwarding
 - `src/menubar.rs` — macOS menu bar icon: VM state and running container count, drawn by a child of the VM host process
+- `src/polled.rs` — stream reads that wait with `poll`: on macOS a blocked `recv` can miss the end of a half-closed Unix stream
 - `src/vmflow.rs` — flow control on every vsock connection, so a client that stops reading cannot stall the VM
 - `src/vmguest.rs`, `src/vmproto.rs` — VM guest init and vsock agent; frame protocol shared with the host
 - `scripts/vm-assets.sh` — VM kernel and initramfs (Alpine `linux-virt`, minirootfs, guest `fast-docker`)

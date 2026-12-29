@@ -1,3 +1,4 @@
+use crate::polled::PolledStream;
 use std::io::{self, Read, Write};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
@@ -47,7 +48,7 @@ fn send(vsock: &Mutex<UnixStream>, kind: u8, len: usize, data: &[u8]) -> io::Res
     vsock.lock().unwrap().write_all(&message)
 }
 
-fn receive(vsock: &mut UnixStream, credit: &Credit, received: &mpsc::Sender<Vec<u8>>) -> io::Result<()> {
+fn receive(vsock: &mut PolledStream, credit: &Credit, received: &mpsc::Sender<Vec<u8>>) -> io::Result<()> {
     loop {
         let mut head = [0u8; 5];
         vsock.read_exact(&mut head)?;
@@ -81,7 +82,7 @@ fn deliver(received: mpsc::Receiver<Vec<u8>>, mut local: UnixStream, vsock: &Mut
     let _ = vsock.lock().unwrap().shutdown(Shutdown::Both);
 }
 
-fn collect(mut local: UnixStream, vsock: &Mutex<UnixStream>, credit: &Credit) {
+fn collect(mut local: PolledStream, vsock: &Mutex<UnixStream>, credit: &Credit) {
     let mut buf = vec![0u8; CHUNK];
     while let Some(left) = credit.wait() {
         match local.read(&mut buf[..left.min(CHUNK)]) {
@@ -103,10 +104,10 @@ pub fn controlled(vsock: UnixStream) -> io::Result<UnixStream> {
     let (local, handed_out) = UnixStream::pair()?;
     let credit = Arc::new(Credit { left: Mutex::new(Some(WINDOW)), changed: Condvar::new() });
     let (received_tx, received) = mpsc::channel();
-    let mut incoming = vsock.try_clone()?;
+    let mut incoming = PolledStream::from(vsock.try_clone()?);
     let vsock = Arc::new(Mutex::new(vsock));
     let collector = std::thread::spawn({
-        let (local, vsock, credit) = (local.try_clone()?, vsock.clone(), credit.clone());
+        let (local, vsock, credit) = (PolledStream::from(local.try_clone()?), vsock.clone(), credit.clone());
         move || collect(local, &vsock, &credit)
     });
     let deliverer = std::thread::spawn({
@@ -138,7 +139,8 @@ mod tests {
 
     #[test]
     fn both_directions_arrive_whole_and_close_separately() {
-        let (mut guest, mut host) = ends();
+        let (guest, host) = ends();
+        let (mut guest, mut host) = (PolledStream::from(guest), PolledStream::from(host));
         let sent: Vec<u8> = (0..5 * WINDOW + 7).map(|i| (i % 251) as u8).collect();
         let writer = std::thread::spawn({
             let (sent, mut guest) = (sent.clone(), guest.try_clone().unwrap());
