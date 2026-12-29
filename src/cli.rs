@@ -1250,6 +1250,7 @@ pub fn create_opts(a: &CreateArgs) -> Result<CreateOpts> {
     s.cpuset_cpus = a.cpuset_cpus.clone().unwrap_or_default();
     s.cpuset_mems = a.cpuset_mems.clone().unwrap_or_default();
     s.blkio_weight = a.blkio_weight.unwrap_or(0);
+    s.console_size = format::console_size();
     s.blkio_weight_device = a.blkio_weight_device.iter().map(|d| parse_weight_device(d)).collect::<Result<_>>()?;
     s.blkio_read_bps = a.device_read_bps.iter().map(|d| parse_throttle_device(d, true)).collect::<Result<_>>()?;
     s.blkio_write_bps = a.device_write_bps.iter().map(|d| parse_throttle_device(d, true)).collect::<Result<_>>()?;

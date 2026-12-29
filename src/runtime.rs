@@ -604,6 +604,9 @@ fn child_main(ctx: &ChildCtx) -> ChildResult<()> {
     let mut slave_name = None;
     if ctx.tty {
         let (master, slave, name) = open_pty().map_err(e125)?;
+        let [ws_row, ws_col] = c.spec.console_size.map(|n| u16::try_from(n).unwrap_or(u16::MAX));
+        let size = libc::winsize { ws_row, ws_col, ws_xpixel: 0, ws_ypixel: 0 };
+        check(unsafe { libc::ioctl(master, libc::TIOCSWINSZ, &size) }, "set the console size").map_err(e125)?;
         send_fd(ctx.console.unwrap(), master).map_err(e125)?;
         close(master);
         unsafe {

@@ -1541,6 +1541,7 @@ pub(crate) fn create_opts_from_api(name: Option<&str>, b: &Value, platform: Opti
     s.security_opt = strs(&hc["SecurityOpt"]);
     s.read_only = hc["ReadonlyRootfs"].as_bool().unwrap_or(false);
     s.shm_size = hc["ShmSize"].as_i64().unwrap_or(0);
+    s.console_size = serde_json::from_value(hc["ConsoleSize"].clone()).unwrap_or_default();
     s.init = hc["Init"].as_bool().unwrap_or(false);
     s.dns = strs(&hc["Dns"]);
     s.dns_search = strs(&hc["DnsSearch"]);

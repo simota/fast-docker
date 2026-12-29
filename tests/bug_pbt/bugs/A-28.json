@@ -21,7 +21,7 @@
       "edits": [
         {
           "file": "src/inspect.rs",
-          "old": "            \"ConsoleSize\": [0, 0],\n            \"CpuCount\": 0,\n            \"CpuPercent\": 0,\n            \"CpuRealtimePeriod\": 0,\n            \"CpuRealtimeRuntime\": 0,\n            \"DeviceCgroupRules\": if c.spec.device_cgroup_rules.is_empty() { Value::Null } else { json!(c.spec.device_cgroup_rules) },\n            \"DeviceRequests\": if c.spec.device_requests.is_empty() { Value::Null } else { json!(c.spec.device_requests) },\n            \"IOMaximumBandwidth\": 0,\n            \"IOMaximumIOps\": 0,\n            \"MemorySwappiness\": null,\n",
+          "old": "            \"ConsoleSize\": c.spec.console_size,\n            \"CpuCount\": 0,\n            \"CpuPercent\": 0,\n            \"CpuRealtimePeriod\": 0,\n            \"CpuRealtimeRuntime\": 0,\n            \"DeviceCgroupRules\": if c.spec.device_cgroup_rules.is_empty() { Value::Null } else { json!(c.spec.device_cgroup_rules) },\n            \"DeviceRequests\": if c.spec.device_requests.is_empty() { Value::Null } else { json!(c.spec.device_requests) },\n            \"IOMaximumBandwidth\": 0,\n            \"IOMaximumIOps\": 0,\n            \"MemorySwappiness\": null,\n",
           "new": ""
         },
         {

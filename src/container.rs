@@ -171,6 +171,7 @@ pub struct Spec {
     pub restart_policy: String,
     pub restart_max: i64,
     pub shm_size: i64,
+    pub console_size: [u32; 2],
     pub init: bool,
     pub ulimits: Vec<String>,
     pub sysctls: BTreeMap<String, String>,

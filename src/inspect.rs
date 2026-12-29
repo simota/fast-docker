@@ -216,7 +216,7 @@ pub fn container(c: &Container) -> Value {
             "BlkioDeviceWriteBps": c.spec.blkio_write_bps,
             "BlkioDeviceReadIOps": c.spec.blkio_read_iops,
             "BlkioDeviceWriteIOps": c.spec.blkio_write_iops,
-            "ConsoleSize": [0, 0],
+            "ConsoleSize": c.spec.console_size,
             "CpuCount": 0,
             "CpuPercent": 0,
             "CpuRealtimePeriod": 0,
