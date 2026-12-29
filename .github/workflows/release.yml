@@ -1,0 +1,85 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - Makefile
+      - Cargo.toml
+      - Cargo.lock
+      - build.rs
+      - scripts/fast-docker.entitlements
+      - scripts/vm-assets.sh
+      - scripts/zig-cc
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            asset: fast-docker-Linux-x86_64
+            target: x86_64-unknown-linux-musl
+            smoke: --version
+          - runner: ubuntu-24.04-arm
+            asset: fast-docker-Linux-aarch64
+            target: aarch64-unknown-linux-musl
+            smoke: --version
+          - runner: macos-15
+            asset: fast-docker-Darwin-arm64
+            target: aarch64-unknown-linux-musl
+            smoke: machine --help
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag matches the Cargo.toml version
+        if: github.ref_type == 'tag'
+        run: grep -qxF "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - if: runner.os == 'macOS'
+        run: brew install zig
+      - run: make dist
+      - name: Run the packaged binary
+        run: |
+          mkdir "$RUNNER_TEMP/unpacked"
+          tar -xzf target/dist/${{ matrix.asset }}.tar.gz -C "$RUNNER_TEMP/unpacked"
+          "$RUNNER_TEMP/unpacked/bin/fast-docker" ${{ matrix.smoke }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: target/dist/${{ matrix.asset }}.tar.gz
+          if-no-files-found: error
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+      - run: sha256sum -- *.tar.gz > SHA256SUMS
+        working-directory: assets
+      - name: Attach the assets to the release of this tag
+        working-directory: assets
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" --clobber -- *.tar.gz SHA256SUMS
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes -- *.tar.gz SHA256SUMS
+          fi

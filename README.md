@@ -54,6 +54,9 @@ fast-docker run --rm alpine echo hello
 
 ## Build and install
 
+- Install a release (Linux x86_64 and aarch64): `curl -fsSL "https://github.com/simota/fast-docker/releases/latest/download/fast-docker-$(uname -s)-$(uname -m).tar.gz" | sudo tar -xz --no-same-owner -C /usr/local`
+- Install a release (macOS, Apple Silicon): `mkdir -p "$HOME/.local"`, then the same `curl` piped to `tar -xz -C "$HOME/.local"`
+- Release archive: `make dist` writes `target/dist/fast-docker-<OS>-<arch>.tar.gz` (Linux needs `musl-gcc` and `rustup target add <arch>-unknown-linux-musl`); pushing a `v<version>` tag that matches `Cargo.toml` attaches the archives and `SHA256SUMS` to its GitHub release (`.github/workflows/release.yml`)
 - Build (Linux, privileged dev container): `scripts/dev.sh cargo build --release`
 - Install (Linux): `make install` (`PREFIX`, default `/usr/local`; `DESTDIR` for staging), `make uninstall`
 - Install (macOS, Apple Silicon; needs `zig` and `rustup target add aarch64-unknown-linux-musl`): `make install`; then `fast-docker machine start|stop|status|rm` (`--cpus`, `--memory` MiB), Docker API at `unix://$HOME/.fast-docker/docker.sock`
