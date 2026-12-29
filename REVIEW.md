@@ -6,9 +6,8 @@
 - A record in `tests/bug_pbt/bugs/` removed, or its mutant anchor changed without the code change it follows
 
 ## Not reported
-- What `make check` fails on: clippy warnings, broken repository paths in `*.md`, ledger errors
+- What `make check` fails on: clippy warnings, broken repository paths in `*.md`, a `src/` module missing from Source map in `README.md`, ledger errors
 
 ## Always checked
 - Each rule of `AGENTS.md`, by name
-- A new `src/` module is listed under Source map in `README.md`
 - A comment in code is a cited outside constraint, a tool directive, a licence header or a test oracle id; no note or hedge

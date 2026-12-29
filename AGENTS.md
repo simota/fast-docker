@@ -5,7 +5,7 @@
 - Commit subjects: `type(scope): summary` (`feat`, `fix`, `docs`) or `area: summary` (`api:`, `compat:`), as in `git log`
 - Repository paths named in `*.md` files and `docs/` paths in source comments must exist: `scripts/check_refs.py`
 - A past-bug property test is recorded in `tests/bug_pbt/bugs/*.json` and checked by `tests/bug_pbt/ledger.py`: [tests/bug_pbt/README.md](tests/bug_pbt/README.md)
-- A new `src/` module is listed under Source map in [README.md](README.md)
+- A new `src/` module is listed under Source map in [README.md](README.md): `scripts/check_refs.py`
 - Paths in `.github/CODEOWNERS` (dependencies, the gate, `src/security.rs`, `src/swarm_ca.rs`, `src/compose-spec.json`) need a person before the change; review rules: [REVIEW.md](REVIEW.md)
 - Pull requests fill `.github/pull_request_template.md` with the commands run and their results
 
