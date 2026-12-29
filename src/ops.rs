@@ -84,6 +84,9 @@ pub fn validate_create(opts: &CreateOpts) -> Result<()> {
     if s.auto_remove && policy != "no" {
         return Err(invalid_parameter("conflicting options: cannot specify both --restart and --rm"));
     }
+    if !s.cpuset_mems.is_empty() && !util::valid_cpu_list(&s.cpuset_mems) {
+        return Err(invalid_parameter(format!("Invalid value {} for cpuset mems", s.cpuset_mems)));
+    }
     if !s.cpuset_mems.is_empty() {
         let available = cgroup::available_mems();
         let have = util::parse_cpu_list(&available);
@@ -656,7 +659,7 @@ pub(crate) fn update_spec(s: &mut Spec, u: &Update) -> Result<()> {
             s.cpuset_cpus = v.clone();
         }
         if let Some(v) = u.pids_limit {
-            s.pids_limit = v;
+            s.pids_limit = if v <= 0 { -1 } else { v };
         }
         if let Some(r) = &u.restart {
             let (name, max) = r.split_once(':').unwrap_or((r, "0"));
@@ -996,7 +999,15 @@ pub fn mount_local_volume(name: &str) -> Result<()> {
     let device = meta.opts.get("device").map(String::as_str).unwrap_or("none");
     let data = data.join(",");
     crate::mounts::mount(Some(device), &dir, fstype, flags, Some(&data).filter(|d| !d.is_empty()).map(String::as_str))
-        .with_context(|| format!("error while mounting volume '{}'", dir.display()))
+        .with_context(|| format!("error while mounting volume '{}'", dir.display()))?;
+    let restrictions = flags & (libc::MS_RDONLY | libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC);
+    if flags & libc::MS_BIND != 0 && restrictions != 0 {
+        if let Err(e) = crate::mounts::mount(None, &dir, None, libc::MS_REMOUNT | libc::MS_BIND | restrictions, None) {
+            unmount_local_volume(name)?;
+            return Err(e).with_context(|| format!("error while mounting volume '{}'", dir.display()));
+        }
+    }
+    Ok(())
 }
 
 fn unmount_local_volume(name: &str) -> Result<()> {
@@ -1141,13 +1152,17 @@ pub fn prune_volumes(all: bool, pf: &crate::filters::PruneFilter) -> Result<(Vec
         return Ok((removed, freed));
     }
     let used = volumes_in_use()?;
+    let mut unused = Vec::new();
     for v in candidates {
-        // remove_volume re-checks that the volume is unused right before removing it.
-        if !used.contains(&v.name) {
-            freed += util::dir_size(&volumes_root().join(&v.name));
-            remove_volume(&v.name, false)?;
-            removed.push(v.name);
+        if !used.contains(&v.name) && volume_in_use(&v.name)?.is_none() {
+            unused.push(v);
         }
+    }
+    for v in unused {
+        // remove_volume re-checks that the volume is unused right before removing it.
+        freed += util::dir_size(&volumes_root().join(&v.name));
+        remove_volume(&v.name, false)?;
+        removed.push(v.name);
     }
     Ok((removed, freed))
 }

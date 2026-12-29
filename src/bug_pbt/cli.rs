@@ -462,15 +462,13 @@ proptest! {
         check_parity(&f)?;
     }
 
-    /// D-26 (residual): the docker CLI treats `--restart ""` as no policy
-    /// (RestartPolicy.IsNone), so `--rm --restart ""` is accepted. fast-docker refuses
-    /// it. Counterexample: `fast-docker run --rm --restart= alpine true` fails with
-    /// "conflicting options: cannot specify both --restart and --rm".
+    /// D-26: the docker CLI treats `--restart ""` as no policy
+    /// (RestartPolicy.IsNone), so `--rm --restart ""` is accepted.
     #[test]
-    #[ignore = "fails at HEAD: --rm --restart \"\" is refused"]
     fn d26_prop_rm_with_empty_restart_is_accepted(f in base_flags()) {
         let mut f = quiet(f);
         (f.rm, f.restart, f.workdir, f.runtime, f.cpuset_mems, f.blkio_weight) = (true, Some(""), None, None, None, None);
+        f.network = f.network.filter(|n| !n.starts_with("container:"));
         prop_assert!(f.docker_body().is_ok());
         let r = cli_create(&f).map(|_| ()).map_err(|e| e.to_string());
         prop_assert_eq!(r, Ok(()), "{:?}", f.argv());

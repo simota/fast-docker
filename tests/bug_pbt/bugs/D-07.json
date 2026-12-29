@@ -8,7 +8,8 @@
  "contract": "Prune filters accept label, label!, until (+dangling for images) and reject every other key before anything is listed",
  "status": "pbt",
  "tests": [
-  "filters::bug_pbt::d07_prop_prune_rejects_unknown_keys"
+  "filters::bug_pbt::d07_prop_prune_rejects_unknown_keys",
+  "filters::bug_pbt::d07_prop_volume_prune_rejects_until"
  ],
  "examples": [
   "filters::bug_pbt::d07_example_prune_typo_is_rejected"
@@ -27,6 +28,5 @@
    ],
    "note": "ops::PruneFilter::from_map (API) read label/label!/until and ignored the rest"
   }
- ],
- "note": "Found at HEAD (ignored test d07_prop_volume_prune_rejects_until): volume prune accepts `until`, which moby rejects for volumes, and ops::prune_volumes ignores it"
+ ]
 }

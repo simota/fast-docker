@@ -901,6 +901,7 @@ fn system(cmd: SystemCmd) -> Result<i32> {
             if !confirm(force, &format!("This will remove:\n  - {}\n", parts.join("\n  - ")))? {
                 return Ok(0);
             }
+            super::check_system_prune(volumes, &crate::filters::Filters::from_cli(&filter)?)?;
             let mut freed = prune("/containers/prune", &filter, &[], "ContainersDeleted", "Deleted Containers:")?;
             prune("/networks/prune", &filter, &[], "NetworksDeleted", "Deleted Networks:")?;
             if volumes {

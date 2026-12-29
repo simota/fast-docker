@@ -373,7 +373,7 @@ impl VolumeFilter {
 
 // ---------------------------------------------------------------- prune
 
-/// The filters every prune endpoint accepts: `label`, `label!`, `until`.
+/// The filters prune endpoints accept: `label`, `label!` and, except for volumes, `until`.
 #[derive(Debug, Default)]
 pub struct PruneFilter {
     f: Filters,
@@ -386,7 +386,8 @@ impl PruneFilter {
     /// `extra` lists resource-specific keys the caller interprets itself
     /// (`dangling` for images, `all` for volumes).
     pub fn compile(f: Filters, extra: &[&str]) -> Result<PruneFilter> {
-        let accepted: Vec<&str> = PRUNE_KEYS.iter().chain(extra).copied().collect();
+        let volumes = extra.contains(&"all");
+        let accepted: Vec<&str> = PRUNE_KEYS.iter().chain(extra).copied().filter(|k| !(volumes && *k == "until")).collect();
         f.validate(&accepted)?;
         let until = f.values("until").last().map(|u| crate::events::parse_time(u).ok_or_else(|| invalid_parameter(format!("invalid filter 'until={}'", u)))).transpose()?;
         Ok(PruneFilter { f, until })

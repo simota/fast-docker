@@ -599,7 +599,7 @@ proptest! {
     /// rejected with `invalid filter 'until=…'`; never silently dropped (for
     /// prune and image list filters).
     #[test]
-    fn d08_prop_until_is_parsed_or_rejected(u in until_value(), extra in prop_oneof![Just(&[][..]), Just(&["dangling"][..]), Just(&["all"][..])]) {
+    fn d08_prop_until_is_parsed_or_rejected(u in until_value(), extra in prop_oneof![Just(&[][..]), Just(&["dangling"][..])]) {
         check_until(&u, |s| {
             let pf = PruneFilter::compile(Filters::from_query(Some(&query_of(&[("until".into(), s.into())]))).unwrap(), extra)?;
             Ok(Box::new(move |created| pf.matches(&BTreeMap::new(), created)))
@@ -629,27 +629,17 @@ proptest! {
     }
 }
 
-/// D-07 (fails at HEAD): volume prune accepts `until`, which moby's volume
-/// prune rejects (`acceptedPruneFilters` = label, label!, all), and then
-/// ignores it: `ops::prune_volumes` only checks labels, so
-/// `POST /volumes/prune?filters={"until":["24h"]}` removes unused volumes of
-/// any age instead of failing. Counterexample: keys = ["until"].
+/// D-07: moby's volume prune accepts `label`, `label!` and `all`
+/// (`acceptedPruneFilters`), so `until` is rejected.
 #[test]
-#[ignore = "fails at HEAD: volume prune accepts and ignores until"]
 fn d07_prop_volume_prune_rejects_until() {
     let mut runner = proptest::test_runner::TestRunner::new(cases(64));
     runner.run(&proptest::collection::vec(prop_oneof![filter_key(), Just("until".to_string())], 1..4), |keys| check_keys(7..8, &keys)).unwrap();
 }
 
-/// D-08 (fails at HEAD): `until` spellings that are only floats in Rust's
-/// grammar are accepted. Docker's `GetTimestamp` parses a duration, an RFC3339
-/// time or `<int>[.<frac>]` seconds and rejects anything else, so
-/// `until=inf` is a client error there; fast-docker reads it as the end of time and
-/// a prune with it removes every candidate whatever its age.
-/// Counterexample: `PruneFilter::compile({"until":["inf"]})` is Ok and
-/// matches an object created at i128::MAX - 1.
+/// D-08: Docker's `GetTimestamp` parses a duration, an RFC3339 time or
+/// `<int>[.<frac>]` seconds; every other float spelling is rejected.
 #[test]
-#[ignore = "fails at HEAD: until=inf/NaN/1e3 accepted (parse_time uses f64 parsing)"]
 fn d08_prop_until_rejects_float_only_spellings() {
     let mut runner = proptest::test_runner::TestRunner::new(cases(64));
     runner
