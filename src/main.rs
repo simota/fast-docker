@@ -115,8 +115,10 @@ mod menubar;
 #[cfg(target_os = "linux")]
 mod vmguest;
 mod context;
+mod dns_forward;
 mod template;
 mod tty;
+mod vmflow;
 mod vmproto;
 
 #[cfg(target_os = "macos")]

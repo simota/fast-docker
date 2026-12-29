@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 pub const DEFAULT: &str = "default";
 const DEFAULT_DESCRIPTION: &str = "Current DOCKER_HOST based configuration";
+pub const CONFIG_DIR_ENV: &str = "DOCKER_CONFIG";
 const OVERRIDDEN: &str = "Warning: DOCKER_HOST environment variable overrides the active context. To use a context, either set the global --context flag, or unset DOCKER_HOST environment variable.";
 const TLS_FILES: [&str; 3] = ["ca.pem", "cert.pem", "key.pem"];
 const HEADERS: [(&str, &str); 4] = [("Name", "NAME"), ("Description", "DESCRIPTION"), ("DockerEndpoint", "DOCKER ENDPOINT"), ("Error", "ERROR")];
@@ -58,6 +59,7 @@ pub struct Endpoint {
 pub struct Selection {
     pub context: Option<String>,
     pub host: Option<String>,
+    pub config: Option<String>,
 }
 
 #[derive(Debug)]
@@ -95,6 +97,7 @@ pub fn take_selection(args: &[String]) -> Result<(Selection, Vec<String>)> {
         let (slot, shown) = match flag {
             "-H" | "--host" => (&mut selection.host, "-H, --host"),
             "-c" | "--context" => (&mut selection.context, "-c, --context"),
+            "--config" => (&mut selection.config, "--config"),
             _ => {
                 rest.push(arg.clone());
                 break;
@@ -150,7 +153,7 @@ pub fn process_env(name: &str) -> Option<String> {
 
 impl Client {
     pub fn from_env(local: PathBuf) -> Client {
-        let dir = process_env("DOCKER_CONFIG").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(process_env("HOME").unwrap_or_else(|| "/root".into())).join(".docker"));
+        let dir = process_env(CONFIG_DIR_ENV).map(PathBuf::from).unwrap_or_else(|| PathBuf::from(process_env("HOME").unwrap_or_else(|| "/root".into())).join(".docker"));
         Client { dir, local, env: process_env }
     }
 
@@ -917,10 +920,11 @@ mod tests {
     #[test]
     fn global_flags_end_at_the_command() {
         let (s, rest) = take_selection(&words("--debug -H unix:///a run -H b --context c")).unwrap();
-        assert_eq!(s, Selection { host: Some("unix:///a".into()), context: None });
+        assert_eq!(s, Selection { host: Some("unix:///a".into()), ..Default::default() });
         assert_eq!(rest, words("--debug run -H b --context c"));
         assert_eq!(chosen("--context=x ps").context.as_deref(), Some("x"));
         assert_eq!(chosen("-cx ps").context.as_deref(), Some("x"));
+        assert_eq!(take_selection(&words("--config d login --config e")).unwrap(), (Selection { config: Some("d".into()), ..Default::default() }, words("login --config e")));
         assert_eq!(exit_code(&take_selection(&words("-H a --context b ps")).unwrap_err()), 1);
         assert_eq!(exit_code(&take_selection(&words("-H a -H b ps")).unwrap_err()), 125);
         assert_eq!(exit_code(&take_selection(&words("-H")).unwrap_err()), 125);
@@ -958,7 +962,7 @@ mod tests {
         assert!(missing.starts_with("Failed to initialize: unable to resolve docker endpoint: context \"nope\": context not found: open "), "{missing}");
         assert!(missing.ends_with("/contexts/meta/ca3704aa0b06f5954c79ee837faa152d84d6b2d42838f0637a15eda8337dbdce/meta.json: no such file or directory"), "{missing}");
         for host in ["ssh://u@h", "npipe:////./pipe/x", "foo://x", "tcp://h:notaport", "https://h"] {
-            assert!(c.resolve(&Selection { host: Some(host.into()), context: None }).is_err(), "{host}");
+            assert!(c.resolve(&Selection { host: Some(host.into()), ..Default::default() }).is_err(), "{host}");
         }
     }
 

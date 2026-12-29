@@ -192,7 +192,7 @@ pub fn parse_volume(spec: &str) -> Result<Mount> {
         } else {
             src.to_string()
         };
-        let abs = std::path::absolute(&p).unwrap_or_else(|_| PathBuf::from(&p));
+        let abs = crate::vmguest::bind_source(std::path::absolute(&p).unwrap_or_else(|_| PathBuf::from(&p)))?;
         if !abs.exists() {
             fs::create_dir_all(&abs).with_context(|| format!("create bind source {}", abs.display()))?;
         }
@@ -244,6 +244,7 @@ pub fn parse_mount(spec: &str) -> Result<Mount> {
             if m.source.is_empty() {
                 bail!("invalid mount config for type \"bind\": field Source must not be empty");
             }
+            m.source = crate::vmguest::bind_source(PathBuf::from(&m.source))?.to_string_lossy().into_owned();
             if !std::path::Path::new(&m.source).exists() {
                 bail!("invalid mount config for type \"bind\": bind source path does not exist: {}", m.source);
             }

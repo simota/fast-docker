@@ -212,7 +212,7 @@ struct Ctr {
 }
 
 fn container() -> impl Strategy<Value = Ctr> {
-    let ports = proptest::collection::vec((proptest::sample::select(&PORTS[..]), sel(&PROTOS)), 0..3);
+    let ports = proptest::collection::vec((proptest::sample::select(&PORTS[..]), proptest::sample::select(&PORTS[..]), sel(&PROTOS)), 0..3);
     let exposed = proptest::collection::vec((proptest::sample::select(&PORTS[..]), sel(&PROTOS), any::<bool>()), 0..3);
     (
         (0usize..CTR_NAMES.len(), 0u8..16, sel(&STATUSES), proptest::sample::select(&EXIT_CODES[..]), sel(&["", "starting", "healthy", "unhealthy"])),
@@ -230,10 +230,10 @@ fn container() -> impl Strategy<Value = Ctr> {
             c.spec.labels = labels;
             c.spec.image = spellings(img)[spelling].clone();
             c.spec.image_id = IMAGES[img].1.into();
-            c.spec.ports = ports.iter().map(|(p, proto)| crate::container::PortBinding { host_ip: String::new(), host_port: 1, container_port: *p, proto: proto.clone(), ipv6: false }).collect();
+            c.spec.ports = ports.iter().map(|(host, p, proto)| crate::container::PortBinding { host_ip: String::new(), host_port: *host, container_port: *p, proto: proto.clone(), ipv6: false }).collect();
             c.spec.exposed_ports = exposed.iter().map(|(p, proto, explicit)| if *explicit || proto != "tcp" { format!("{}/{}", p, proto) } else { p.to_string() }).collect();
             let mut all_exposed: Vec<(u16, String)> = exposed.iter().map(|(p, proto, _)| (*p, proto.clone())).collect();
-            all_exposed.extend(ports.iter().map(|(p, proto)| (*p, proto.clone())));
+            all_exposed.extend(ports.iter().map(|(_, p, proto)| (*p, proto.clone())));
             Ctr { c, exposed: all_exposed }
         })
 }
@@ -249,7 +249,7 @@ fn ctr_model(x: &Ctr, pairs: &[(String, String)]) -> bool {
         "exited" => c.state.status == "exited" && v.parse::<i32>().ok() == Some(c.state.exit_code),
         "health" => (if c.state.health.is_empty() { "none" } else { c.state.health.as_str() }) == v,
         "is-task" => (v == "true" || v == "1") == c.spec.labels.contains_key("com.docker.swarm.task.id"),
-        "publish" => c.spec.ports.iter().any(|p| model::port(v, p.container_port, &p.proto)),
+        "publish" => c.spec.ports.iter().any(|p| model::port(v, p.host_port, &p.proto)),
         "expose" => x.exposed.iter().any(|(p, proto)| model::port(v, *p, proto)),
         "ancestor" => resolve_image(v).as_deref() == Some(c.spec.image_id.as_str()),
         other => panic!("model has no key {}", other),

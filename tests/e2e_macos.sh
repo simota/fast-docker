@@ -69,6 +69,55 @@ docker run -d --name mac-e2e-web2 -p 18081:80 nginx:alpine >/dev/null
 check "published port through docker CLI" "Welcome to nginx" "$(wait_http http://127.0.0.1:18081/)"
 docker rm -f mac-e2e-web2 >/dev/null
 
+docker run --rm --name mac-e2e-unread alpine yes 2>/dev/null | sleep 8 &
+sleep 3
+start=$SECONDS
+check "commands work while another client reads nothing" "still-here" "$(docker run --rm alpine echo still-here 2>&1)"
+check "no delay while another client reads nothing" "prompt" "$([ $((SECONDS - start)) -lt 4 ] && echo prompt)"
+docker rm -f mac-e2e-unread >/dev/null
+wait $!
+
+id=$(docker run -d alpine sh -c 'until [ -e /go ]; do sleep 0.1; done; echo attached')
+docker attach "$id" >/tmp/mac-e2e-attach 2>&1 &
+sleep 1
+docker exec "$id" touch /go
+wait $!
+check "docker attach" "attached" "$(cat /tmp/mac-e2e-attach)"
+rm /tmp/mac-e2e-attach
+docker rm "$id" >/dev/null
+
+python3 -c '
+import http.server
+class Reply(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"mac-loopback")
+    def log_message(self, *args):
+        pass
+http.server.HTTPServer(("127.0.0.1", 18082), Reply).serve_forever()' &
+server=$!
+wait_http http://127.0.0.1:18082/ >/dev/null
+for option in --network=bridge --network=host --add-host=host.docker.internal:host-gateway; do
+  check "macOS loopback server with $option" "mac-loopback" "$(docker run --rm "$option" alpine wget -T 5 -qO- http://host.docker.internal:18082/ 2>&1)"
+done
+docker network create mac-e2e-net >/dev/null
+check "macOS loopback server from a custom network" "mac-loopback" "$(docker run --rm --network mac-e2e-net alpine wget -T 5 -qO- http://host.docker.internal:18082/ 2>&1)"
+docker network rm mac-e2e-net >/dev/null
+kill $server
+check "names resolve through macOS" "Address" "$(docker run --rm --network host alpine sh -c 'nslookup -type=a example.com' 2>&1)"
+
+for parent in "$(getconf DARWIN_USER_TEMP_DIR)" /tmp; do
+  dir=$(mktemp -d "${parent%/}/mac-e2e.XXXXXX")
+  echo from-mac >"$dir/file"
+  check "bind mount below $parent" "from-mac" "$(docker run --rm -v "$dir:/data" alpine sh -c 'cat /data/file; echo from-linux >/data/back' 2>&1)"
+  check "writes below $parent reach macOS" "from-linux" "$(cat "$dir/back")"
+  $F --config "$dir/config" context create mac-e2e-context --docker host=unix:///nowhere.sock >/dev/null 2>&1
+  check "--config below $parent" "contexts" "$(ls "$dir/config")"
+  rm -r "$dir"
+done
+check "bind mount of a path that is not shared" "Mounts denied" "$(docker run --rm -v /opt/mac-e2e-missing:/data alpine ls /data 2>&1)"
+
 $F volume create mac-e2e-vol >/dev/null
 $F run --rm -v mac-e2e-vol:/v alpine sh -c 'echo kept > /v/f'
 $F machine stop >/dev/null

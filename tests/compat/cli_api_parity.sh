@@ -165,6 +165,59 @@ for front in "$F" "$D"; do
 done
 $F rmi -f parity-commit:x >/dev/null 2>&1
 
+# Results recorded from Docker Engine 29.10.2.
+gives() {
+  local name=$1 want=$2 got
+  shift 2
+  got=$("$@" 2>&1)
+  if [ "$got" == "$want" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $name: got '$got', want '$want'"; fi
+}
+copied() { "$@" - | tar tf - | tr '\n' ' '; }
+attached() {
+  local out code
+  out=$(mktemp)
+  timeout -s KILL 10 $DOCKER -H unix://$SOCK attach pattach >"$out" 2>&1 &
+  sleep 1
+  $D exec pattach touch /go
+  wait $!
+  code=$?
+  echo "$(cat "$out") rc=$code"
+  rm -f "$out"
+}
+matching() { $D ps --filter "publish=$1" --format '{{.Names}}'; }
+
+$D run -d --name pattach -l parity=1 -p 28081:6379 -p 5353/udp "$IMAGE" sh -c 'mkdir -p /o/d; echo x >/o/d/f; ln -s /o /l; until [ -e /go ]; do sleep 0.1; done; echo attached' >/dev/null
+gives "container id length" 64 sh -c "printf %s \$($DOCKER -H unix://$SOCK inspect -f '{{.Id}}' pattach) | wc -c | tr -d ' '"
+gives "attached run" "hi" timeout -s KILL 10 $DOCKER -H unix://$SOCK run --rm "$IMAGE" echo hi
+gives "attached run with stdin" "piped" sh -c "echo piped | timeout -s KILL 10 $DOCKER -H unix://$SOCK run --rm -i $IMAGE cat"
+for front in "$F" "$D"; do
+  gives "cp contents via $front" "./ ./d/ ./d/f " copied $front cp pattach:/o/.
+  gives "cp directory via $front" "o/ o/d/ o/d/f " copied $front cp pattach:/o
+  gives "cp directory with a slash via $front" "o/ o/d/ o/d/f " copied $front cp pattach:/o/
+  gives "cp contents of a link via $front" "./ ./d/ ./d/f " copied $front cp pattach:/l/.
+  dir=$(mktemp -d)
+  $front cp pattach:/o/. "$dir" >/dev/null 2>&1
+  $front cp pattach:/o/. "$dir/new" >/dev/null 2>&1
+  gives "cp contents to the host via $front" "./d/f ./new/d/f" sh -c "cd $dir && find . -type f | sort | xargs"
+  $front cp "$dir/." pattach:/tmp >/dev/null 2>&1
+  gives "cp contents from the host via $front" "x" $D exec pattach cat /tmp/new/d/f
+  $D exec pattach rm -r /tmp/new /tmp/d
+  rm -r "$dir"
+done
+random=$($D port pattach 5353/udp | head -1 | sed 's/.*://')
+gives "ps publish by host port" "pattach" matching 28081/tcp
+gives "ps publish in a host port range" "pattach" matching 28080-28082
+gives "ps publish by allocated host port" "pattach" matching "$random/udp"
+gives "ps publish ignores the container port" "" matching 6379/tcp
+gives "attach to a running container" "attached rc=0" attached
+gives "extra host on the host network" "192.0.2.9 probe.test" sh -c "$DOCKER -H unix://$SOCK run --rm --network host --add-host=probe.test:192.0.2.9 $IMAGE grep probe /etc/hosts | tr '\t' ' '"
+gives "host-gateway on the host network" "$($F network inspect bridge | jq -r '.[0].IPAM.Config[0].Gateway') gw.test" sh -c "$DOCKER -H unix://$SOCK run --rm --network host --add-host=gw.test:host-gateway $IMAGE grep gw.test /etc/hosts | tr '\t' ' '"
+config=$(mktemp -d)
+$F --config "$config" context create parity-config --docker host=unix:///nowhere.sock >/dev/null 2>&1
+gives "--config selects the client directory" "parity-config" sh -c "DOCKER_CONFIG=$config $F context ls -q | grep parity-config"
+rm -r "$config"
+$D rm -f pattach >/dev/null
+
 json='Content-Type: application/json'
 status "unknown filter key" 400 'http://x/containers/json?filters=%7B%22bogus%22%3A%5B%221%22%5D%7D'
 status "malformed filters" 400 'http://x/containers/json?filters=%7Bbad'

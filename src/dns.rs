@@ -1,4 +1,5 @@
 use crate::container;
+use crate::dns_forward::{forward_tcp, forward_udp};
 use crate::util::{self, cstr};
 use anyhow::Result;
 use std::io::{Read, Write};
@@ -9,13 +10,13 @@ use std::time::Duration;
 pub const RESOLVER: &str = "127.0.0.11";
 const TTL: u32 = 600;
 
-struct Question {
-    name: String,
-    qtype: u16,
+pub struct Question {
+    pub name: String,
+    pub qtype: u16,
     end: usize,
 }
 
-fn parse_question(msg: &[u8]) -> Option<Question> {
+pub fn parse_question(msg: &[u8]) -> Option<Question> {
     if msg.len() < 12 || u16::from_be_bytes([msg[4], msg[5]]) != 1 {
         return None;
     }
@@ -37,7 +38,7 @@ fn parse_question(msg: &[u8]) -> Option<Question> {
     Some(Question { name: labels.join("."), qtype, end: i + 4 })
 }
 
-fn reply(query: &[u8], q: &Question, rcode: u8, answers: &[(u16, Vec<u8>)]) -> Vec<u8> {
+pub fn reply(query: &[u8], q: &Question, rcode: u8, answers: &[(u16, Vec<u8>)]) -> Vec<u8> {
     let mut out = Vec::with_capacity(q.end + answers.len() * 32);
     out.extend_from_slice(&query[0..2]);
     let rd = query[2] & 0x01;
@@ -197,23 +198,6 @@ fn local_answer(q: &Question, me: &Me, search: &[String]) -> Result<Option<Answe
     Ok(Some(answers))
 }
 
-fn forward_udp(query: &[u8], upstreams: &[SocketAddr]) -> Option<Vec<u8>> {
-    for up in upstreams {
-        let bind = if up.is_ipv6() { "[::]:0" } else { "0.0.0.0:0" };
-        let s = UdpSocket::bind(bind).ok()?;
-        let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
-        if s.send_to(query, up).is_err() {
-            continue;
-        }
-        let mut buf = vec![0u8; 4096];
-        if let Ok((n, _)) = s.recv_from(&mut buf) {
-            buf.truncate(n);
-            return Some(buf);
-        }
-    }
-    None
-}
-
 #[derive(Clone)]
 pub struct Me {
     pub id: String,
@@ -317,30 +301,6 @@ pub fn spawn(pid: i32, me: Me, search: Vec<String>, upstreams: Vec<SocketAddr>) 
             }
         });
     }
-}
-
-fn forward_tcp(query: &[u8], upstreams: &[SocketAddr]) -> Option<Vec<u8>> {
-    for up in upstreams {
-        let mut s = match std::net::TcpStream::connect_timeout(up, Duration::from_secs(2)) {
-            Ok(s) => s,
-            Err(_) => continue,
-        };
-        let _ = s.set_read_timeout(Some(Duration::from_secs(3)));
-        let mut msg = (query.len() as u16).to_be_bytes().to_vec();
-        msg.extend_from_slice(query);
-        if s.write_all(&msg).is_err() {
-            continue;
-        }
-        let mut len = [0u8; 2];
-        if s.read_exact(&mut len).is_err() {
-            continue;
-        }
-        let mut r = vec![0u8; u16::from_be_bytes(len) as usize];
-        if s.read_exact(&mut r).is_ok() {
-            return Some(r);
-        }
-    }
-    None
 }
 
 #[cfg(test)]

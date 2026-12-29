@@ -630,7 +630,7 @@ fn child_main(ctx: &ChildCtx) -> ChildResult<()> {
 fn write_etc_files(c: &Container, own: &[crate::container::EndpointState]) -> Result<()> {
     fs::write(c.dir().join("hostname"), format!("{}\n", c.spec.hostname))?;
     let hosts = if c.spec.network == "host" {
-        fs::read_to_string("/etc/hosts").unwrap_or_default()
+        network::host_network_hosts(&fs::read_to_string("/etc/hosts").unwrap_or_default(), &c.spec.extra_hosts)?
     } else if let Some(other) = c.spec.network.strip_prefix("container:") {
         crate::container::find(other).ok().and_then(|o| fs::read_to_string(o.dir().join("hosts")).ok()).unwrap_or_default()
     } else {

@@ -1698,8 +1698,10 @@ fn pump(a: UnixStream, b: UnixStream) {
 fn attach(conn: &mut Conn, req: &Request, c: &Container, st: &Shared) -> Result<()> {
     let stdin = req.qbool("stdin");
     let ctype = if c.spec.tty { "application/vnd.docker.raw-stream" } else { "application/vnd.docker.multiplexed-stream" };
-    let sock = shim::attach_socket_path(c);
-    if !c.running() {
+    let mut upstream = None;
+    if c.running() {
+        upstream = Some(shim::connect_client(&c.dir()).context("attach to container monitor")?);
+    } else {
         *st.pending_attach.lock().unwrap().entry(c.id.clone()).or_insert(0) += 1;
     }
     crate::events::container("attach", c, &[]);
@@ -1716,13 +1718,14 @@ fn attach(conn: &mut Conn, req: &Request, c: &Container, st: &Shared) -> Result<
     if !req.qbool("stream") && req.q("stream").is_some() {
         return Ok(());
     }
-    let mut upstream = None;
     for _ in 0..3000 {
-        if let Ok(s) = UnixStream::connect(&sock) {
-            upstream = Some(s);
+        if upstream.is_some() {
             break;
         }
-        std::thread::sleep(Duration::from_millis(10));
+        upstream = shim::connect_client(&c.dir()).ok();
+        if upstream.is_none() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
     let mut up = upstream.ok_or_else(|| anyhow!("container did not start"))?;
     up.write_all(format!("{}\n", json!({"stdin": stdin, "stdout": req.qbool("stdout"), "stderr": req.qbool("stderr")})).as_bytes())?;
@@ -2008,25 +2011,15 @@ fn archive_get(conn: &mut Conn, c: &Container, path: &str, head_only: bool) -> R
     let cname = c.name.clone();
     crate::transfer::with_rootfs(c, move |root| {
         use std::os::unix::fs::MetadataExt;
-        let rel = std::path::Path::new(&p);
-        let full = match (rel.parent(), rel.file_name()) {
-            (Some(parent), Some(base)) => crate::mounts::secure_join(root, &parent.to_string_lossy()).join(base),
-            _ => crate::mounts::secure_join(root, &p),
-        };
+        let (full, name) = crate::transfer::resolve_archive_source(root, &p);
         let md = std::fs::symlink_metadata(&full).map_err(|_| not_found(format!("Could not find the file {} in container {}", p, cname)))?;
-        let name = full.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "/".into());
+        if crate::transfer::names_directory(&p) && !md.is_dir() {
+            bail!("lstat {}: not a directory", p);
+        }
         let link = if md.file_type().is_symlink() { std::fs::read_link(&full).map(|l| l.to_string_lossy().to_string()).unwrap_or_default() } else { String::new() };
         let mode_bits = (md.mode() & 0o777) | if md.is_dir() { 0x8000_0000 } else { 0 } | if md.file_type().is_symlink() { 0x0800_0000 } else { 0 };
         std::fs::write(&sp, json!({"name": name, "size": md.len(), "mode": mode_bits, "mtime": util::rfc3339(md.mtime() as i128 * 1_000_000_000), "linkTarget": link}).to_string())?;
-        let mut b = tar::Builder::new(std::fs::File::create(&tp)?);
-        b.follow_symlinks(false);
-        if md.is_dir() {
-            b.append_dir_all(&name, &full)?;
-        } else {
-            b.append_path_with_name(&full, &name)?;
-        }
-        b.finish()?;
-        Ok(())
+        crate::transfer::write_copy_archive(&full, &name, std::fs::File::create(&tp)?)
     })
     .map_err(|e| if e.to_string().contains("Could not find") { not_found(e.to_string()) } else { e })?;
     use base64::Engine;

@@ -21,8 +21,8 @@
       "edits": [
         {
           "file": "src/ops.rs",
-          "old": "    if !matches!(m.kind.as_str(), \"bind\" | \"volume\" | \"tmpfs\") {\n        bail!(\"invalid mount config for type \\\"{}\\\": mount type unknown\", m.kind);\n    }\n    if m.destination.is_empty() {\n        bail!(\"invalid mount config for type \\\"{}\\\": field Target must not be empty\", m.kind);\n    }\n    match m.kind.as_str() {\n        \"bind\" => {\n            if m.source.is_empty() {\n                bail!(\"invalid mount config for type \\\"bind\\\": field Source must not be empty\");\n            }\n            if !std::path::Path::new(&m.source).exists() {",
-          "new": "    if m.destination.is_empty() {\n        bail!(\"target is required\");\n    }\n    match m.kind.as_str() {\n        \"bind\" => {\n            if !std::path::Path::new(&m.source).exists() {"
+          "old": "    if !matches!(m.kind.as_str(), \"bind\" | \"volume\" | \"tmpfs\") {\n        bail!(\"invalid mount config for type \\\"{}\\\": mount type unknown\", m.kind);\n    }\n    if m.destination.is_empty() {\n        bail!(\"invalid mount config for type \\\"{}\\\": field Target must not be empty\", m.kind);\n    }\n    match m.kind.as_str() {\n        \"bind\" => {\n            if m.source.is_empty() {\n                bail!(\"invalid mount config for type \\\"bind\\\": field Source must not be empty\");\n            }\n            m.source = crate::vmguest::bind_source(PathBuf::from(&m.source))?.to_string_lossy().into_owned();\n            if !std::path::Path::new(&m.source).exists() {",
+          "new": "    if m.destination.is_empty() {\n        bail!(\"target is required\");\n    }\n    match m.kind.as_str() {\n        \"bind\" => {\n            m.source = crate::vmguest::bind_source(PathBuf::from(&m.source))?.to_string_lossy().into_owned();\n            if !std::path::Path::new(&m.source).exists() {"
         },
         {
           "file": "src/ops.rs",

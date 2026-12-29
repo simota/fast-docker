@@ -5,6 +5,12 @@ use std::io::{self, Read, Write};
 pub const EXEC_PORT: u32 = 1024;
 pub const API_PORT: u32 = 1025;
 pub const FORWARD_PORT: u32 = 1026;
+pub const HOST_CONNECT_PORT: u32 = 1027;
+pub const HOST_DNS_PORT: u32 = 1028;
+
+pub const HOST_SHARES: [(&str, &str); 2] = [("var-folders", "/private/var/folders"), ("tmp", "/private/tmp")];
+pub const DNS_OVER_UDP: u8 = b'u';
+pub const DNS_OVER_TCP: u8 = b't';
 
 pub const POWEROFF: &str = "__vmpoweroff";
 pub const ENDPOINT_COMMAND: &str = "__endpoint";
@@ -94,7 +100,19 @@ pub fn read_frame(r: &mut impl Read) -> io::Result<Option<Frame>> {
     }))
 }
 
-#[cfg(target_os = "linux")]
+pub fn write_message(w: &mut impl Write, message: &[u8]) -> io::Result<()> {
+    let len = u16::try_from(message.len()).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "message over 65535 bytes"))?;
+    w.write_all(&[&len.to_be_bytes()[..], message].concat())
+}
+
+pub fn read_message(r: &mut impl Read) -> io::Result<Vec<u8>> {
+    let mut len = [0u8; 2];
+    r.read_exact(&mut len)?;
+    let mut message = vec![0u8; u16::from_be_bytes(len) as usize];
+    r.read_exact(&mut message)?;
+    Ok(message)
+}
+
 pub fn read_line(r: &mut impl Read) -> io::Result<String> {
     let mut out = Vec::new();
     let mut b = [0u8; 1];
