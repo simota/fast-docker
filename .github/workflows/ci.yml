@@ -17,6 +17,8 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
       - run: make check
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: sudo -E
 
   # fast-docker's CLI and the docker CLI driving fast-docker's Engine API must agree.
   cli-api-parity:

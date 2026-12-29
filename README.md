@@ -34,7 +34,7 @@ Daemonless, Docker-compatible container engine.
 
 ## Tests
 
-- Unit tests: `cargo test` (any profile; also `scripts/dev.sh cargo test --release`)
+- Unit tests, as root: `cargo test` (any profile; also `scripts/dev.sh cargo test --release`); from a non-root shell set `CARGO_TARGET_<TRIPLE>_RUNNER="sudo -E"`, as CI does
 - CI (`.github/workflows/ci.yml`) runs `make check` and the CLI/API parity check
 - CLI/API parity (inside `scripts/dev.sh bash`, or any root shell with cgroup v2 and a docker CLI): `FAST_DOCKER=target/release/fast-docker DOCKER=docker-cli tests/compat/cli_api_parity.sh` runs the same commands through `fast-docker` and through the docker CLI against fast-docker's Engine API and fails on any difference
 - Compose differential check against docker compose on the same engine (inside `scripts/dev.sh bash`, with `fast-docker system service --socket /var/run/docker.sock` running): `tests/compat/compose_diff.py [CASE...]`
