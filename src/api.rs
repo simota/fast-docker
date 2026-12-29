@@ -130,6 +130,7 @@ struct Conn {
     stream: UnixStream,
     body_used: bool,
     pre: Option<Vec<u8>>,
+    head: bool,
 }
 
 impl Conn {
@@ -145,6 +146,7 @@ impl Conn {
         let mut parts = line.split_whitespace();
         let method = parts.next().unwrap_or_default().to_string();
         let target = parts.next().unwrap_or_default().to_string();
+        self.head = method == "HEAD";
         let mut headers = HashMap::new();
         loop {
             let mut h = String::new();
@@ -214,7 +216,9 @@ impl Conn {
 
     fn send(&mut self, code: u16, ctype: &str, body: &[u8], extra: &[(&str, &str)]) -> Result<()> {
         self.send_head(code, ctype, body.len() as u64, extra)?;
-        self.stream.write_all(body)?;
+        if !self.head {
+            self.stream.write_all(body)?;
+        }
         Ok(())
     }
 
@@ -434,7 +438,7 @@ fn serve_stream(s: UnixStream, st: Shared) {
             Ok(r) => BufReader::new(r),
             Err(_) => return,
         };
-        let mut conn = Conn { reader, stream: s, body_used: false, pre: None };
+        let mut conn = Conn { reader, stream: s, body_used: false, pre: None, head: false };
         let _ = handle_conn(&mut conn, &st);
     });
 }
@@ -1737,7 +1741,7 @@ fn go_bool(value: Option<&str>) -> bool {
     !matches!(value.unwrap_or_default().trim().to_lowercase().as_str(), "" | "0" | "no" | "false" | "none")
 }
 
-fn extract_archive(c: &Container, root: &std::path::Path, path: &str, copy_uid_gid: bool, tar: impl Read) -> Result<()> {
+fn extract_archive(c: &Container, root: &std::path::Path, path: &str, copy_uid_gid: bool, mut tar: impl Read) -> Result<()> {
     let dst = crate::mounts::secure_join(root, path);
     if !dst.exists() {
         return Err(not_found(format!("Could not find the file {} in container {}", path, c.name)));
@@ -1752,6 +1756,9 @@ fn extract_archive(c: &Container, root: &std::path::Path, path: &str, copy_uid_g
         _ => {}
     }
     let owner = if copy_uid_gid && !c.spec.user.is_empty() { Some(crate::security::archive_owner(root, &c.spec.user)?) } else { None };
+    if c.running() {
+        return crate::transfer::unpack_in_root(root, &dst, owner, &mut tar);
+    }
     image::unpack_tar_as(tar, &dst, owner)
 }
 
@@ -2079,7 +2086,7 @@ fn push_targets(name: &str, explicit_tag: Option<&str>, local_tags: impl FnOnce(
     Ok(match explicit_tag {
         Some(t) => vec![format!("{}:{}", name, t)],
         None if !names_tag_or_digest(name) => {
-            let repo = parsed.full_name();
+            let repo = parsed.familiar_name();
             let mut tags: Vec<String> = local_tags()?
                 .into_iter()
                 .filter_map(|k| k.rsplit_once(':').filter(|(r, _)| *r == repo).map(|(_, t)| t.to_string()))

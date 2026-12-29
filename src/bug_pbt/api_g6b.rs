@@ -285,14 +285,8 @@ fn c16_prop_push_without_tag_pushes_every_local_tag() {
     });
 }
 
-/// C-16 (target selection, any registry). Fails at HEAD for Docker Hub
-/// names: local tags are keyed by the familiar name (`foo:1`) but the
-/// selection compares them with the full name (`docker.io/library/foo`), so
-/// `POST /images/foo/push` pushes only `foo` (latest). Counterexample: name
-/// `foo`, local tags {foo:2, foox:9, foo/sub:8}: targets {foo:latest}
-/// instead of {foo:2}.
+/// C-16 (target selection, any registry).
 #[test]
-#[ignore = "fails at HEAD: push without tag of a docker.io name ignores its local tags"]
 fn c16_prop_push_targets_are_the_local_tags_of_the_repository() {
     let repos = prop_oneof![Just("foo"), Just("team/foo"), Just("docker.io/library/foo"), Just("ghcr.io/o/foo"), Just("localhost:5000/foo"), Just("127.0.0.1:5000/a/b")];
     let mut r = runner(256);
@@ -510,16 +504,7 @@ fn c20_prop_partial_index_pushes_host_manifest_with_notice() {
 
 /// C-20 complement: when every platform of the loaded index is local, the
 /// push sends the original index (Docker 29 pushes the whole image).
-///
-/// Fails at HEAD: a name with its own descriptor always takes the
-/// single-image path, and `complete_index` only accepts an index whose
-/// entries are the image's own manifest and attestations, so a complete
-/// multi-platform index is pushed as the host manifest plus the fallback
-/// notice. Counterexample: OCI index [amd64, arm64, ppc64le] (no layers but
-/// one zstd layer on ppc64le), all present: tag v1 gets sha256:9e06436b…
-/// (the amd64 manifest) instead of the index sha256:4b60d6e0….
 #[test]
-#[ignore = "fails at HEAD: a complete multi-platform loaded index is pushed as the host manifest only"]
 fn c20_prop_complete_index_pushes_the_original_index() {
     isolated(&format!("{}c20_prop_complete_index_pushes_the_original_index", T), || {
         runner(16).run(&c20_specs(), |specs| {

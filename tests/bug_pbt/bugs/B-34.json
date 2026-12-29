@@ -8,7 +8,8 @@
   "contract": "load accepts any Docker 29 archive (OCI indexes with attestations in any position and missing platforms) and registers exactly the present platforms of each multi-platform name",
   "status": "pbt",
   "tests": [
-    "transfer::bug_pbt_g6b::b34_prop_load_accepts_docker29_archives_and_registers_present_platforms"
+    "transfer::bug_pbt_g6b::b34_prop_load_accepts_docker29_archives_and_registers_present_platforms",
+    "transfer::bug_pbt_g6b::b34_prop_load_registers_present_platforms_of_docker_lists"
   ],
   "examples": [
     "transfer::bug_pbt_g6b::b34_example_attestation_first_and_missing_platform"
@@ -26,6 +27,5 @@
         }
       ]
     }
-  ],
-  "note": "b34_prop_load_registers_present_platforms_of_docker_lists is ignored: fails at HEAD (Docker manifest lists in index.json are not registered as variants)"
+  ]
 }

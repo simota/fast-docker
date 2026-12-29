@@ -8,7 +8,8 @@
   "contract": "POST /images/{name}/push without a tag pushes every local tag of that repository and nothing of other repositories; with a tag, only that tag",
   "status": "pbt",
   "tests": [
-    "api::bug_pbt_g6b::c16_prop_push_without_tag_pushes_every_local_tag"
+    "api::bug_pbt_g6b::c16_prop_push_without_tag_pushes_every_local_tag",
+    "api::bug_pbt_g6b::c16_prop_push_targets_are_the_local_tags_of_the_repository"
   ],
   "examples": [
     "api::bug_pbt_g6b::c16_example_two_local_tags"
@@ -27,6 +28,5 @@
       ]
     }
   ],
-  "refactor": "src/api.rs: extracted push_targets(name, explicit_tag, local_tags) from the push route (same parsing order and result)",
-  "note": "c16_prop_push_targets_are_the_local_tags_of_the_repository is ignored: fails at HEAD for Docker Hub names (familiar local keys vs full repository name)"
+  "refactor": "src/api.rs: extracted push_targets(name, explicit_tag, local_tags) from the push route (same parsing order and result)"
 }

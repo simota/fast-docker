@@ -283,15 +283,7 @@ fn b33_prop_pull_then_push_and_save_keep_original_manifest_bytes() {
 
 /// B-33 (round trip through an archive): after `load(save(pulled))` into an
 /// empty store, a push still sends the registry's original bytes.
-///
-/// Fails at HEAD: `load` unpacks the layers listed in manifest.json through
-/// a decompressing reader and stores them as fast-docker's own gzip, so the
-/// original compressed layer blobs are lost and `original_manifest` no
-/// longer validates; push then regenerates the manifest. Counterexample: an
-/// OCI index [amd64 manifest with one zstd layer, its attestation]: pushed
-/// sha256:de3e0e74… instead of the original amd64 manifest sha256:248247cf….
 #[test]
-#[ignore = "fails at HEAD: load recompresses manifest.json layers, so push after load(save) regenerates the manifest"]
 fn b33_prop_push_after_load_of_saved_pull_keeps_original_bytes() {
     isolated(&format!("{}b33_prop_push_after_load_of_saved_pull_keeps_original_bytes", T), || {
         runner(24).run(&registry_top(), |top| {
@@ -377,14 +369,7 @@ fn b34_prop_load_accepts_docker29_archives_and_registers_present_platforms() {
 
 /// B-34, extended to Docker manifest lists (`docker save` keeps an image's
 /// own top media type, so a list-topped image is saved with a list).
-///
-/// Fails at HEAD: `load_index_variants` only considers entries whose media
-/// type is an OCI index, so the present platforms of a Docker manifest list
-/// are never registered. Counterexample: list [amd64, arm64, arm/v7, 386]
-/// with arm64 and arm/v7 present: variants {} instead of
-/// {linux/arm64, linux/arm/v7}.
 #[test]
-#[ignore = "fails at HEAD: platforms of a loaded Docker manifest list are not registered as variants"]
 fn b34_prop_load_registers_present_platforms_of_docker_lists() {
     isolated(&format!("{}b34_prop_load_registers_present_platforms_of_docker_lists", T), || {
         runner(40).run(&archive_items(comp().boxed(), ANY), |items| check_load_registers_present_platforms(&items)).unwrap();
@@ -448,14 +433,7 @@ fn c02_prop_loaded_index_descriptors_point_at_present_blobs() {
 }
 
 /// C-02, extended to flat (single-manifest) archive entries.
-///
-/// Fails at HEAD: for an index.json entry that is a manifest, load records
-/// the entry as the image's descriptor but never stores the manifest blob.
-/// Counterexample: one flat Docker v2 manifest entry `ghcr.io/o/img0:t0`
-/// (linux/386, no layers): meta descriptor records the manifest digest
-/// sha256:79899e77…, which is not in the store.
 #[test]
-#[ignore = "fails at HEAD: load records a flat manifest entry's descriptor without storing the manifest blob"]
 fn c02_prop_loaded_descriptors_point_at_present_blobs_incl_flat_manifests() {
     isolated(&format!("{}c02_prop_loaded_descriptors_point_at_present_blobs_incl_flat_manifests", T), || {
         runner(40).run(&archive_items(comp().boxed(), ANY), |items| check_recorded_descriptors_present(&items)).unwrap();
@@ -481,8 +459,7 @@ fn c02_example_nested_index_blobs_stored() {
 /// C-22: every present platform of a loaded multi-platform OCI index keeps
 /// its original manifest: saving the name again writes each non-default
 /// present platform's manifest byte for byte, with its config and layer
-/// blobs. (The default platform is covered by the ignored round-trip
-/// property below, which fails at HEAD.)
+/// blobs. (The default platform is covered by the round-trip property below.)
 #[test]
 fn c22_prop_loaded_platforms_keep_original_manifests() {
     isolated(&format!("{}c22_prop_loaded_platforms_keep_original_manifests", T), || {
@@ -511,15 +488,7 @@ fn c22_prop_loaded_platforms_keep_original_manifests() {
 /// reproduces the archive's top digest and carries the top and every present
 /// platform's blobs unchanged, and loading that output into an empty store
 /// gives the same IDs, variants and top digest.
-///
-/// Fails at HEAD: `load` recompresses the layers listed in manifest.json
-/// (the default platform), so its original manifest no longer validates and
-/// save writes a generated manifest and index. Counterexample: OCI index
-/// [386 (one zstd layer)] loaded as `img0:t0`: saved top digest
-/// sha256:85e462ad… instead of sha256:c1ba3704…. (Also fails for flat
-/// entries, see the C-02 ignored property.)
 #[test]
-#[ignore = "fails at HEAD: load recompresses the default platform's layers, so save(load(x)) changes the top digest"]
 fn c22_prop_load_save_round_trip_keeps_digests() {
     isolated(&format!("{}c22_prop_load_save_round_trip_keeps_digests", T), || {
         runner(32).run(&archive_items(registry_comp().boxed(), ANY), |items| {
