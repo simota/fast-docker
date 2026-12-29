@@ -1,6 +1,44 @@
-# fast-docker
+# fast-docker: daemonless Docker alternative in Rust
 
-Daemonless, Docker-compatible container engine.
+[![CI](https://github.com/simota/fast-docker/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/simota/fast-docker/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+
+fast-docker is an open source, Docker-compatible container engine written in Rust. One binary provides a docker-style CLI, the Docker Engine API, Docker Compose, a Dockerfile builder and Swarm. `fast-docker run` on Linux needs no background daemon. On macOS (Apple Silicon), containers run in a Linux VM that fast-docker manages through Virtualization.framework, with no Docker Desktop.
+
+## Features
+
+- **Daemonless containers**: `fast-docker run`, `exec`, `logs` and `ps` work without a `dockerd` process
+- **Docker Engine API** 1.40 to 1.57: point the docker CLI at it with `DOCKER_HOST` ([setup](#build-and-install))
+- **Docker Compose** built in: `fast-docker compose up`, including [compose watch](docs/compose-watch.md)
+- **Dockerfile builds**: `fast-docker build`, and BuildKit endpoints for `docker buildx`
+- **Docker Swarm**: services, stacks, secrets, configs and overlay networks
+- **Rootless containers** through user namespaces and `slirp4netns`
+- **Bounded memory**: pushing a 1 GiB layer peaks at about 9 MiB of memory ([method and results](docs/performance/large-object-memory.md))
+- **Checkpoint and restore** with CRIU
+- **macOS**: VM lifecycle with `fast-docker machine`, and a menu bar icon
+
+## Quick start
+
+Linux (cgroup v2, `iptables`):
+
+```sh
+git clone https://github.com/simota/fast-docker.git
+cd fast-docker
+make build
+sudo install -m 0755 target/release/fast-docker /usr/local/bin/fast-docker
+sudo fast-docker run --rm alpine echo hello
+```
+
+macOS (Apple Silicon), after installing the [requirements](#requirements):
+
+```sh
+git clone https://github.com/simota/fast-docker.git
+cd fast-docker
+make install PREFIX="$HOME/.local"
+export PATH="$HOME/.local/bin:$PATH"
+fast-docker machine start
+fast-docker run --rm alpine echo hello
+```
 
 ## Requirements
 
@@ -128,3 +166,7 @@ macOS
 Tests
 
 - `src/bug_pbt/` — past-bug property tests (`cargo test bug_pbt`)
+
+## License
+
+Apache-2.0: [LICENSE](LICENSE)
