@@ -367,6 +367,8 @@ impl Trigger {
     }
 }
 
+const COMPARE_CHUNK: usize = 64 * 1024;
+
 fn differs(host: &Path, md: &fs::Metadata, dest: &Path) -> bool {
     let Ok(dmd) = fs::symlink_metadata(dest) else { return true };
     if md.file_type().is_symlink() {
@@ -375,9 +377,21 @@ fn differs(host: &Path, md: &fs::Metadata, dest: &Path) -> bool {
     if !dmd.is_file() || dmd.len() != md.len() || (dmd.mode() & 0o7777) != (md.mode() & 0o7777) {
         return true;
     }
-    match (fs::read(host), fs::read(dest)) {
-        (Ok(a), Ok(b)) => a != b,
-        _ => true,
+    !same_content(host, dest).unwrap_or(false)
+}
+
+fn same_content(a: &Path, b: &Path) -> std::io::Result<bool> {
+    use std::io::Read;
+    let (a, b) = (fs::File::open(a)?, fs::File::open(b)?);
+    let (mut x, mut y) = (Vec::with_capacity(COMPARE_CHUNK), Vec::with_capacity(COMPARE_CHUNK));
+    loop {
+        x.clear();
+        y.clear();
+        (&a).take(COMPARE_CHUNK as u64).read_to_end(&mut x)?;
+        (&b).take(COMPARE_CHUNK as u64).read_to_end(&mut y)?;
+        if x != y || x.is_empty() {
+            return Ok(x == y);
+        }
     }
 }
 
@@ -844,6 +858,29 @@ mod tests {
     fn parse(dir: &Path, svc: Value) -> Result<Vec<Trigger>> {
         let d = dir.to_path_buf();
         parse_triggers("web", &svc, &move |p: &str| if Path::new(p).is_absolute() { PathBuf::from(p) } else { d.join(p.trim_start_matches("./")) })
+    }
+
+    #[test]
+    fn same_content_compares_whole_files_across_chunks() {
+        let d = tmpdir("same");
+        let (a, b) = (d.join("a"), d.join("b"));
+        for len in [0, 1, COMPARE_CHUNK - 1, COMPARE_CHUNK, COMPARE_CHUNK + 1, 3 * COMPARE_CHUNK] {
+            let data: Vec<u8> = (0..len).map(|i| (i % 253) as u8).collect();
+            fs::write(&a, &data).unwrap();
+            fs::write(&b, &data).unwrap();
+            assert!(same_content(&a, &b).unwrap(), "{} equal bytes", len);
+            for at in [0, len / 2, len.saturating_sub(1)] {
+                let mut other = data.clone();
+                match other.get_mut(at) {
+                    Some(x) => *x ^= 1,
+                    None => other.push(0),
+                }
+                fs::write(&b, &other).unwrap();
+                assert!(!same_content(&a, &b).unwrap(), "{} bytes, difference at {}", len, at);
+            }
+        }
+        assert!(same_content(&a, &d.join("missing")).is_err());
+        fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

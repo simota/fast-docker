@@ -213,6 +213,24 @@ impl Conn {
     }
 
     fn send(&mut self, code: u16, ctype: &str, body: &[u8], extra: &[(&str, &str)]) -> Result<()> {
+        self.send_head(code, ctype, body.len() as u64, extra)?;
+        self.stream.write_all(body)?;
+        Ok(())
+    }
+
+    fn send_file(&mut self, ctype: &str, path: &std::path::Path, extra: &[(&str, &str)]) -> Result<()> {
+        let file = std::fs::File::open(path)?;
+        let len = file.metadata()?.len();
+        self.send_head(200, ctype, len, extra)?;
+        let sent = io::copy(&mut file.take(len), &mut self.stream)?;
+        if sent != len {
+            self.stream.shutdown(std::net::Shutdown::Both)?;
+            bail!("sent {} of {} bytes of {}", sent, len, path.display());
+        }
+        Ok(())
+    }
+
+    fn send_head(&mut self, code: u16, ctype: &str, len: u64, extra: &[(&str, &str)]) -> Result<()> {
         let mut head = format!(
             "HTTP/1.1 {} {}\r\nApi-Version: {}\r\nDocker-Experimental: {}\r\nOstype: linux\r\nServer: fast-docker/{}\r\nContent-Length: {}\r\n",
             code,
@@ -220,7 +238,7 @@ impl Conn {
             cli::API_VERSION,
             cli::experimental(),
             cli::VERSION,
-            body.len()
+            len
         );
         if !ctype.is_empty() {
             head.push_str(&format!("Content-Type: {}\r\n", ctype));
@@ -230,7 +248,6 @@ impl Conn {
         }
         head.push_str("\r\n");
         self.stream.write_all(head.as_bytes())?;
-        self.stream.write_all(body)?;
         Ok(())
     }
 
@@ -783,8 +800,7 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
             let c = find_container(id)?;
             let tmp = crate::transfer::tempfile_path::TempPath::new()?;
             crate::transfer::export(&c.id, Some(&tmp.path().to_string_lossy()))?;
-            let data = std::fs::read(tmp.path())?;
-            conn.send(200, "application/x-tar", &data, &[])?;
+            conn.send_file("application/x-tar", tmp.path(), &[])?;
         }
         ("POST", ["containers", id, "exec"]) => {
             let c = find_container(id)?;
@@ -2008,13 +2024,12 @@ fn archive_get(conn: &mut Conn, c: &Container, path: &str, head_only: bool) -> R
     .map_err(|e| if e.to_string().contains("Could not find") { not_found(e.to_string()) } else { e })?;
     use base64::Engine;
     let stat = base64::engine::general_purpose::STANDARD.encode(std::fs::read(stat_tmp.path())?);
-    let data = if head_only { Vec::new() } else { std::fs::read(tmp.path())? };
     if head_only {
         let head = format!("HTTP/1.1 200 OK\r\nApi-Version: {}\r\nX-Docker-Container-Path-Stat: {}\r\nContent-Length: 0\r\n\r\n", cli::API_VERSION, stat);
         conn.stream.write_all(head.as_bytes())?;
         return Ok(());
     }
-    conn.send(200, "application/x-tar", &data, &[("X-Docker-Container-Path-Stat", &stat)])
+    conn.send_file("application/x-tar", tmp.path(), &[("X-Docker-Container-Path-Stat", &stat)])
 }
 
 struct JsonLines<'a> {

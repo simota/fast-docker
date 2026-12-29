@@ -1503,7 +1503,7 @@ fn push_manifest(reg: &mut Registry, id: &str, quiet: bool, out: &mut dyn Write)
             if lf.digest != l.digest {
                 bail!("layer {} changed while pushing", l.diff_id);
             }
-            reg.upload_blob(&l.digest, &fs::read(&lf.path)?)?;
+            reg.upload_blob_file(&l.digest, &lf.path)?;
             if !quiet {
                 writeln!(out, "{}: Pushed", short)?;
             }

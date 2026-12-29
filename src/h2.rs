@@ -52,7 +52,7 @@ pub fn status_code(e: &anyhow::Error) -> Option<u32> {
 
 enum Event {
     Headers(Vec<Header>, bool),
-    Data(Vec<u8>, bool),
+    Data(Vec<u8>, bool, u32),
     Reset(u32),
 }
 
@@ -77,6 +77,7 @@ pub struct Stream {
     conn: Arc<Conn>,
     rx: Receiver<Event>,
     buf: Vec<u8>,
+    unacked: u32,
     remote_closed: bool,
     server: bool,
     sent_headers: AtomicBool,
@@ -278,11 +279,8 @@ impl Conn {
                     let end = flags & END_STREAM != 0;
                     if n > 0 {
                         self.frame(WINDOW_UPDATE, 0, 0, &n.to_be_bytes())?;
-                        if !end {
-                            self.frame(WINDOW_UPDATE, 0, id, &n.to_be_bytes())?;
-                        }
                     }
-                    self.deliver(id, Event::Data(p, end));
+                    self.deliver(id, Event::Data(p, end, n));
                 }
                 HEADERS | CONTINUATION => {
                     let (sid, hflags, mut block) = match partial.take() {
@@ -317,6 +315,7 @@ impl Conn {
                                 conn: self.clone(),
                                 rx,
                                 buf: Vec::new(),
+                                unacked: 0,
                                 remote_closed: end,
                                 server: true,
                                 sent_headers: AtomicBool::new(false),
@@ -382,7 +381,7 @@ impl Conn {
         let rx = self.register(id);
         let mut h: Vec<(&str, &str)> = vec![(":method", "POST"), (":scheme", "http"), (":path", path), (":authority", "localhost"), ("content-type", "application/grpc"), ("te", "trailers"), ("user-agent", "grpc-fast-docker")];
         h.extend_from_slice(metadata);
-        let s = Stream { id, conn: self.clone(), rx, buf: Vec::new(), remote_closed: false, server: false, sent_headers: AtomicBool::new(true), headers: Vec::new(), trailers: Vec::new() };
+        let s = Stream { id, conn: self.clone(), rx, buf: Vec::new(), unacked: 0, remote_closed: false, server: false, sent_headers: AtomicBool::new(true), headers: Vec::new(), trailers: Vec::new() };
         self.send_headers(id, &h, false)?;
         Ok(s)
     }
@@ -433,9 +432,14 @@ impl Stream {
                 return Ok(None);
             }
             match self.rx.recv() {
-                Ok(Event::Data(d, end)) => {
+                Ok(Event::Data(d, end, n)) => {
                     self.buf.extend_from_slice(&d);
                     self.remote_closed = end;
+                    self.unacked += n;
+                    if !end && self.unacked >= RECV_WINDOW / 4 {
+                        let _ = self.conn.frame(WINDOW_UPDATE, 0, self.id, &self.unacked.to_be_bytes());
+                        self.unacked = 0;
+                    }
                 }
                 Ok(Event::Headers(h, end)) => {
                     if end {
@@ -555,4 +559,93 @@ pub fn run_client(conn: &Arc<Conn>, mut r: Box<dyn Read + Send>) -> Result<()> {
     let res = conn.run(&mut *r, None);
     conn.close();
     res
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn unread_stream_data_is_bounded_by_the_window() {
+        const MESSAGE: usize = 32 * 1024;
+        const MESSAGES: usize = 640;
+        let (server_end, client_end) = UnixStream::pair().unwrap();
+        let (go_tx, go_rx) = mpsc::channel::<()>();
+        let go = Mutex::new(go_rx);
+        let handler = move |mut s: Stream| {
+            if s.path() == "/slow" {
+                go.lock().unwrap().recv().unwrap();
+            }
+            let mut sum = Sha256Sum::default();
+            while let Some(m) = s.recv().unwrap() {
+                sum.add(&m);
+            }
+            s.send(&sum.done()).unwrap();
+            s.finish(0, "").unwrap();
+        };
+        let r = Box::new(server_end.try_clone().unwrap());
+        std::thread::spawn(move || {
+            let mut r = r;
+            r.read_exact(&mut [0u8; PREFACE.len()]).unwrap();
+            let conn = Conn::new(server_end, 2);
+            conn.send_settings().unwrap();
+            let handler = Arc::new(handler);
+            let accept = move |s: Stream| {
+                let h = handler.clone();
+                std::thread::spawn(move || h(s));
+            };
+            let _ = conn.run(&mut *r, Some(&accept));
+        });
+        let conn = client(client_end.try_clone().unwrap()).unwrap();
+        let running = conn.clone();
+        std::thread::spawn(move || run_client(&running, Box::new(client_end)));
+
+        let mut slow = conn.call("/slow", &[]).unwrap();
+        let w = slow.writer();
+        let sent = Arc::new(AtomicUsize::new(0));
+        let progress = sent.clone();
+        let sender = std::thread::spawn(move || {
+            let mut sum = Sha256Sum::default();
+            for i in 0..MESSAGES {
+                let m: Vec<u8> = (0..MESSAGE).map(|j| (i * 31 + j) as u8).collect();
+                w.send(&m).unwrap();
+                sum.add(&m);
+                progress.fetch_add(MESSAGE, Ordering::SeqCst);
+            }
+            w.close_send().unwrap();
+            sum.done()
+        });
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut last = usize::MAX;
+        while last != sent.load(Ordering::SeqCst) || last == 0 {
+            assert!(Instant::now() < deadline, "sender neither stalled nor finished");
+            last = sent.load(Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        assert!(last <= RECV_WINDOW as usize, "{} bytes accepted for a stream nobody reads", last);
+
+        let mut one = Sha256Sum::default();
+        one.add(b"other stream");
+        assert_eq!(conn.unary("/fast", &[], b"other stream").unwrap(), one.done());
+
+        go_tx.send(()).unwrap();
+        assert_eq!(slow.recv().unwrap().unwrap(), sender.join().unwrap());
+        assert_eq!(sent.load(Ordering::SeqCst), MESSAGE * MESSAGES);
+    }
+
+    #[derive(Default)]
+    struct Sha256Sum(sha2::Sha256);
+
+    impl Sha256Sum {
+        fn add(&mut self, m: &[u8]) {
+            use sha2::Digest;
+            self.0.update((m.len() as u64).to_le_bytes());
+            self.0.update(m);
+        }
+        fn done(self) -> Vec<u8> {
+            use sha2::Digest;
+            self.0.finalize().to_vec()
+        }
+    }
 }

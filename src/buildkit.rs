@@ -1182,6 +1182,10 @@ fn set_mtime(p: &Path, nanos: i64, follow: bool) {
     unsafe { libc::utimensat(libc::AT_FDCWD, c.as_ptr(), times.as_ptr(), if follow { 0 } else { libc::AT_SYMLINK_NOFOLLOW }) };
 }
 
+/// fsutil's sender (`send.go`) queues 128 requests and reads no further packet
+/// while that queue is full.
+const MAX_REQUESTS: usize = 64;
+
 fn sync_dir(conn: &Arc<Conn>, name: &str, dest: &Path, includes: &[String], excludes: &[String]) -> Result<u64> {
     let mut md: Vec<(&str, &str)> = vec![("dir-name", name)];
     for i in includes {
@@ -1235,12 +1239,14 @@ fn sync_dir(conn: &Arc<Conn>, name: &str, dest: &Path, includes: &[String], excl
     }
     let mut ids: Vec<u32> = files.keys().copied().collect();
     ids.sort();
-    for id in &ids {
-        s.send(&Writer::new().uint(1, PACKET_REQ).uint(3, *id as u64).done())?;
+    let mut pending = ids.len();
+    let mut ids = ids.into_iter();
+    let request = |s: &Stream, id: u32| s.send(&Writer::new().uint(1, PACKET_REQ).uint(3, id as u64).done());
+    for id in ids.by_ref().take(MAX_REQUESTS) {
+        request(&s, id)?;
     }
     let mut total = 0u64;
     let mut open: Option<(u32, fs::File)> = None;
-    let mut pending = ids.len();
     while pending > 0 {
         let pkt = s.recv()?.ok_or_else(|| anyhow!("filesync: stream ended during data"))?;
         let (t, _, id, data) = parse_packet(&pkt)?;
@@ -1252,6 +1258,9 @@ fn sync_dir(conn: &Arc<Conn>, name: &str, dest: &Path, includes: &[String], excl
                     fs::set_permissions(&p, fs::Permissions::from_mode(perm))?;
                     set_mtime(&p, mtime, true);
                     pending -= 1;
+                    if let Some(id) = ids.next() {
+                        request(&s, id)?;
+                    }
                     continue;
                 }
                 if open.as_ref().map(|(i, _)| *i != id).unwrap_or(true) {

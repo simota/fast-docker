@@ -2,7 +2,8 @@ use crate::reference::Reference;
 use anyhow::{anyhow, bail, Context, Result};
 use base64::Engine;
 use sha2::{Digest, Sha256};
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
 use std::time::Duration;
 
 pub const MT_DOCKER_MANIFEST: &str = "application/vnd.docker.distribution.manifest.v2+json";
@@ -85,6 +86,13 @@ pub fn is_insecure(host: &str) -> bool {
         || std::env::var("FAST_DOCKER_INSECURE_REGISTRIES")
             .map(|v| v.split(',').any(|h| h.trim() == host))
             .unwrap_or(false)
+}
+
+#[derive(Clone, Copy)]
+enum Body<'a> {
+    Empty,
+    Bytes(&'a [u8]),
+    File(&'a std::fs::File, u64),
 }
 
 impl Registry {
@@ -207,14 +215,22 @@ impl Registry {
         body: Option<&[u8]>,
         actions: &str,
     ) -> Result<ureq::Response> {
+        self.send_body(method, url, headers, body.map_or(Body::Empty, Body::Bytes), actions)
+    }
+
+    fn send_body(&mut self, method: &str, url: &str, headers: &[(&str, &str)], body: Body, actions: &str) -> Result<ureq::Response> {
         for attempt in 0..2 {
             let mut req = self.with_auth(self.agent.request(method, url));
             for (k, v) in headers {
                 req = req.set(k, v);
             }
             let result = match body {
-                Some(b) => req.send_bytes(b),
-                None => req.call(),
+                Body::Bytes(b) => req.send_bytes(b),
+                Body::File(mut file, len) => {
+                    file.seek(SeekFrom::Start(0))?;
+                    req.set("Content-Length", &len.to_string()).send(file.take(len))
+                }
+                Body::Empty => req.call(),
             };
             match result {
                 Ok(r) => return Ok(r),
@@ -301,6 +317,16 @@ impl Registry {
     }
 
     pub fn upload_blob(&mut self, digest: &str, data: &[u8]) -> Result<()> {
+        self.upload(digest, Body::Bytes(data))
+    }
+
+    pub fn upload_blob_file(&mut self, digest: &str, path: &Path) -> Result<()> {
+        let file = std::fs::File::open(path).with_context(|| format!("open {}", path.display()))?;
+        let len = file.metadata()?.len();
+        self.upload(digest, Body::File(&file, len))
+    }
+
+    fn upload(&mut self, digest: &str, body: Body) -> Result<()> {
         let url = self.url("blobs/uploads/");
         let resp = self.send("POST", &url, &[("Content-Length", "0")], Some(&[]), "push,pull")?;
         let location = resp
@@ -314,13 +340,7 @@ impl Registry {
         };
         let sep = if location.contains('?') { '&' } else { '?' };
         let put = format!("{}{}digest={}", location, sep, digest);
-        self.send(
-            "PUT",
-            &put,
-            &[("Content-Type", "application/octet-stream")],
-            Some(data),
-            "push,pull",
-        )?;
+        self.send_body("PUT", &put, &[("Content-Type", "application/octet-stream")], body, "push,pull")?;
         Ok(())
     }
 
@@ -382,6 +402,56 @@ mod tests {
         assert_eq!(p[0], ("realm".into(), "https://auth.docker.io/token".into()));
         assert_eq!(p[1], ("service".into(), "registry.docker.io".into()));
         assert_eq!(p[2].1, "repository:library/alpine:pull");
+    }
+
+    #[test]
+    fn file_upload_is_resent_whole_after_an_auth_challenge() {
+        use std::io::{BufRead, BufReader, Write};
+        let data: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
+        let path = std::env::temp_dir().join(format!("fast-docker-upload-{}", crate::util::random_id()));
+        std::fs::write(&path, &data).unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let host = listener.local_addr().unwrap().to_string();
+        let server = std::thread::spawn(move || {
+            let mut bodies = Vec::new();
+            while bodies.len() < 2 {
+                let (mut s, _) = listener.accept().unwrap();
+                let mut r = BufReader::new(s.try_clone().unwrap());
+                let (mut method, mut len, mut auth) = (String::new(), 0usize, false);
+                loop {
+                    let mut line = String::new();
+                    r.read_line(&mut line).unwrap();
+                    let line = line.trim_end().to_ascii_lowercase();
+                    if line.is_empty() {
+                        break;
+                    }
+                    if method.is_empty() {
+                        method = line.split(' ').next().unwrap().to_string();
+                    }
+                    assert!(!line.starts_with("transfer-encoding"), "{}", line);
+                    len = line.strip_prefix("content-length: ").map(|v| v.parse().unwrap()).unwrap_or(len);
+                    auth |= line == "authorization: basic dtpw";
+                }
+                let mut body = vec![0u8; len];
+                r.read_exact(&mut body).unwrap();
+                let head = match (method.as_str(), bodies.len()) {
+                    ("post", _) => "202 Accepted\r\nLocation: /v2/up?s=1",
+                    (_, 0) => "401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"r\"",
+                    _ => "201 Created",
+                };
+                if method == "put" {
+                    bodies.push((auth, body));
+                }
+                write!(s, "HTTP/1.1 {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", head).unwrap();
+            }
+            bodies
+        });
+        let mut reg = Registry::new(&Reference::parse(&format!("{}/library/probe", host)).unwrap());
+        reg.set_basic(Some("dTpw".into()));
+        reg.upload_blob_file("sha256:00", &path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let bodies = server.join().unwrap();
+        assert!(bodies.iter().all(|(auth, body)| *auth && *body == data), "{:?}", bodies.iter().map(|(a, b)| (a, b.len())).collect::<Vec<_>>());
     }
 }
 
