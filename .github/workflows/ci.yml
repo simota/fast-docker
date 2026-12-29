@@ -20,6 +20,16 @@ jobs:
         env:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: sudo -E
 
+  check-macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: make check
+
   # fast-docker's CLI and the docker CLI driving fast-docker's Engine API must agree.
   cli-api-parity:
     runs-on: ubuntu-24.04
