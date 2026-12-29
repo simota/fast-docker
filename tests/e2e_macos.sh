@@ -59,7 +59,7 @@ rm -rf "$dir"
 check "outbound network from a container" "Example Domain" "$($F run --rm alpine wget -qO- http://example.com 2>&1)"
 
 $F run -d --name mac-e2e-web -p 18080:80 nginx:alpine >/dev/null
-check "published port on macOS localhost" "Welcome to nginx" "$(curl -s --max-time 5 http://127.0.0.1:18080/)"
+check "published port on macOS localhost" "Welcome to nginx" "$(wait_http http://127.0.0.1:18080/)"
 $F rm -f mac-e2e-web >/dev/null
 curl -s --max-time 2 http://127.0.0.1:18080/ >/dev/null
 check "port closed after rm" "7" "$?"
@@ -121,9 +121,35 @@ check "bind mount of a path that is not shared" "Mounts denied" "$(docker run --
 
 $F volume create mac-e2e-vol >/dev/null
 $F run --rm -v mac-e2e-vol:/v alpine sh -c 'echo kept > /v/f'
+state='{{.State.Status}} {{.State.ExitCode}} {{.State.FinishedAt}}'
+docker rm -f mac-e2e-live mac-e2e-again mac-e2e-done mac-e2e-always mac-e2e-unless mac-e2e-stopped >/dev/null 2>&1
+docker run -d --name mac-e2e-live alpine sleep 600 >/dev/null
+docker run --name mac-e2e-again alpine sh -c '[ -e /ran ] && exec sleep 600; touch /ran'
+docker start mac-e2e-again >/dev/null
+docker run --name mac-e2e-done alpine sh -c 'exit 3'
+done_before=$(docker inspect mac-e2e-done --format "$state")
+docker run -d --name mac-e2e-always --restart always alpine sleep 600 >/dev/null
+docker run -d --name mac-e2e-unless --restart unless-stopped alpine sleep 600 >/dev/null
+docker run -d --name mac-e2e-stopped --restart unless-stopped alpine sleep 600 >/dev/null
+docker stop -t 0 mac-e2e-stopped >/dev/null
+stop_began=$(date -u +%Y-%m-%dT%H:%M:%S)
 $F machine stop >/dev/null
+stop_ended=$(date -u +%Y-%m-%dT%H:%M:%S)
 check "status after stop" "stopped" "$($F machine status)"
+sleep 3
 $F machine start >/dev/null
+for name in mac-e2e-live mac-e2e-again; do
+  read -r status code finished <<<"$(docker inspect $name --format "$state")"
+  check "$name was killed by the machine stop" "exited 137" "$status $code"
+  check "$name finished while the machine stopped" "within" "$([[ ! "${finished%%.*}" < "$stop_began" && ! "${finished%%.*}" > "$stop_ended" ]] && echo within || echo "$stop_began $finished $stop_ended")"
+  check "$name in ps" "Exited (137) " "$(docker ps -a --filter name=$name --format '{{.Status}}')"
+done
+check "earlier exit is unchanged by a machine stop" "$done_before" "$(docker inspect mac-e2e-done --format "$state")"
+for name in mac-e2e-always mac-e2e-unless; do
+  check "$name restarts with the machine" "true" "$(for _ in $(seq 1 50); do [ "$(docker inspect $name --format '{{.State.Running}}')" = true ] && echo true && break; sleep 0.1; done)"
+done
+check "stopped unless-stopped container stays stopped" "exited" "$(docker inspect mac-e2e-stopped --format '{{.State.Status}}')"
+docker rm -f mac-e2e-live mac-e2e-again mac-e2e-done mac-e2e-always mac-e2e-unless mac-e2e-stopped >/dev/null
 check "volume survives a restart" "kept" "$($F run --rm -v mac-e2e-vol:/v alpine cat /v/f)"
 $F volume rm mac-e2e-vol >/dev/null
 

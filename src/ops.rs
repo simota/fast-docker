@@ -787,12 +787,7 @@ fn prepare_after_boot(c: &Container) -> Result<Option<Container>> {
         "unless-stopped" => c.state.started_at > 0 && !c.state.stopping,
         _ => false,
     };
-    c.update_state(|s| {
-        if s.status == "running" || s.status == "restarting" {
-            s.status = "exited".into();
-            s.pid = 0;
-        }
-    })?;
+    c.record_interruption()?;
     Ok(wanted.then_some(c))
 }
 
@@ -1287,6 +1282,31 @@ mod tests {
             fs::write(replacement.dir().join("state.json"), b"{broken").unwrap();
             assert!(prepare_after_boot(&replacement).is_err());
             assert_eq!(fs::read(replacement.dir().join("state.json")).unwrap(), b"{broken");
+        });
+    }
+
+    #[test]
+    fn boot_recovery_records_when_and_how_interrupted_containers_ended() {
+        isolated_store_case("ops::tests::boot_recovery_records_when_and_how_interrupted_containers_ended", || {
+            let recovered = |n: u32, before: container::State| {
+                let mut c = Container { id: format!("{n:064x}"), name: format!("boot-{n}"), created: 1, ..Default::default() };
+                c.create().unwrap();
+                c.update_state(|s| *s = before).unwrap();
+                prepare_after_boot(&c).unwrap();
+                c.current().unwrap().state
+            };
+            let state = |status: &str, started_at, finished_at, exit_code| container::State { status: status.into(), started_at, finished_at, exit_code, ..Default::default() };
+            let before = util::now_nanos();
+            for (n, interrupted) in [state("running", 10, 0, 0), state("running", 10, 5, 0)].into_iter().enumerate() {
+                let s = recovered(n as u32, interrupted);
+                assert_eq!((s.status.as_str(), s.exit_code), ("exited", 137));
+                assert!((before..=util::now_nanos()).contains(&s.finished_at), "{}", s.finished_at);
+            }
+            for (n, ended) in [state("exited", 10, 20, 0), state("exited", 10, 20, 3), state("restarting", 10, 20, 3)].into_iter().enumerate() {
+                let want = (ended.finished_at, ended.exit_code);
+                let s = recovered(n as u32 + 10, ended);
+                assert_eq!((s.status.as_str(), s.finished_at, s.exit_code), ("exited", want.0, want.1));
+            }
         });
     }
 
