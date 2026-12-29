@@ -132,11 +132,13 @@ pub fn recv_fd(sock: RawFd) -> Option<RawFd> {
     }
 }
 
-pub fn open_pty() -> Result<(RawFd, RawFd, String)> {
+pub fn open_pty(size: [u32; 2]) -> Result<(RawFd, RawFd, String)> {
     unsafe {
         let ptmx = cstr("/dev/ptmx");
         let master = check(libc::open(ptmx.as_ptr(), libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC), "open /dev/ptmx")?;
         check(libc::unlockpt(master), "unlockpt")?;
+        let [ws_row, ws_col] = size.map(|n| u16::try_from(n).unwrap_or(u16::MAX));
+        check(libc::ioctl(master, libc::TIOCSWINSZ, &libc::winsize { ws_row, ws_col, ws_xpixel: 0, ws_ypixel: 0 }), "set the console size")?;
         let mut name = [0 as libc::c_char; 128];
         check(libc::ptsname_r(master, name.as_mut_ptr(), name.len()), "ptsname")?;
         let slave_name = std::ffi::CStr::from_ptr(name.as_ptr()).to_string_lossy().to_string();
@@ -603,10 +605,7 @@ fn child_main(ctx: &ChildCtx) -> ChildResult<()> {
     apply_rlimits(&c.spec.ulimits).map_err(e125)?;
     let mut slave_name = None;
     if ctx.tty {
-        let (master, slave, name) = open_pty().map_err(e125)?;
-        let [ws_row, ws_col] = c.spec.console_size.map(|n| u16::try_from(n).unwrap_or(u16::MAX));
-        let size = libc::winsize { ws_row, ws_col, ws_xpixel: 0, ws_ypixel: 0 };
-        check(unsafe { libc::ioctl(master, libc::TIOCSWINSZ, &size) }, "set the console size").map_err(e125)?;
+        let (master, slave, name) = open_pty(c.spec.console_size).map_err(e125)?;
         send_fd(ctx.console.unwrap(), master).map_err(e125)?;
         close(master);
         unsafe {

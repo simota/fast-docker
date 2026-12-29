@@ -2935,7 +2935,7 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
                 e.extend(read_kv_file(f)?);
             }
             e.extend(env);
-            let opts = ExecOpts { cmd, tty, interactive, detach, env: e, user, workdir, privileged };
+            let opts = ExecOpts { cmd, tty, interactive, detach, env: e, user, workdir, privileged, console_size: format::console_size() };
             match exec::run_cli(&c, &opts) {
                 Ok(code) => Ok(code),
                 Err(err) => {
