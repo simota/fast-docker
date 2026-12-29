@@ -34,7 +34,7 @@ Every bug fixed in this repository's history has a record in `bugs/<ID>.json`:
 
 Commands:
 
-- `cargo test bug_pbt` — all unprivileged properties and examples.
+- `cargo test bug_pbt` — all properties and examples that need no container (root: image layers are unpacked with their owners).
 - `scripts/bug_pbt_system.sh [FILTER]` — system properties (root; mounts cgroup2 in a private mount namespace when the host has a hybrid hierarchy).
 - `python3 tests/bug_pbt/mutants.py [--system] [ID...]` — detection power: baseline must pass, each mutant must be killed. Writes `target/bug-pbt/mutants.json`.
 - `python3 tests/bug_pbt/ledger.py [--out FILE] [--results target/bug-pbt/mutants.json]` — checks every record (tests exist, mutants listed, each mutant anchor occurs exactly once; run in CI); `--out` also writes a Markdown ledger.
