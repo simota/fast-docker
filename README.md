@@ -96,7 +96,8 @@ fast-docker run --rm alpine echo hello
   - `tests/e2e_compose_watch.sh`, `tests/e2e_compose_commit.sh`
   - `tests/compat/diff.py REF_DOCKER_HOST FAST_DOCKER_DOCKER_HOST` (runs the same docker CLI cases against a reference Docker engine and fast-docker and diffs normalized output)
   - `tests/e2e_rootless.sh` (run as a non-root user with `/etc/subuid` entries, `uidmap` and `slirp4netns`)
-- Benchmarks: `scripts/bench*` (each `--help` or header comment gives usage), e.g. `N=20 scripts/bench.sh fast-docker|docker`
+- Benchmark against Docker Engine (on any host with `docker`; private `dockerd` in a disposable container): `scripts/bench_vs_docker.sh [--rounds N] [--only OPERATION] [--output FILE]`
+- Other benchmarks: `scripts/bench*` (each `--help` or header comment gives usage), e.g. `N=20 scripts/bench.sh fast-docker|docker`
 
 ## Source map
 
