@@ -978,7 +978,7 @@ fn unpack_layer_as(reader: Box<dyn Read + Send>, media_type: &str, digest: Optio
         } else {
             BlobInfo { media_type: media_type.to_string(), digest: got, size: count }
         });
-        Ok(())
+        util::sync_filesystem(&tmp)
     })();
     if let Err(e) = result {
         let _ = remove_tree(&tmp);
@@ -1001,11 +1001,14 @@ fn unpack_layer_as(reader: Box<dyn Read + Send>, media_type: &str, digest: Optio
         Err(_) if final_dir.exists() => remove_tree(&tmp)?,
         Err(e) => return Err(e.into()),
     }
-    let _ = fs::write(
-        final_dir.with_extension("size"),
-        util::dir_size(&final_dir).to_string(),
-    );
+    let _ = util::write_atomic(&final_dir.with_extension("size"), util::dir_size(&final_dir).to_string().as_bytes());
     Ok(diff)
+}
+
+pub fn adopt_layer_blob(file: &Path, diff_id: &str, info: &BlobInfo) -> Result<()> {
+    fs::File::open(file)?.sync_data()?;
+    fs::rename(file, layer_blob(diff_id))?;
+    util::write_json(&layer_dir(diff_id).with_extension("blobinfo"), info)
 }
 
 pub fn recover_layer_blob(diff_id: &str) -> Result<bool> {
@@ -1053,8 +1056,7 @@ pub fn recover_layer_blob(diff_id: &str) -> Result<bool> {
                 let _ = fs::remove_file(&tmp);
                 continue;
             }
-            fs::rename(&tmp, layer_blob(diff_id))?;
-            util::write_json(&layer_dir(diff_id).with_extension("blobinfo"), &BlobInfo { media_type: lmt, digest: ld, size })?;
+            adopt_layer_blob(&tmp, diff_id, &BlobInfo { media_type: lmt, digest: ld, size })?;
             return Ok(true);
         }
     }
