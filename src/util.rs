@@ -236,7 +236,7 @@ pub fn sync_filesystem(dir: &Path) -> Result<()> {
     }
 }
 
-fn start_writeback(file: &fs::File) -> std::io::Result<()> {
+pub fn start_writeback(file: &fs::File) -> std::io::Result<()> {
     match unsafe { libc::sync_file_range(file.as_raw_fd(), 0, 0, libc::SYNC_FILE_RANGE_WRITE) } {
         0 => Ok(()),
         _ => Err(std::io::Error::last_os_error()),

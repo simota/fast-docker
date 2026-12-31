@@ -143,8 +143,10 @@ Networking
 Images and builds
 
 - `src/image.rs`, `src/registry.rs`, `src/reference.rs` — image store and registry client
+- `src/layer.rs` — stores one layer: receiving, hashing, decompressing and writing files run at the same time, shared by pull, load, build, commit and import
 - `src/transfer.rs` — cp / diff / commit / save / load / export / import / push / login
 - `src/build.rs` — Dockerfile builder
+- `src/copyplan.rs` — the files a `COPY` puts in its layer, written to the layer without a copy on disk first
 - `src/frontend.rs` — Dockerfile lint rules and `--call outline|targets|check` / `--check`
 - `src/buildkit.rs`, `src/h2.rs`, `src/hpack.rs`, `src/hpack_tables.rs`, `src/proto.rs` — BuildKit gRPC endpoints `/grpc` and `/session` for `docker buildx` (HTTP/2, HPACK, protobuf)
 - `src/sbom.rs` — SBOM attestation: runs the scanner image (`DEFAULT_SCANNER`) over the built image

@@ -11,8 +11,8 @@ Unit tests run as root on Linux, inside `scripts/dev.sh bash` elsewhere. End-to-
 | Filters and prune | `src/filters.rs` | `src/ops.rs` | `tests/e2e.sh` | `cargo test -- filters::` |
 | Logs and log drivers | `src/logs.rs` | `src/logdrivers.rs`, `src/logdrivers/cloud.rs` | `tests/e2e.sh` | `cargo test -- logs:: logdrivers::` |
 | Networks and DNS | `src/network.rs` | `src/netlink.rs`, `src/dns.rs` | `tests/e2e_net.sh`, `tests/compat/dns_freshness.sh` | `cargo test -- network:: dns::` |
-| Images, registry, copy and commit | `src/image.rs` | `src/registry.rs`, `src/reference.rs`, `src/transfer.rs` | `tests/e2e.sh` | `cargo test -- image:: registry:: reference:: transfer::` |
-| Dockerfile build | `src/build.rs` | `src/frontend.rs`, `src/sbom.rs` | `tests/e2e_build.sh` | `cargo test -- build:: frontend::` |
+| Images, registry, copy and commit | `src/image.rs` | `src/layer.rs`, `src/registry.rs`, `src/reference.rs`, `src/transfer.rs` | `tests/e2e.sh` | `cargo test -- image:: layer:: registry:: reference:: transfer::` |
+| Dockerfile build | `src/build.rs` | `src/copyplan.rs`, `src/frontend.rs`, `src/sbom.rs` | `tests/e2e_build.sh` | `cargo test -- build:: frontend::` |
 | BuildKit (`docker buildx`) | `src/buildkit.rs` | `src/h2.rs`, `src/hpack.rs`, `src/proto.rs` | `tests/e2e_buildkit.sh` | `cargo test -- buildkit:: h2:: hpack:: proto::` |
 | Compose | `src/compose.rs` | `src/compose_load.rs`, `src/compose_model.rs`, `src/compose_yaml.rs`, `src/compose_schema.rs` | `tests/compat/compose_diff.py`, `tests/e2e_compose_commit.sh` | `cargo test -- compose` |
 | Compose watch | `src/watch.rs` | `src/compose.rs` | `tests/e2e_compose_watch.sh` | `cargo test -- watch::` |

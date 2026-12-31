@@ -1,3 +1,4 @@
+use crate::layer::{self, BlobInfo, Parents, Source};
 use crate::reference::Reference;
 use crate::registry::{self, Registry};
 use crate::util;
@@ -8,6 +9,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct RunConfig {
@@ -684,21 +686,6 @@ pub fn layer_size(diff_id: &str) -> u64 {
     v
 }
 
-struct HashReader<R> {
-    inner: R,
-    hasher: Sha256,
-    count: u64,
-}
-
-impl<R: Read> Read for HashReader<R> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let n = self.inner.read(buf)?;
-        self.hasher.update(&buf[..n]);
-        self.count += n as u64;
-        Ok(n)
-    }
-}
-
 fn mknod_whiteout(path: &Path) -> Result<()> {
     let _ = fs::remove_file(path);
     let c = util::cpath(path);
@@ -723,35 +710,47 @@ pub fn unpack_tar<R: Read>(reader: R, dest: &Path) -> Result<()> {
     unpack_tar_as(reader, dest, None)
 }
 
-pub fn unpack_tar_as<R: Read>(reader: R, dest: &Path, owner: Option<(u32, u32)>) -> Result<()> {
+pub fn layer_archive<R: Read>(reader: R) -> tar::Archive<R> {
     let mut ar = tar::Archive::new(reader);
     ar.set_preserve_permissions(true);
     ar.set_preserve_ownerships(true);
     ar.set_unpack_xattrs(true);
     ar.set_overwrite(true);
     ar.set_preserve_mtime(true);
+    ar
+}
+
+pub fn unpack_whiteout(path: &Path, dest: &Path, ensure_inside: impl FnOnce(&Path) -> Result<()>) -> Result<bool> {
+    let fname = path.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+    let parent = path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+    if parent.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        bail!("invalid path in layer: {}", path.display());
+    }
+    if fname == ".wh..wh..opq" {
+        let d = dest.join(&parent);
+        ensure_inside(&d)?;
+        set_opaque(&d)?;
+        return Ok(true);
+    }
+    if let Some(name) = fname.strip_prefix(".wh.") {
+        let d = dest.join(&parent);
+        ensure_inside(&d)?;
+        let target = d.join(name);
+        if target.is_dir() && !target.is_symlink() {
+            remove_tree(&target)?;
+        }
+        mknod_whiteout(&target)?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+pub fn unpack_tar_as<R: Read>(reader: R, dest: &Path, owner: Option<(u32, u32)>) -> Result<()> {
+    let mut ar = layer_archive(reader);
     for entry in ar.entries()? {
         let mut entry = entry?;
         let path = entry.path()?.into_owned();
-        let fname = path.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
-        let parent = path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
-        if parent.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
-            bail!("invalid path in layer: {}", path.display());
-        }
-        if fname == ".wh..wh..opq" {
-            let d = dest.join(&parent);
-            fs::create_dir_all(&d)?;
-            set_opaque(&d)?;
-            continue;
-        }
-        if let Some(name) = fname.strip_prefix(".wh.") {
-            let d = dest.join(&parent);
-            fs::create_dir_all(&d)?;
-            let target = d.join(name);
-            if target.is_dir() && !target.is_symlink() {
-                remove_tree(&target)?;
-            }
-            mknod_whiteout(&target)?;
+        if unpack_whiteout(&path, dest, |dir| Parents::new(dest)?.ensure(dir))? {
             continue;
         }
         let unpacked = entry
@@ -780,13 +779,6 @@ fn change_owner(path: &Path, uid: u32, gid: u32) -> Result<()> {
     Ok(())
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct BlobInfo {
-    pub media_type: String,
-    pub digest: String,
-    pub size: u64,
-}
-
 pub fn layer_blob(diff_id: &str) -> PathBuf {
     layer_dir(diff_id).with_extension("blob")
 }
@@ -800,43 +792,33 @@ pub fn layer_blob_info(diff_id: &str) -> Option<BlobInfo> {
     }
 }
 
-struct Tee<R> {
-    inner: R,
-    out: Box<dyn Write>,
-}
-
-impl<R: Read> Read for Tee<R> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let n = self.inner.read(buf)?;
-        self.out.write_all(&buf[..n])?;
-        Ok(n)
-    }
-}
-
-struct CountingHash<W: Write> {
-    inner: W,
-    hasher: Sha256,
-    size: u64,
-}
-
-impl<W: Write> Write for CountingHash<W> {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let n = self.inner.write(buf)?;
-        self.hasher.update(&buf[..n]);
-        self.size += n as u64;
-        Ok(n)
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        self.inner.flush()
-    }
-}
+pub const LAYER_WORKERS: usize = 6;
 
 pub const GZ_CHUNK: usize = 4 << 20;
+
+static GZ_JOBS: AtomicUsize = AtomicUsize::new(0);
+
+struct GzJob(std::thread::JoinHandle<io::Result<Vec<u8>>>, GzSlot);
+
+struct GzSlot;
+
+impl GzSlot {
+    fn take() -> GzSlot {
+        GZ_JOBS.fetch_add(1, Ordering::Relaxed);
+        GzSlot
+    }
+}
+
+impl Drop for GzSlot {
+    fn drop(&mut self) {
+        GZ_JOBS.fetch_sub(1, Ordering::Relaxed);
+    }
+}
 
 pub struct ParGz<W: Write> {
     inner: W,
     buf: Vec<u8>,
-    pending: std::collections::VecDeque<std::thread::JoinHandle<io::Result<Vec<u8>>>>,
+    pending: std::collections::VecDeque<GzJob>,
     width: usize,
 }
 
@@ -848,20 +830,25 @@ impl<W: Write> ParGz<W> {
 
     fn drain(&mut self, keep: usize) -> io::Result<()> {
         while self.pending.len() > keep {
-            let h = self.pending.pop_front().expect("pending job");
-            let member = h.join().map_err(|_| io::Error::other("gzip worker panicked"))??;
+            let GzJob(handle, _slot) = self.pending.pop_front().expect("pending job");
+            let member = handle.join().map_err(|_| io::Error::other("gzip worker panicked"))??;
             self.inner.write_all(&member)?;
         }
         Ok(())
     }
 
     fn dispatch(&mut self) -> io::Result<()> {
+        while !self.pending.is_empty() && GZ_JOBS.load(Ordering::Relaxed) > self.width {
+            self.drain(self.pending.len() - 1)?;
+        }
         let chunk = std::mem::replace(&mut self.buf, Vec::with_capacity(GZ_CHUNK));
-        self.pending.push_back(std::thread::spawn(move || {
+        let slot = GzSlot::take();
+        let handle = std::thread::spawn(move || {
             let mut enc = flate2::write::GzEncoder::new(Vec::with_capacity(chunk.len() / 2), flate2::Compression::fast());
             enc.write_all(&chunk)?;
             enc.finish()
-        }));
+        });
+        self.pending.push_back(GzJob(handle, slot));
         self.drain(self.width)
     }
 
@@ -888,22 +875,6 @@ impl<W: Write> Write for ParGz<W> {
     }
 }
 
-type SharedGz = std::sync::Arc<std::sync::Mutex<Option<ParGz<CountingHash<fs::File>>>>>;
-
-struct GzSink(SharedGz);
-
-impl Write for GzSink {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        match self.0.lock().unwrap().as_mut() {
-            Some(w) => w.write(buf),
-            None => Ok(buf.len()),
-        }
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
 pub fn unpack_layer(
     reader: Box<dyn Read + Send>,
     media_type: &str,
@@ -913,96 +884,48 @@ pub fn unpack_layer(
     if layer_dir(diff_id).exists() {
         return Ok(());
     }
-    unpack_layer_as(reader, media_type, digest, Some(diff_id)).map(|_| ())
+    store_layer(Source::Stream(reader), media_type, digest, Some(diff_id)).map(|_| ())
 }
 
-pub fn unpack_new_layer(reader: Box<dyn Read + Send>) -> Result<(String, u64)> {
-    unpack_layer_as(reader, "application/vnd.oci.image.layer.v1.tar", None, None)
+pub fn new_layer(source: Source) -> Result<String> {
+    store_layer(source, "application/vnd.oci.image.layer.v1.tar", None, None)
 }
 
-fn unpack_layer_as(reader: Box<dyn Read + Send>, media_type: &str, digest: Option<&str>, expected: Option<&str>) -> Result<(String, u64)> {
+fn store_layer(source: Source, media_type: &str, digest: Option<&str>, expected: Option<&str>) -> Result<String> {
     init_dirs()?;
     let tmp = image_root().join("tmp").join(util::random_id());
     fs::create_dir_all(&tmp)?;
     let blob_tmp = tmp.with_extension("blob");
-    let is_plain = !media_type.contains("zstd") && !media_type.contains("gzip");
-    let gz: SharedGz = std::sync::Arc::new(std::sync::Mutex::new(None));
-    let mut stored: Option<BlobInfo> = None;
-    let mut diff = (String::new(), 0u64);
-    let result = (|| -> Result<()> {
-        let blob_file = fs::File::create(&blob_tmp)?;
-        let sink: Box<dyn Write> = if is_plain {
-            *gz.lock().unwrap() = Some(ParGz::new(CountingHash { inner: blob_file, hasher: Sha256::new(), size: 0 }));
-            Box::new(GzSink(gz.clone()))
-        } else {
-            Box::new(io::BufWriter::new(blob_file))
-        };
-        let reader: Box<dyn Read + Send> = reader;
-        let tee = Tee { inner: reader, out: sink };
-        let mut compressed = HashReader { inner: tee, hasher: Sha256::new(), count: 0 };
-        {
-            let decoded: Box<dyn Read> = if media_type.contains("zstd") {
-                Box::new(zstd::stream::read::Decoder::new(&mut compressed)?)
-            } else if media_type.contains("gzip") || media_type.ends_with("diff.tar.gzip") {
-                Box::new(flate2::read::MultiGzDecoder::new(&mut compressed))
-            } else {
-                Box::new(&mut compressed)
-            };
-            let mut plain = HashReader { inner: decoded, hasher: Sha256::new(), count: 0 };
-            unpack_tar(&mut plain, &tmp)?;
-            io::copy(&mut plain, &mut io::sink())?;
-            let got = format!("sha256:{}", hex::encode(plain.hasher.finalize_reset()));
-            if let Some(want) = expected.filter(|w| **w != got) {
-                bail!("layer diff_id mismatch: expected {} got {}", want, got);
-            }
-            diff = (got, plain.count);
+    let result = layer::unpack(source, media_type, digest, expected, &tmp, &blob_tmp).and_then(|unpacked| {
+        std::thread::scope(|s| {
+            let size = s.spawn(|| util::dir_size(&tmp));
+            util::sync_filesystem(&tmp)?;
+            Ok((unpacked, size.join().map_err(|_| anyhow!("layer size worker panicked"))?))
+        })
+    });
+    let (layer::Unpacked { diff_id, blob }, size) = match result {
+        Ok(stored) => stored,
+        Err(e) => {
+            let _ = remove_tree(&tmp);
+            let _ = fs::remove_file(&blob_tmp);
+            return Err(e);
         }
-        io::copy(&mut compressed, &mut io::sink())?;
-        let count = compressed.count;
-        let got = format!("sha256:{}", hex::encode(compressed.hasher.finalize_reset()));
-        if let Some(d) = digest {
-            if got != d {
-                bail!("layer digest mismatch: expected {} got {}", d, got);
-            }
-        }
-        compressed.inner.out.flush()?;
-        drop(compressed);
-        stored = Some(if is_plain {
-            let enc = gz.lock().unwrap().take().ok_or_else(|| anyhow!("blob encoder missing"))?;
-            let w = enc.finish()?;
-            BlobInfo {
-                media_type: "application/vnd.oci.image.layer.v1.tar+gzip".into(),
-                digest: format!("sha256:{}", hex::encode(w.hasher.finalize())),
-                size: w.size,
-            }
-        } else {
-            BlobInfo { media_type: media_type.to_string(), digest: got, size: count }
-        });
-        util::sync_filesystem(&tmp)
-    })();
-    if let Err(e) = result {
-        let _ = remove_tree(&tmp);
-        let _ = fs::remove_file(&blob_tmp);
-        return Err(e);
-    }
-    let diff_id = diff.0.as_str();
-    let final_dir = layer_dir(diff_id);
+    };
+    let final_dir = layer_dir(&diff_id);
     if final_dir.exists() {
         remove_tree(&tmp)?;
         let _ = fs::remove_file(&blob_tmp);
-        return Ok(diff);
+        return Ok(diff_id);
     }
-    if let Some(info) = &stored {
-        let _ = fs::rename(&blob_tmp, layer_blob(diff_id));
-        let _ = util::write_json(&layer_dir(diff_id).with_extension("blobinfo"), info);
-    }
+    let _ = fs::rename(&blob_tmp, layer_blob(&diff_id));
+    let _ = util::write_json(&final_dir.with_extension("blobinfo"), &blob);
     match fs::rename(&tmp, &final_dir) {
         Ok(()) => {}
         Err(_) if final_dir.exists() => remove_tree(&tmp)?,
         Err(e) => return Err(e.into()),
     }
-    let _ = util::write_atomic(&final_dir.with_extension("size"), util::dir_size(&final_dir).to_string().as_bytes());
-    Ok(diff)
+    let _ = util::write_atomic(&final_dir.with_extension("size"), size.to_string().as_bytes());
+    Ok(diff_id)
 }
 
 pub fn adopt_layer_blob(file: &Path, diff_id: &str, info: &BlobInfo) -> Result<()> {
@@ -1191,7 +1114,6 @@ pub fn pull(name: &str, platform: Option<&str>, out: &mut PullOutput) -> Result<
     if layers.len() != config.rootfs.diff_ids.len() {
         bail!("manifest layer count does not match config diff_ids");
     }
-    let token = reg.token_clone();
     let mut jobs = Vec::new();
     for (layer, diff_id) in layers.iter().zip(config.rootfs.diff_ids.iter()) {
         let ld = layer["digest"].as_str().unwrap_or_default().to_string();
@@ -1201,31 +1123,20 @@ pub fn pull(name: &str, platform: Option<&str>, out: &mut PullOutput) -> Result<
             out.line(&format!("{}: Already exists", short));
             continue;
         }
-        jobs.push((short, ld, lmt, diff_id.clone()));
+        jobs.push((short, ld, lmt, diff_id.clone(), layer["size"].as_u64().unwrap_or(0)));
     }
     let downloaded = !jobs.is_empty();
-    let parallel = 6;
-    let mut results: Vec<(String, Result<()>)> = Vec::new();
-    for chunk in jobs.chunks(parallel) {
-        let handles: Vec<_> = chunk
-            .iter()
-            .cloned()
-            .map(|(short, ld, lmt, diff_id)| {
-                let mut reg = Registry::new(&r);
-                reg.set_token(token.clone());
-                std::thread::spawn(move || {
-                    let res = reg
-                        .get_blob(&ld)
-                        .and_then(|rd| unpack_layer(rd, &lmt, Some(&ld), &diff_id));
-                    (short, res)
-                })
-            })
-            .collect();
-        for h in handles {
-            results.push(h.join().map_err(|_| anyhow!("download thread panicked"))?);
-        }
-    }
-    for (short, res) in results {
+    let workers = (0..jobs.len().min(LAYER_WORKERS))
+        .map(|_| {
+            let mut worker = Registry::new(&r);
+            worker.set_token(reg.token_clone());
+            worker
+        })
+        .collect();
+    let results = layer::each(workers, &jobs, |job| job.4, |reg: &mut Registry, (_, digest, media_type, diff_id, _)| {
+        unpack_layer(reg.get_blob(digest)?, media_type, Some(digest), diff_id)
+    })?;
+    for ((short, ..), res) in jobs.iter().zip(results) {
         match res {
             Ok(()) => out.line(&format!("{}: Pull complete", short)),
             Err(e) => return Err(e.context(format!("layer {}", short))),

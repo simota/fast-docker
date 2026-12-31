@@ -1,5 +1,7 @@
 use crate::container::{Container, Spec};
+use crate::copyplan::{Conflict, Plan};
 use crate::image::{self, History, ImageConfig};
+use crate::layer::Source;
 use crate::mounts;
 use crate::network;
 use crate::ops;
@@ -648,6 +650,12 @@ struct Stage {
     config: ImageConfig,
 }
 
+enum Placement {
+    Context { from: PathBuf, rel: String, to: PathBuf },
+    Image { layers: Vec<PathBuf>, rel: PathBuf, to: PathBuf },
+    Archive { from: PathBuf, kind: &'static str, to: PathBuf },
+}
+
 struct Builder<'a> {
     opts: &'a BuildOpts,
     ctx: PathBuf,
@@ -904,8 +912,38 @@ fn merged_copy(layers: &[PathBuf], rel: &Path, dst: &Path) -> Result<()> {
         return mounts::copy_tree(&src, dst);
     }
     fs::create_dir_all(dst)?;
+    for n in merged_names(&layers[idx..], rel)? {
+        let child = rel.join(&n);
+        if merged_lookup(&layers[idx..], &child).is_some() {
+            merged_copy(&layers[idx..], &child, &dst.join(&n))?;
+        }
+    }
+    fs::set_permissions(dst, fs::Permissions::from_mode(md.mode() & 0o7777))?;
+    let c = util::cpath(dst);
+    unsafe { libc::lchown(c.as_ptr(), md.uid(), md.gid()) };
+    Ok(())
+}
+
+fn plan_merged(plan: &mut Plan, layers: &[PathBuf], rel: &Path, to: &Path) -> Result<Result<(), Conflict>> {
+    let (idx, md) = merged_lookup(layers, rel).ok_or_else(|| anyhow!("{}: not found", rel.display()))?;
+    if !md.is_dir() {
+        return Ok(plan.put(&layers[idx].join(rel), &md, to, md.uid(), md.gid()));
+    }
+    if plan.dir(to).is_err() {
+        return Ok(Err(Conflict));
+    }
+    for name in merged_names(&layers[idx..], rel)? {
+        let child = rel.join(&name);
+        if merged_lookup(&layers[idx..], &child).is_some() && plan_merged(plan, &layers[idx..], &child, &to.join(&name))?.is_err() {
+            return Ok(Err(Conflict));
+        }
+    }
+    Ok(plan.set_dir(to, md.mode(), md.uid(), md.gid()))
+}
+
+fn merged_names(layers: &[PathBuf], rel: &Path) -> Result<std::collections::BTreeSet<std::ffi::OsString>> {
     let mut names = std::collections::BTreeSet::new();
-    for l in &layers[idx..] {
+    for l in layers {
         let d = l.join(rel);
         match fs::symlink_metadata(&d) {
             Ok(m) if m.is_dir() => {
@@ -919,16 +957,7 @@ fn merged_copy(layers: &[PathBuf], rel: &Path, dst: &Path) -> Result<()> {
             _ => break,
         }
     }
-    for n in names {
-        let child = rel.join(&n);
-        if merged_lookup(&layers[idx..], &child).is_some() {
-            merged_copy(&layers[idx..], &child, &dst.join(&n))?;
-        }
-    }
-    fs::set_permissions(dst, fs::Permissions::from_mode(md.mode() & 0o7777))?;
-    let c = util::cpath(dst);
-    unsafe { libc::lchown(c.as_ptr(), md.uid(), md.gid()) };
-    Ok(())
+    Ok(names)
 }
 
 pub fn flatten_image(id: &str, dst: &Path) -> Result<()> {
@@ -1321,11 +1350,7 @@ impl Builder<'_> {
                     parent = pp.parent().map(|x| x.to_path_buf());
                 }
             }
-            let tmp = TempPath::new()?;
-            let f = fs::File::create(tmp.path())?;
-            transfer::write_upper_tar(&c.upper(), f)?;
-            let (diff_id, _) = transfer::store_layer_from_tar_file(tmp.path())?;
-            Ok(diff_id)
+            transfer::store_upper(&c.upper())
         })();
         let _ = crate::container::remove_dir(&c);
         result
@@ -1394,6 +1419,73 @@ impl Builder<'_> {
         }
     }
 
+    fn plan(&self, pending: &[Placement], stage: &Path, excluded: &dyn Fn(&str, &str) -> bool) -> Result<Option<Plan>> {
+        let mut plan = Plan::new();
+        for placement in pending {
+            let planned = match placement {
+                Placement::Context { from, rel, to } => match to.strip_prefix(stage) {
+                    Ok(to) => self.plan_filtered(&mut plan, from, rel, to, &|r| excluded(rel, r))?,
+                    Err(_) => Err(Conflict),
+                },
+                Placement::Image { layers, rel, to } => match to.strip_prefix(stage) {
+                    Ok(to) => plan_merged(&mut plan, layers, rel, to)?,
+                    Err(_) => Err(Conflict),
+                },
+                Placement::Archive { .. } => Err(Conflict),
+            };
+            if planned.is_err() {
+                return Ok(None);
+            }
+        }
+        Ok(Some(plan))
+    }
+
+    fn plan_filtered(&self, plan: &mut Plan, src: &Path, rel: &str, to: &Path, skip: &dyn Fn(&str) -> bool) -> Result<Result<(), Conflict>> {
+        let md = fs::symlink_metadata(src)?;
+        if !md.is_dir() {
+            return Ok(plan.put(src, &md, to, 0, 0));
+        }
+        if plan.dir(to).is_err() {
+            return Ok(Err(Conflict));
+        }
+        for e in fs::read_dir(src)?.flatten() {
+            let name = e.file_name();
+            let r = if rel.is_empty() { name.to_string_lossy().to_string() } else { format!("{}/{}", rel, name.to_string_lossy()) };
+            if self.ignore.excluded(&r) || skip(&r) {
+                continue;
+            }
+            if self.plan_filtered(plan, &e.path(), &r, &to.join(name), skip)?.is_err() {
+                return Ok(Err(Conflict));
+            }
+        }
+        Ok(plan.set_dir(to, if rel.is_empty() { 0o755 } else { md.mode() }, 0, 0))
+    }
+
+    fn place(&self, pending: &mut Vec<Placement>, excluded: &dyn Fn(&str, &str) -> bool) -> Result<()> {
+        for placement in pending.drain(..) {
+            match placement {
+                Placement::Context { from, rel, to } => self.copy_filtered(&from, &rel, &to, &|r| excluded(&rel, r))?,
+                Placement::Image { layers, rel, to } => {
+                    if let Some(parent) = to.parent() {
+                        fs::create_dir_all(parent)?;
+                    }
+                    merged_copy(&layers, &rel, &to)?;
+                }
+                Placement::Archive { from, kind, to } => {
+                    fs::create_dir_all(&to)?;
+                    let f = fs::File::open(&from)?;
+                    let r: Box<dyn Read> = match kind {
+                        "gzip" => Box::new(flate2::read::MultiGzDecoder::new(f)),
+                        "zstd" => Box::new(zstd::stream::read::Decoder::new(f)?),
+                        _ => Box::new(f),
+                    };
+                    image::unpack_tar(r, &to)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn copy_step(&mut self, cfg: &ImageConfig, ins: &Instruction, args: &[String], is_add: bool, vars: &HashMap<String, String>) -> Result<ImageConfig> {
         let flag = |k: &str| ins.flags.iter().find(|(fk, _)| fk == k).map(|(_, v)| expand(v, vars));
@@ -1423,6 +1515,12 @@ impl Builder<'_> {
                 stage.path().join(d)
             }
         };
+        let excluded = |rel: &str, r: &str| {
+            let within = r.strip_prefix(rel).map(|x| x.trim_start_matches('/')).filter(|x| !x.is_empty()).unwrap_or(r);
+            excludes.iter().any(|pat| glob_match(pat.trim_start_matches("./"), within) || glob_match(pat.trim_start_matches("./"), r))
+        };
+        let mut pending: Vec<Placement> = Vec::new();
+        let mut staged = !ins.heredocs.is_empty();
         if !ins.heredocs.is_empty() {
             for (tag, body) in &ins.heredocs {
                 let t = if dest_is_dir { target_in(tag) } else { target_in("") };
@@ -1442,15 +1540,14 @@ impl Builder<'_> {
                 let (_, md) = merged_lookup(&layers, Path::new(rel)).ok_or_else(|| anyhow!("COPY failed: stat {}: file does not exist", s))?;
                 let name = Path::new(rel).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                 let t = if md.is_dir() { target_in("") } else { target_in(&name) };
-                if let Some(p) = t.parent() {
-                    fs::create_dir_all(p)?;
-                }
-                merged_copy(&layers, Path::new(rel), &t)?;
+                pending.push(Placement::Image { layers: layers.clone(), rel: PathBuf::from(rel), to: t });
                 h.update(rel.as_bytes());
             }
         } else {
             for s in srcs {
                 if is_add && (s.starts_with("http://") || s.starts_with("https://")) {
+                    self.place(&mut pending, &excluded)?;
+                    staged = true;
                     let resp = ureq::get(s).call().with_context(|| format!("ADD {}", s))?;
                     let name = s.rsplit('/').next().filter(|n| !n.is_empty()).unwrap_or("index.html").to_string();
                     let t = target_in(&name);
@@ -1470,11 +1567,7 @@ impl Builder<'_> {
                     continue;
                 }
                 for (p, rel) in self.context_sources(std::slice::from_ref(s))? {
-                    let excluded = |r: &str| {
-                        let within = r.strip_prefix(rel.as_str()).map(|x| x.trim_start_matches('/')).filter(|x| !x.is_empty()).unwrap_or(r);
-                        excludes.iter().any(|pat| glob_match(pat.trim_start_matches("./"), within) || glob_match(pat.trim_start_matches("./"), r))
-                    };
-                    if !rel.is_empty() && excluded(&rel) {
+                    if !rel.is_empty() && excluded(&rel, &rel) {
                         continue;
                     }
                     let md = fs::symlink_metadata(&p)?;
@@ -1482,14 +1575,7 @@ impl Builder<'_> {
                         if let Some(kind) = is_archive(&p) {
                             hash_path(&mut h, &p, &rel)?;
                             let dir = stage.path().join(dest.trim_start_matches('/'));
-                            fs::create_dir_all(&dir)?;
-                            let f = fs::File::open(&p)?;
-                            let r: Box<dyn Read> = match kind {
-                                "gzip" => Box::new(flate2::read::MultiGzDecoder::new(f)),
-                                "zstd" => Box::new(zstd::stream::read::Decoder::new(f)?),
-                                _ => Box::new(f),
-                            };
-                            image::unpack_tar(r, &dir)?;
+                            pending.push(Placement::Archive { from: p, kind, to: dir });
                             continue;
                         }
                     }
@@ -1501,7 +1587,7 @@ impl Builder<'_> {
                     };
                     let mut stack = vec![(p.clone(), rel.clone())];
                     while let Some((sp, sr)) = stack.pop() {
-                        if !sr.is_empty() && (self.ignore.excluded(&sr) || (sr != rel && excluded(&sr))) {
+                        if !sr.is_empty() && (self.ignore.excluded(&sr) || (sr != rel && excluded(&rel, &sr))) {
                             continue;
                         }
                         hash_path(&mut h, &sp, &sr)?;
@@ -1514,30 +1600,46 @@ impl Builder<'_> {
                             }
                         }
                     }
-                    self.copy_filtered(&p, &rel, &t, &|r: &str| excluded(r))?;
+                    pending.push(Placement::Context { from: p, rel, to: t });
                 }
             }
         }
-        if let Some(o) = &chown {
-            h.update(o.as_bytes());
-            let (uid, gid) = resolve_chown(o, &base_layers)?;
-            let top = stage.path().join(dest.trim_start_matches('/'));
-            chown_tree(&top, uid, gid);
-        }
-        if let Some(m) = &chmod {
-            h.update(m.as_bytes());
-            let mode = u32::from_str_radix(m, 8).with_context(|| format!("invalid --chmod {}", m))?;
-            chmod_tree(&stage.path().join(dest.trim_start_matches('/')), mode);
-        }
+        let owner = match &chown {
+            Some(o) => {
+                h.update(o.as_bytes());
+                Some(resolve_chown(o, &base_layers)?)
+            }
+            None => None,
+        };
+        let mode = match &chmod {
+            Some(m) => {
+                h.update(m.as_bytes());
+                Some(u32::from_str_radix(m, 8).with_context(|| format!("invalid --chmod {}", m))?)
+            }
+            None => None,
+        };
         let key = self.cache_key(cfg, &ins.original, &h.finalize())?;
         if let Some(c) = self.cache_get(&key) {
             self.using_cache();
             return Ok(c);
         }
-        let tmp = TempPath::new()?;
-        let f = fs::File::create(tmp.path())?;
-        transfer::write_tree_tar(stage.path(), f, false)?;
-        let (diff_id, _) = transfer::store_layer_from_tar_file(tmp.path())?;
+        let planned = !staged && !(owner.is_some() && crate::rootless::active());
+        let plan = if planned { self.plan(&pending, stage.path(), &excluded)? } else { None };
+        let plan = plan.and_then(|mut plan| plan.change(Path::new(dest.trim_start_matches('/')), owner, mode).ok().map(|()| plan));
+        let diff_id = match plan {
+            Some(plan) => image::new_layer(Source::Tree(Box::new(|out| plan.write_tar(out))))?,
+            None => {
+                self.place(&mut pending, &excluded)?;
+                let top = stage.path().join(dest.trim_start_matches('/'));
+                if let Some((uid, gid)) = owner {
+                    chown_tree(&top, uid, gid);
+                }
+                if let Some(mode) = mode {
+                    chmod_tree(&top, mode);
+                }
+                transfer::store_tree(stage.path())?
+            }
+        };
         let mut next = cfg.clone();
         next.rootfs.diff_ids.push(diff_id);
         next.history.push(History {
@@ -1725,9 +1827,7 @@ impl Builder<'_> {
                                 None => {
                                     let stage = TempPath::new()?;
                                     fs::create_dir_all(stage.path().join(wd.trim_start_matches('/')))?;
-                                    let tmp = TempPath::new()?;
-                                    transfer::write_tree_tar(stage.path(), fs::File::create(tmp.path())?, false)?;
-                                    let (diff_id, _) = transfer::store_layer_from_tar_file(tmp.path())?;
+                                    let diff_id = transfer::store_tree(stage.path())?;
                                     let mut n = cfg.clone();
                                     n.rootfs.diff_ids.push(diff_id);
                                     n.history.push(History { created: Some(util::rfc3339(util::now_nanos())), created_by: Some(format!("WORKDIR {}", wd)), comment: Some("buildkit.dockerfile.v0".into()), empty_layer: false });
@@ -1822,9 +1922,7 @@ pub fn build_with_output<'a>(opts: &'a BuildOpts, out: Box<dyn Write + 'a>) -> R
                     bail!("build context {:?}: {} is not a directory", name, d.display());
                 }
                 let mut cfg = b.base_image_for("scratch", opts.platform.as_deref())?;
-                let tmp = TempPath::new()?;
-                transfer::write_tree_tar(d, fs::File::create(tmp.path())?, false)?;
-                let (diff_id, _) = transfer::store_layer_from_tar_file(tmp.path())?;
+                let diff_id = transfer::store_tree(d)?;
                 cfg.rootfs.diff_ids.push(diff_id);
                 cfg
             }
@@ -1923,6 +2021,127 @@ mod tests {
         assert!(!f(&["parent=x"]).unwrap().matches(&r));
         assert_eq!(f(&["bogus=1"]).unwrap_err().to_string(), "invalid filter 'bogus'");
         assert!(f(&["until=soon"]).is_err());
+    }
+}
+
+#[cfg(test)]
+mod copy_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    #[derive(Debug, Clone)]
+    struct Made {
+        path: String,
+        kind: u8,
+        mode: u32,
+        owner: u32,
+    }
+
+    fn made() -> impl Strategy<Value = Made> {
+        let path = proptest::collection::vec("[abc]", 1..4).prop_map(|p| p.join("/"));
+        let mode = prop_oneof![Just(0o644u32), Just(0o4755), Just(0o2750), Just(0o2640), Just(0o1777)];
+        (path, 0u8..5, mode, 0u32..3).prop_map(|(path, kind, mode, owner)| Made { path, kind, mode, owner })
+    }
+
+    fn create(root: &Path, made: &[Made]) {
+        fs::create_dir_all(root).unwrap();
+        for m in made {
+            let path = root.join(&m.path);
+            if fs::create_dir_all(path.parent().unwrap()).is_err() || fs::symlink_metadata(&path).is_ok() {
+                continue;
+            }
+            match m.kind {
+                0 => fs::create_dir(&path).unwrap(),
+                1 => std::os::unix::fs::symlink("b/none", &path).unwrap(),
+                2 => assert_eq!(unsafe { libc::mkfifo(util::cpath(&path).as_ptr(), 0o600) }, 0),
+                _ => fs::write(&path, m.path.repeat(m.owner as usize * 40)).unwrap(),
+            }
+            std::os::unix::fs::lchown(&path, Some(m.owner), Some(m.owner + 5)).unwrap();
+            if m.kind != 1 {
+                fs::set_permissions(&path, fs::Permissions::from_mode(m.mode)).unwrap();
+            }
+        }
+    }
+
+    type Row = (Vec<u8>, tar::EntryType, u32, u64, u64, Option<Vec<u8>>, Vec<u8>);
+
+    fn rows(archive: &[u8]) -> Vec<Row> {
+        let mut rows = Vec::new();
+        for e in tar::Archive::new(archive).entries().unwrap() {
+            let mut e = e.unwrap();
+            let mut data = Vec::new();
+            e.read_to_end(&mut data).unwrap();
+            let h = e.header();
+            rows.push((e.path_bytes().into_owned(), h.entry_type(), h.mode().unwrap(), h.uid().unwrap(), h.gid().unwrap(), e.link_name_bytes().map(|l| l.into_owned()), data));
+        }
+        rows
+    }
+
+    fn options() -> BuildOpts {
+        BuildOpts {
+            tags: vec![], attest_names: vec![], provenance: None, sbom: None, dockerfile: None, build_args: vec![], no_cache: false, quiet: true,
+            target: None, labels: vec![], platform: None, pull: false, context: String::new(), secrets: vec![], ssh: vec![], session: None,
+            named_contexts: vec![], extra_hosts: vec![],
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 384, ..ProptestConfig::default() })]
+
+        #[test]
+        fn a_planned_copy_archives_what_a_staged_copy_does(
+            context in proptest::collection::vec(made(), 1..12),
+            layers in proptest::collection::vec(proptest::collection::vec(made(), 0..6), 1..3),
+            copies in proptest::collection::vec((any::<bool>(), "[abc.]", "(app|app/a|\\./app/b)"), 1..4),
+            ignored in "[abc](/[abc])?",
+            skipped in "[abc]",
+            owner in proptest::option::of((0u32..4, 0u32..4)),
+            mode in proptest::option::of(prop_oneof![Just(0o700u32), Just(0o4755)]),
+        ) {
+            let root = std::env::temp_dir().join(format!("fast-docker-copy-{}", util::random_id()));
+            create(&root.join("context"), &context);
+            let layers: Vec<PathBuf> = layers.iter().enumerate().map(|(i, made)| {
+                let dir = root.join(format!("layer{}", i));
+                create(&dir, made);
+                dir
+            }).collect();
+            let opts = options();
+            let builder = Builder {
+                opts: &opts, ignore: Ignore::parse([ignored.as_str()].into_iter()), ctx: root.join("context"), build_args: HashMap::new(),
+                stages: vec![], out: Box::new(std::io::sink()), cache_dir: root.join("cache"), named: HashMap::new(),
+                vertex: StageSteps::default(), deps: vec![],
+            };
+            let excluded = |_: &str, r: &str| r.ends_with(&skipped);
+            let stage = root.join("stage");
+            fs::create_dir_all(&stage).unwrap();
+            let mut pending = Vec::new();
+            for (from_image, source, to) in &copies {
+                let rel = source.trim_matches('.');
+                let to = stage.join(to);
+                if *from_image && merged_lookup(&layers, Path::new(rel)).is_some() {
+                    pending.push(Placement::Image { layers: layers.clone(), rel: rel.into(), to });
+                } else if !*from_image && builder.ctx.join(rel).symlink_metadata().is_ok() {
+                    pending.push(Placement::Context { from: builder.ctx.join(rel), rel: rel.into(), to });
+                }
+            }
+            let planned = builder.plan(&pending, &stage, &excluded).unwrap()
+                .and_then(|mut p| p.change(Path::new("app"), owner, mode).ok().map(|()| p));
+            let placed = builder.place(&mut pending, &excluded);
+            if let Some(plan) = planned {
+                placed.unwrap();
+                if let Some((uid, gid)) = owner {
+                    chown_tree(&stage.join("app"), uid, gid);
+                }
+                if let Some(mode) = mode {
+                    chmod_tree(&stage.join("app"), mode);
+                }
+                let mut archive = Vec::new();
+                plan.write_tar(&mut archive).unwrap();
+                let staged = transfer::write_tree_tar(&stage, Vec::new(), false).unwrap();
+                prop_assert_eq!(rows(&archive), rows(&staged));
+            }
+            fs::remove_dir_all(&root).unwrap();
+        }
     }
 }
 
