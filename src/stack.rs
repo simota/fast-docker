@@ -326,9 +326,10 @@ fn service_spec(stack: &str, name: &str, s: &Value, doc: &Value, dir: &Path, sec
         let text = std::fs::read_to_string(dir.join(&f)).with_context(|| format!("read env file {}", f))?;
         env.extend(text.lines().map(|l| l.trim()).filter(|l| !l.is_empty() && !l.starts_with('#')).map(String::from));
     }
+    let by_name = |k: &str| client_var(k).map(|v| format!("{}={}", k, v)).unwrap_or_else(|| k.to_string());
     match &s["environment"] {
-        Value::Object(m) => env.extend(m.iter().map(|(k, v)| if v.is_null() { client_var(k).map(|x| format!("{}={}", k, x)).unwrap_or_else(|| k.clone()) } else { format!("{}={}", k, scalar(v)) })),
-        Value::Array(a) => env.extend(a.iter().map(scalar)),
+        Value::Object(m) => env.extend(m.iter().map(|(k, v)| if v.is_null() { by_name(k) } else { format!("{}={}", k, scalar(v)) })),
+        Value::Array(a) => env.extend(a.iter().map(scalar).map(|e| if e.contains('=') { e } else { by_name(&e) })),
         _ => {}
     }
     if !env.is_empty() {

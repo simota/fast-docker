@@ -299,7 +299,7 @@ fn stop(names: &[String], verb: &str, time: Option<i64>, signal: Option<String>)
     act(names, "POST", |n| format!("/containers/{n}/{verb}{}", query(&[("t", &time), ("signal", signal.as_deref().unwrap_or_default())])))
 }
 
-fn client_env(env: &[String], files: &[String]) -> Result<Vec<String>> {
+pub fn client_env(env: &[String], files: &[String]) -> Result<Vec<String>> {
     let mut out = Vec::new();
     for f in files {
         out.extend(read_kv_file(f)?);
@@ -316,7 +316,7 @@ fn restart_policy(spec: &str) -> Result<Value> {
 
 fn absolute_source(source: &str) -> Result<String> {
     if source == "~" || source.starts_with("~/") {
-        return Ok(format!("{}{}", std::env::var("HOME").unwrap_or_default(), &source[1..]));
+        return Ok(format!("{}{}", crate::vmguest::client_var("HOME").unwrap_or_default(), &source[1..]));
     }
     if source.starts_with('.') {
         return Ok(std::path::absolute(source)?.components().collect::<std::path::PathBuf>().to_string_lossy().to_string());

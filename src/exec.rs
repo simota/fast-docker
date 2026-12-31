@@ -58,7 +58,9 @@ pub fn spawn(c: &Container, o: &ExecOpts, io: ExecIo) -> Result<ExecProcess> {
     for e in &o.env {
         let key = e.split('=').next().unwrap_or_default().to_string();
         env.retain(|x| x.split('=').next() != Some(&key));
-        env.push(e.clone());
+        if e.contains('=') {
+            env.push(e.clone());
+        }
     }
     if o.tty && !env.iter().any(|e| e.starts_with("TERM=")) {
         env.push("TERM=xterm".into());
