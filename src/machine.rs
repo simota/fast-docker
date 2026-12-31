@@ -771,8 +771,7 @@ impl Host {
     }
 
     fn follow_guest_memory(&self) -> Result<()> {
-        let conn = self.connect(vmproto::MEMORY_PORT)?;
-        let mut guest = vmmemory::Guest::new(conn.try_clone()?, conn);
+        let mut guest = vmmemory::Guest::new(self.connect(vmproto::MEMORY_PORT)?)?;
         loop {
             if let Some(target) = guest.next_target(&self.allowance)? {
                 self.set_memory_target(target);

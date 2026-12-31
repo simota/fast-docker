@@ -1,6 +1,8 @@
+use crate::polled::PolledStream;
 use crate::vmproto::GuestMemory;
 use anyhow::{anyhow, Result};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Write};
+use std::net::Shutdown;
 use std::sync::{mpsc, Mutex};
 use std::time::Duration;
 
@@ -51,13 +53,14 @@ impl Allowance {
     }
 }
 
-pub struct Guest<W> {
-    requests: W,
+pub struct Guest {
+    requests: PolledStream,
     replies: mpsc::Receiver<Result<GuestMemory>>,
 }
 
-impl<W: Write> Guest<W> {
-    pub fn new(requests: W, replies: impl Read + Send + 'static) -> Self {
+impl Guest {
+    pub fn new(requests: PolledStream) -> Result<Self> {
+        let replies = requests.try_clone()?;
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
             for line in BufReader::new(replies).lines() {
@@ -67,7 +70,7 @@ impl<W: Write> Guest<W> {
                 }
             }
         });
-        Guest { requests, replies: rx }
+        Ok(Guest { requests, replies: rx })
     }
 
     fn sample(&mut self) -> Result<GuestMemory> {
@@ -81,9 +84,16 @@ impl<W: Write> Guest<W> {
     }
 }
 
+impl Drop for Guest {
+    fn drop(&mut self) {
+        let _ = self.requests.shutdown(Shutdown::Both);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Read;
     use std::os::unix::net::UnixStream;
 
     const GIB: u64 = 1 << 30;
@@ -142,8 +152,12 @@ mod tests {
     }
 
     #[test]
-    fn a_guest_that_stops_answering_is_an_error() {
-        let (host, _silent_guest) = UnixStream::pair().unwrap();
-        assert!(Guest::new(host.try_clone().unwrap(), host).next_target(&Mutex::new(started())).is_err());
+    fn a_guest_that_stops_answering_is_an_error_and_loses_its_connection() {
+        let (host, mut silent_guest) = UnixStream::pair().unwrap();
+        silent_guest.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        assert!(Guest::new(host.into()).unwrap().next_target(&Mutex::new(started())).is_err());
+        let mut requests = Vec::new();
+        silent_guest.read_to_end(&mut requests).unwrap();
+        assert_eq!(requests, b"\n");
     }
 }
