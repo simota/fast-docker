@@ -312,6 +312,7 @@ impl Registry {
         match self.send("HEAD", &url, &[], None, "push,pull") {
             Ok(_) => Ok(true),
             Err(e) if e.to_string().starts_with("404") => Ok(false),
+            Err(e) if e.to_string().starts_with("401") => bail!("unauthorized: authentication required"),
             Err(e) => Err(e),
         }
     }
