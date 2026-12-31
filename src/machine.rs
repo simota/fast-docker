@@ -4,6 +4,7 @@ use crate::menubar::{self, MenuBar, Status};
 use crate::polled::PolledStream;
 use crate::tty::{is_tty, RawMode};
 use crate::vmflow;
+use crate::vmmemory::{self, Allowance};
 use crate::vmproto::{self, ExecRequest, Frame, Tunnel};
 use anyhow::{anyhow, bail, Context, Result};
 use block2::RcBlock;
@@ -23,13 +24,15 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 const DEFAULT_MEMORY_MIB: u64 = 2048;
 const DATA_DISK_BYTES: u64 = 100 << 30;
 const START_TIMEOUT: Duration = Duration::from_secs(60);
+const POWEROFF_TIMEOUT: Duration = Duration::from_secs(30);
+const IDLE_BEFORE_RESTART: Duration = Duration::from_secs(60);
 
 struct Paths {
     home: PathBuf,
@@ -538,6 +541,51 @@ unsafe impl Sync for Vm {}
 struct Host {
     queue: DispatchRetained<DispatchQueue>,
     vm: Arc<Vm>,
+    allowance: Mutex<Allowance>,
+}
+
+struct Machine {
+    host: RwLock<Arc<Host>>,
+    clients: AtomicUsize,
+    last_used: Mutex<Instant>,
+}
+
+struct ConnectedClient(Arc<Machine>);
+
+impl Drop for ConnectedClient {
+    fn drop(&mut self) {
+        *self.0.last_used.lock().unwrap() = Instant::now();
+        self.0.clients.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl Machine {
+    fn host(&self) -> Arc<Host> {
+        self.host.read().unwrap().clone()
+    }
+
+    fn client(self: &Arc<Self>) -> ConnectedClient {
+        self.clients.fetch_add(1, Ordering::SeqCst);
+        ConnectedClient(self.clone())
+    }
+
+    fn unused_for(&self, time: Duration) -> bool {
+        self.clients.load(Ordering::SeqCst) == 0 && self.last_used.lock().unwrap().elapsed() >= time
+    }
+
+    fn restart_if_idle(&self, boot: impl FnOnce() -> Result<Arc<Host>>) -> Result<()> {
+        let mut host = self.host.write().unwrap();
+        let powering_off = self.unused_for(IDLE_BEFORE_RESTART) && host.power_off_if_idle().unwrap_or_else(|e| {
+            eprintln!("asking the virtual machine to restart: {e:#}");
+            false
+        });
+        if powering_off {
+            host.wait_stopped()?;
+            *host = boot()?;
+        }
+        *self.last_used.lock().unwrap() = Instant::now();
+        Ok(())
+    }
 }
 
 fn url(path: &Path) -> Retained<NSURL> {
@@ -623,7 +671,7 @@ impl GuestConnections {
 
 fn configure(paths: &Paths, cpus: usize, memory_mib: u64) -> Result<Retained<VZVirtualMachineConfiguration>> {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs();
-    let cmdline = format!("console=hvc0 rdinit=/init quiet fast-docker.home={} fast-docker.time={}", paths.home.display(), now);
+    let cmdline = format!("console=hvc0 rdinit=/init quiet init_on_alloc=0 fast-docker.home={} fast-docker.time={}", paths.home.display(), now);
     unsafe {
         let boot = VZLinuxBootLoader::initWithKernelURL(VZLinuxBootLoader::alloc(), &url(&paths.vm_image.join("Image")));
         boot.setInitialRamdiskURL(Some(&url(&paths.vm_image.join("initrd.gz"))));
@@ -650,6 +698,8 @@ fn configure(paths: &Paths, cpus: usize, memory_mib: u64) -> Result<Retained<VZV
         config.setSocketDevices(&NSArray::from_retained_slice(&[Retained::into_super(VZVirtioSocketDeviceConfiguration::new())]));
         config.setEntropyDevices(&NSArray::from_retained_slice(&[Retained::into_super(VZVirtioEntropyDeviceConfiguration::new())]));
 
+        config.setMemoryBalloonDevices(&NSArray::from_retained_slice(&[Retained::into_super(VZVirtioTraditionalMemoryBalloonDeviceConfiguration::new())]));
+
         let shares = vmproto::HOST_SHARES.map(|(tag, path)| (tag, Path::new(path))).into_iter().chain([("home", paths.home.as_path())]);
         let devices: Vec<_> = shares
             .map(|(tag, path)| {
@@ -668,10 +718,10 @@ fn configure(paths: &Paths, cpus: usize, memory_mib: u64) -> Result<Retained<VZV
 }
 
 impl Host {
-    fn boot(config: &VZVirtualMachineConfiguration) -> Result<Host> {
+    fn boot(config: &VZVirtualMachineConfiguration, memory: u64) -> Result<Host> {
         let queue = DispatchQueue::new("fast-docker.vm", None);
         let vm = unsafe { VZVirtualMachine::initWithConfiguration_queue(VZVirtualMachine::alloc(), config, &queue) };
-        let host = Host { queue, vm: Arc::new(Vm { vm }) };
+        let host = Host { queue, vm: Arc::new(Vm { vm }), allowance: Mutex::new(Allowance::new(memory)) };
         let (tx, rx) = mpsc::channel::<Result<()>>();
         let vm = host.vm.clone();
         host.queue.exec_async(move || {
@@ -697,6 +747,57 @@ impl Host {
             device.setSocketListener_forPort(&listener, port);
             std::mem::forget(delegate);
         });
+    }
+
+    fn set_memory_target(&self, bytes: u64) {
+        let vm = self.vm.clone();
+        self.queue.exec_async(move || unsafe {
+            let balloon: Retained<VZVirtioTraditionalMemoryBalloonDevice> = Retained::cast_unchecked(vm.vm.memoryBalloonDevices().firstObject().expect("configure adds a memory balloon"));
+            balloon.setTargetVirtualMachineMemorySize(bytes);
+        });
+    }
+
+    fn fit_memory(&self) {
+        while !self.stopped() {
+            if let Err(e) = self.follow_guest_memory() {
+                if self.stopped() {
+                    return;
+                }
+                eprintln!("fitting the memory of the virtual machine: {e:#}");
+                self.set_memory_target(self.allowance.lock().unwrap().grant_everything());
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    }
+
+    fn follow_guest_memory(&self) -> Result<()> {
+        let mut guest = vmmemory::Guest::new(self.connect(vmproto::MEMORY_PORT)?)?;
+        loop {
+            if let Some(target) = guest.next_target(&self.allowance)? {
+                self.set_memory_target(target);
+            }
+            std::thread::sleep(vmmemory::SAMPLE_INTERVAL);
+        }
+    }
+
+    fn power_off_if_idle(&self) -> Result<bool> {
+        let mut conn = self.connect(vmproto::EXEC_PORT)?;
+        let req = ExecRequest { args: vec![vmproto::POWEROFF_IF_IDLE.to_string()], ..Default::default() };
+        writeln!(conn, "{}", serde_json::to_string(&req)?)?;
+        let mut reply = String::new();
+        BufReader::new(conn).read_line(&mut reply)?;
+        Ok(reply.trim_end() == vmproto::POWERING_OFF)
+    }
+
+    fn wait_stopped(&self) -> Result<()> {
+        let deadline = Instant::now() + POWEROFF_TIMEOUT;
+        while !self.stopped() {
+            if Instant::now() >= deadline {
+                bail!("the virtual machine did not power off within {POWEROFF_TIMEOUT:?}");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Ok(())
     }
 
     fn stopped(&self) -> bool {
@@ -754,15 +855,15 @@ fn splice(a: impl Into<PolledStream>, b: impl Into<PolledStream>) -> io::Result<
     Ok(())
 }
 
-fn serve_socket(host: Arc<Host>, path: &Path, port: u32, after: Option<Arc<Forwarder>>) -> Result<()> {
+fn serve_socket(machine: Arc<Machine>, path: &Path, port: u32, after: Option<Arc<Forwarder>>) -> Result<()> {
     let _ = fs::remove_file(path);
     let listener = UnixListener::bind(path).with_context(|| format!("listen on {}", path.display()))?;
     std::thread::spawn(move || {
         for client in listener.incoming().flatten().map(PolledStream::from) {
-            let host = host.clone();
+            let connected = machine.client();
             let after = after.clone();
             std::thread::spawn(move || {
-                let guest = match host.connect(port) {
+                let guest = match connected.0.host().connect(port) {
                     Ok(g) => g,
                     Err(e) => {
                         eprintln!("vsock port {}: {}", port, e);
@@ -799,7 +900,7 @@ struct PortListener {
 }
 
 struct Forwarder {
-    host: Arc<Host>,
+    machine: Arc<Machine>,
     listeners: Mutex<HashMap<(String, u16), PortListener>>,
     reconciling: Mutex<()>,
     menubar: MenuBar,
@@ -853,7 +954,7 @@ fn published(containers: &serde_json::Value) -> Vec<(String, u16)> {
 impl Forwarder {
     fn reconcile(self: &Arc<Self>) {
         let _guard = self.reconciling.lock().unwrap();
-        let body = match api_get(&self.host, "/containers/json") {
+        let body = match api_get(&self.machine.host(), "/containers/json") {
             Ok(b) => b,
             Err(e) => {
                 eprintln!("port forwarding: {:#}", e);
@@ -897,9 +998,9 @@ impl Forwarder {
             match l.accept() {
                 Ok((client, _)) => {
                     let _ = client.set_nonblocking(false);
-                    let host = self.host.clone();
+                    let connected = self.machine.client();
                     std::thread::spawn(move || {
-                        let Ok(mut guest) = host.connect(vmproto::FORWARD_PORT) else { return };
+                        let Ok(mut guest) = connected.0.host().connect(vmproto::FORWARD_PORT) else { return };
                         if writeln!(guest, "{}", port).is_err() {
                             return;
                         }
@@ -918,7 +1019,7 @@ impl Forwarder {
 
     fn watch_events(self: Arc<Self>) {
         loop {
-            if let Ok(mut s) = self.host.connect(vmproto::API_PORT) {
+            if let Ok(mut s) = self.machine.host().connect(vmproto::API_PORT) {
                 let req = "GET /events?filters=%7B%22type%22%3A%5B%22container%22%5D%7D HTTP/1.1\r\nHost: fast-docker\r\n\r\n";
                 if s.write_all(req.as_bytes()).is_ok() {
                     let mut buf = [0u8; 8192];
@@ -946,24 +1047,37 @@ fn wait_ready(host: &Host) -> Result<()> {
     bail!("fast-docker inside the virtual machine did not answer within {:?}", START_TIMEOUT)
 }
 
+fn boot_host(paths: &Paths, cpus: usize, memory: u64) -> Result<Arc<Host>> {
+    let config = configure(paths, cpus, memory)?;
+    let host = Arc::new(Host::boot(&config, memory << 20)?);
+    wait_ready(&host)?;
+    std::thread::spawn({
+        let host = host.clone();
+        move || host.fit_memory()
+    });
+    Ok(host)
+}
+
 fn vmhost_main(args: &[String]) -> Result<i32> {
     let paths = Paths::new()?;
     let (cpus, memory) = start_flags(args)?;
     fs::write(paths.file("vmhost.pid"), std::process::id().to_string())?;
-    let config = configure(&paths, cpus, memory)?;
     let menubar = MenuBar::launch();
     menubar.show(Status::Starting);
-    let host = Arc::new(Host::boot(&config)?);
-    wait_ready(&host)?;
-    let fwd = Arc::new(Forwarder { host: host.clone(), listeners: Mutex::new(HashMap::new()), reconciling: Mutex::new(()), menubar });
+    let boot = || boot_host(&paths, cpus, memory);
+    let machine = Arc::new(Machine { host: RwLock::new(boot()?), clients: AtomicUsize::new(0), last_used: Mutex::new(Instant::now()) });
+    let fwd = Arc::new(Forwarder { machine: machine.clone(), listeners: Mutex::new(HashMap::new()), reconciling: Mutex::new(()), menubar });
     fwd.reconcile();
     std::thread::spawn({
         let fwd = fwd.clone();
         move || fwd.watch_events()
     });
-    serve_socket(host.clone(), &paths.run_sock, vmproto::EXEC_PORT, Some(fwd))?;
-    serve_socket(host.clone(), &paths.docker_sock, vmproto::API_PORT, None)?;
-    while !host.stopped() {
+    serve_socket(machine.clone(), &paths.run_sock, vmproto::EXEC_PORT, Some(fwd))?;
+    serve_socket(machine.clone(), &paths.docker_sock, vmproto::API_PORT, None)?;
+    while !machine.host().stopped() {
+        if machine.unused_for(IDLE_BEFORE_RESTART) && machine.host().allowance.lock().unwrap().worth_restarting() {
+            machine.restart_if_idle(boot)?;
+        }
         std::thread::sleep(Duration::from_millis(200));
     }
     let _ = fs::remove_file(&paths.run_sock);

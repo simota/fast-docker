@@ -8,6 +8,7 @@ pub const API_PORT: u32 = 1025;
 pub const FORWARD_PORT: u32 = 1026;
 pub const HOST_CONNECT_PORT: u32 = 1027;
 pub const HOST_DNS_PORT: u32 = 1028;
+pub const MEMORY_PORT: u32 = 1029;
 
 pub const HOST_SHARES: [(&str, &str); 2] = [("var-folders", "/private/var/folders"), ("tmp", "/private/tmp")];
 pub const DNS_OVER_UDP: u8 = b'u';
@@ -16,6 +17,8 @@ pub const DNS_OVER_TCP: u8 = b't';
 pub const CLIENT_ONLY_ENV: &[&str] = &["PATH", "HOME", "TMPDIR", "SHELL", "PWD", "OLDPWD", "USER", "LOGNAME"];
 
 pub const POWEROFF: &str = "__vmpoweroff";
+pub const POWEROFF_IF_IDLE: &str = "__vmpoweroffifidle";
+pub const POWERING_OFF: &str = "powering off";
 pub const ENDPOINT_COMMAND: &str = "__endpoint";
 
 #[derive(Serialize, Deserialize, Debug, Default)]
@@ -38,6 +41,12 @@ pub struct ExecRequest {
 pub struct Tunnel {
     pub key: String,
     pub error: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+pub struct GuestMemory {
+    pub available: u64,
+    pub ballooned: u64,
 }
 
 #[derive(Debug, PartialEq)]

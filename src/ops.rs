@@ -780,13 +780,21 @@ pub fn restore_after_boot() {
     }
 }
 
-fn prepare_after_boot(c: &Container) -> Result<Option<Container>> {
-    let c = c.current()?;
-    let wanted = match c.spec.restart_policy.as_str() {
+fn starts_after_boot(c: &Container) -> bool {
+    match c.spec.restart_policy.as_str() {
         "always" => c.state.started_at > 0,
         "unless-stopped" => c.state.started_at > 0 && !c.state.stopping,
         _ => false,
-    };
+    }
+}
+
+pub fn unchanged_by_reboot(c: &Container) -> bool {
+    matches!(c.state.status.as_str(), "created" | "exited" | "dead") && !starts_after_boot(c)
+}
+
+fn prepare_after_boot(c: &Container) -> Result<Option<Container>> {
+    let c = c.current()?;
+    let wanted = starts_after_boot(&c);
     c.record_interruption()?;
     Ok(wanted.then_some(c))
 }
@@ -1308,6 +1316,25 @@ mod tests {
                 assert_eq!((s.status.as_str(), s.finished_at, s.exit_code), ("exited", want.0, want.1));
             }
         });
+    }
+
+    #[test]
+    fn a_reboot_changes_containers_that_run_or_start_again() {
+        let unchanged = |status: &str, restart_policy: &str, started_at, stopping| {
+            let mut c = Container::default();
+            c.spec.restart_policy = restart_policy.into();
+            c.state = container::State { status: status.into(), started_at, stopping, ..Default::default() };
+            unchanged_by_reboot(&c)
+        };
+        for status in ["running", "restarting", "paused", "removing"] {
+            assert!(!unchanged(status, "no", 10, false), "{status}");
+        }
+        assert!(unchanged("exited", "no", 10, false));
+        assert!(unchanged("exited", "on-failure", 10, false));
+        assert!(unchanged("created", "always", 0, false));
+        assert!(!unchanged("exited", "always", 10, true));
+        assert!(unchanged("exited", "unless-stopped", 10, true));
+        assert!(!unchanged("exited", "unless-stopped", 10, false));
     }
 
     fn rejects(f: impl FnOnce(&mut CreateOpts)) -> String {

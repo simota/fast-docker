@@ -1,5 +1,5 @@
 use crate::vmflow;
-use crate::vmproto::{self, ExecRequest, Frame};
+use crate::vmproto::{self, ExecRequest, Frame, GuestMemory};
 use anyhow::{bail, Context, Result};
 use std::collections::BTreeMap;
 use std::fs;
@@ -33,6 +33,7 @@ const MODULES: &[&str] = &[
     "virtio_net",
     "af_packet",
     "virtio_rng",
+    "virtio_balloon",
     "vmw_vsock_virtio_transport",
     "virtiofs",
     "ext4",
@@ -296,10 +297,11 @@ fn power_off() -> i32 {
 type Handler = fn(UnixStream) -> Result<()>;
 
 pub fn agent_main() -> i32 {
-    let ports: [(u32, Handler); 3] = [
+    let ports: [(u32, Handler); 4] = [
         (vmproto::EXEC_PORT, serve_exec),
         (vmproto::API_PORT, serve_api),
         (vmproto::FORWARD_PORT, serve_forward),
+        (vmproto::MEMORY_PORT, serve_memory),
     ];
     let mut threads = Vec::new();
     for (port, handler) in ports {
@@ -499,10 +501,40 @@ fn serve_forward(mut conn: UnixStream) -> Result<()> {
     splice(conn, target)
 }
 
+fn guest_memory(meminfo: &str, vmstat: &str) -> Result<GuestMemory> {
+    let field = |text: &str, name: &str| -> Result<u64> {
+        let line = text.lines().find_map(|l| l.strip_prefix(name)).with_context(|| format!("no {name}"))?;
+        Ok(line.split_whitespace().next().unwrap_or_default().parse()?)
+    };
+    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as u64;
+    let ballooned = field(vmstat, "balloon_inflate ")?.saturating_sub(field(vmstat, "balloon_deflate ")?);
+    Ok(GuestMemory { available: field(meminfo, "MemAvailable:")? << 10, ballooned: ballooned * page })
+}
+
+fn serve_memory(mut conn: UnixStream) -> Result<()> {
+    let mut request = [0u8; 1];
+    while conn.read(&mut request)? > 0 {
+        let memory = guest_memory(&fs::read_to_string("/proc/meminfo")?, &fs::read_to_string("/proc/vmstat")?)?;
+        writeln!(conn, "{}", serde_json::to_string(&memory)?)?;
+    }
+    Ok(())
+}
+
+fn idle() -> Result<bool> {
+    Ok(crate::swarm::info_json()["LocalNodeState"] == "inactive" && crate::container::list_all()?.iter().all(crate::ops::unchanged_by_reboot))
+}
+
 fn serve_exec(mut conn: UnixStream) -> Result<()> {
     let req: ExecRequest = serde_json::from_str(&vmproto::read_line(&mut conn)?).context("exec request")?;
     if req.args.first().map(|a| a == vmproto::POWEROFF).unwrap_or(false) {
         unsafe { libc::kill(1, libc::SIGTERM) };
+        return Ok(());
+    }
+    if req.args.first().is_some_and(|a| a == vmproto::POWEROFF_IF_IDLE) {
+        if idle()? {
+            writeln!(conn, "{}", vmproto::POWERING_OFF)?;
+            unsafe { libc::kill(1, libc::SIGTERM) };
+        }
         return Ok(());
     }
     if let Some(tunnel) = req.tunnel {
@@ -721,6 +753,13 @@ fn pump_pty_until_exit(master: RawFd, out: Arc<Mutex<UnixStream>>, exited: &Atom
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn guest_memory_counts_pages_still_in_the_balloon() {
+        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as u64;
+        let got = guest_memory("MemTotal: 9 kB\nMemAvailable: 5 kB\n", "balloon_inflate 7\nballoon_deflate 4\nballoon_migrate 1\n").unwrap();
+        assert_eq!(got, GuestMemory { available: 5120, ballooned: 3 * page });
+    }
 
     #[test]
     fn boot_params_read_home_and_time() {
