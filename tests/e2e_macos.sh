@@ -81,6 +81,11 @@ check "compose expands ~ to the macOS home" "source: $HOME/x" "$config"
 check "compose run mounts a file below \${HOME}" "from-mac" "$(cd "$dir" && $F compose run --rm a cat /from-home 2>&1)"
 (cd "$dir" && $F compose down >/dev/null 2>&1)
 unset NAME_BELOW_HOME
+check "run -v expands a quoted ~ to the macOS home" "from-mac" "$($F run --rm -v "~/${dir##*/}:/data" alpine cat /data/file 2>&1)"
+check "run -v expands a quoted ~ for another engine" "from-mac" "$($F -H "$DOCKER_HOST" run --rm -v "~/${dir##*/}:/data" alpine cat /data/file 2>&1)"
+$F run -d --name mac-e2e-exec alpine sleep 600 >/dev/null
+check "exec -e passes macOS variables by name" "$USER|$HOME" "$($F exec -e USER -e HOME mac-e2e-exec sh -c 'echo "$USER|$HOME"' 2>&1)"
+$F rm -f mac-e2e-exec >/dev/null
 check "run -e passes macOS variables by name" "$USER|$HOME" "$($F run --rm -e USER -e HOME alpine sh -c 'echo "$USER|$HOME"' 2>&1)"
 check "run keeps the image's own HOME and PATH" "/root|/usr/local/sbin:" "$($F run --rm alpine sh -c 'echo "$HOME|$PATH"' 2>&1)"
 check "run -e reaches another engine" "$USER|$HOME" "$($F -H "$DOCKER_HOST" run --rm -e USER -e HOME alpine sh -c 'echo "$USER|$HOME"' 2>&1)"
@@ -96,6 +101,12 @@ services:
       LOGNAME:
     volumes:
       - ~/x:/x
+  b:
+    image: alpine
+    deploy:
+      replicas: 0
+    environment:
+      - USER
 YAML
   $F swarm init >/dev/null
   $F stack deploy -c "$dir/stack.yaml" mac-e2e-stack >/dev/null
@@ -103,6 +114,7 @@ YAML
   check "stack deploy expands the macOS environment" "\"ALL=$HOME|$USER|$SHELL\"" "$spec"
   check "stack deploy passes a macOS variable by name" "\"LOGNAME=$LOGNAME\"" "$spec"
   check "stack deploy expands ~ to the macOS home" "\"Source\":\"$HOME/x\"" "$spec"
+  check "stack deploy passes a macOS variable from a list" "[\"USER=$USER\"]" "$($F service inspect mac-e2e-stack_b --format '{{json .Spec.TaskTemplate.ContainerSpec.Env}}' 2>&1)"
   $F stack rm mac-e2e-stack >/dev/null
   $F swarm leave --force >/dev/null
   $F network rm docker_gwbridge >/dev/null

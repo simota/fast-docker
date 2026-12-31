@@ -144,6 +144,7 @@ services:
     command: sh -c 'while true; do echo -e "HTTP/1.0 200 OK\r\n\r\nstack-$$(cat /run/secrets/key)" | nc -l -p 8080; done'
     networks: [back]
     secrets: [key]
+    environment: [E2E_BY_NAME, E2E_GIVEN=as-written]
     deploy:
       replicas: 2
   edge:
@@ -195,13 +196,14 @@ check "cli config create" "" "$($F config create c1 /etc/hostname 2>&1 | grep -i
 check "cli config inspect" "$(cat /etc/hostname)" "$($F config inspect --pretty c1 2>&1)"
 check "docker cli sees cli service" "cweb" "$($D service ls 2>&1)"
 check "cli service rm" "cweb" "$($F service rm cweb 2>&1)"
-check "cli stack deploy" "Creating service cliapp_api" "$(cd $S && $F stack deploy -c stack.yml cliapp 2>&1)"
+check "cli stack deploy" "Creating service cliapp_api" "$(cd $S && E2E_BY_NAME=from-client $F stack deploy -c stack.yml cliapp 2>&1)"
+check "cli stack environment list" '["E2E_BY_NAME=from-client","E2E_GIVEN=as-written"]' "$($F service inspect cliapp_api --format '{{json .Spec.TaskTemplate.ContainerSpec.Env}}' 2>&1)"
 check "cli stack ls" "cliapp" "$($F stack ls 2>&1)"
 wait_for "$F stack services cliapp --format '{{.Replicas}}' | sort | head -1" "1/1"
 check "cli stack services" "cliapp_api replicated 2/2" "$($F stack services cliapp --format '{{.Name}} {{.Mode}} {{.Replicas}}' 2>&1)"
 check "cli stack ps" "cliapp_edge.1" "$($F stack ps cliapp 2>&1)"
 check "cli stack vip dns" "stack-k1" "$($F exec $($F ps -q -f name=cliapp_edge.1) wget -qO- -T 3 http://api:8080 2>&1)"
-check "cli stack redeploy updates" "Updating service cliapp_api" "$(cd $S && $F stack deploy -c stack.yml cliapp 2>&1)"
+check "cli stack redeploy updates" "Updating service cliapp_api" "$(cd $S && E2E_BY_NAME=from-client $F stack deploy -c stack.yml cliapp 2>&1)"
 out=$($F stack rm cliapp 2>&1)
 check "cli stack rm" "Removing network cliapp_back" "$out"
 check "cli stack rm clean" "" "$(echo "$out" | grep -i fail)"

@@ -2930,12 +2930,8 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
         Cmd::Logs { follow, tail, timestamps, details, since, until, container } => cmd_logs(&container, follow, tail, timestamps, details, since, until),
         Cmd::Exec { detach, interactive, tty, env, env_file, user, workdir, privileged, container, cmd, .. } => {
             let c = container::find(&container)?;
-            let mut e = Vec::new();
-            for f in &env_file {
-                e.extend(read_kv_file(f)?);
-            }
-            e.extend(env);
-            let opts = ExecOpts { cmd, tty, interactive, detach, env: e, user, workdir, privileged, console_size: format::console_size() };
+            let env = remote::client_env(&env, &env_file)?;
+            let opts = ExecOpts { cmd, tty, interactive, detach, env, user, workdir, privileged, console_size: format::console_size() };
             match exec::run_cli(&c, &opts) {
                 Ok(code) => Ok(code),
                 Err(err) => {

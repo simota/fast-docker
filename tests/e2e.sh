@@ -71,6 +71,8 @@ check "ps status" "Up" "$($F ps --format '{{.Status}}')"
 check "logs" "started" "$($F logs web)"
 check "exec" "inside" "$($F exec web echo inside)"
 check "exec env" "/root" "$($F exec web sh -c 'echo $HOME')"
+check "exec -e takes a value from the client by name" "[from-client]" "$(E2E_BY_NAME=from-client $F exec -e E2E_BY_NAME web sh -c 'echo "[$E2E_BY_NAME]"')"
+check "exec -e leaves out a name the client has not set" "count=0" "count=$($F exec -e E2E_NOT_SET web env | grep -c E2E_NOT_SET)"
 check "exec pid ns" "sleep 1000" "$($F exec web ps)"
 $F exec web sh -c 'exit 5'
 check "exec exit code" "5" "$?"

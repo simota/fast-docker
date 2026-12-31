@@ -188,7 +188,7 @@ pub fn parse_volume(spec: &str) -> Result<Mount> {
     }
     if src.starts_with('/') || src.starts_with('.') || src.starts_with('~') {
         let p = if let Some(rest) = src.strip_prefix('~') {
-            format!("{}{}", std::env::var("HOME").unwrap_or_default(), rest)
+            format!("{}{}", crate::vmguest::client_var("HOME").unwrap_or_default(), rest)
         } else {
             src.to_string()
         };
