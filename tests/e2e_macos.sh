@@ -247,5 +247,19 @@ docker rmi mac-e2e-crash >/dev/null
 docker volume rm mac-e2e-crash >/dev/null
 docker network rm mac-e2e-crash >/dev/null
 
+$F machine stop >/dev/null
+$F machine start >/dev/null
+sleep 3
+cached=$($F run --rm alpine sh -c 'dd if=/dev/zero of=/f bs=1M count=1500 2>/dev/null; cat /f >/dev/null; awk "/^Cached:/ {print int(\$2 / 1024)}" /proc/meminfo')
+check "file cache leaves memory to macOS" "yes" "$([ "$cached" -lt 1200 ] && echo yes || echo "$cached MiB")"
+check "a process gets memory beyond the first allowance" "rc=0" "$($F run --rm alpine dd if=/dev/zero of=/dev/null bs=1500M count=1 >/dev/null 2>&1; echo "rc=$?")"
+boot_id=$($F run --rm alpine cat /proc/sys/kernel/random/boot_id)
+$F run -d --name mac-e2e-busy alpine sleep 600 >/dev/null
+sleep 65
+check "a running container keeps the machine up" "$boot_id" "$($F run --rm alpine cat /proc/sys/kernel/random/boot_id)"
+$F rm -f mac-e2e-busy >/dev/null
+sleep 65
+check "an unused machine restarts to return its memory" "yes" "$([ "$($F run --rm alpine cat /proc/sys/kernel/random/boot_id)" != "$boot_id" ] && echo yes)"
+
 echo "passed=$pass failed=$fail"
 [ "$fail" -eq 0 ]

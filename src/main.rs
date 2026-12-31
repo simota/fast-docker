@@ -112,6 +112,8 @@ mod watch;
 mod machine;
 #[cfg(target_os = "macos")]
 mod menubar;
+#[cfg(target_os = "macos")]
+mod vmmemory;
 #[cfg(target_os = "linux")]
 mod vmguest;
 mod context;

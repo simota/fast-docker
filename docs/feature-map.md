@@ -20,4 +20,4 @@ Unit tests run as root on Linux, inside `scripts/dev.sh bash` elsewhere. End-to-
 | Plugins | `src/managed.rs` | `src/plugins.rs` | `tests/e2e_plugin.sh` | `cargo test -- managed::` |
 | Checkpoint and restore | `src/checkpoint.rs` | `src/runtime.rs` | `tests/e2e_checkpoint.sh` | none |
 | Rootless | `src/rootless.rs` | `src/network.rs` | `tests/e2e_rootless.sh` | none |
-| macOS VM and menu bar (runs on macOS) | `src/machine.rs`, `src/menubar.rs` | `src/vmproto.rs`, `src/polled.rs`, `src/vmflow.rs`, `src/vmguest.rs` | `tests/e2e_macos.sh` | `cargo test --bins -- machine:: menubar:: polled:: vmflow:: vmproto::` |
+| macOS VM and menu bar (runs on macOS) | `src/machine.rs`, `src/menubar.rs` | `src/vmproto.rs`, `src/polled.rs`, `src/vmflow.rs`, `src/vmmemory.rs`, `src/vmguest.rs` | `tests/e2e_macos.sh` | `cargo test --bins -- machine:: menubar:: polled:: vmflow:: vmmemory:: vmproto::` |
