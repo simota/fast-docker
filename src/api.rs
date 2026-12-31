@@ -385,7 +385,7 @@ fn authorize(conn: &mut Conn, req: &Request) -> Result<Option<String>> {
     }
     use base64::Engine;
     let mut headers = serde_json::Map::new();
-    for (k, v) in &req.headers {
+    for (k, v) in req.headers.iter().filter(|(k, _)| *k != REGISTRY_AUTH) {
         headers.insert(k.clone(), json!(v));
     }
     let uri = if req.query.is_empty() {
@@ -899,7 +899,7 @@ fn route(conn: &mut Conn, req: &Request, st: &Shared) -> Result<Next> {
             conn.json(200, &Value::Array(list))?;
         }
         ("POST", ["images", "create"]) => {
-            image_create(conn, req)?;
+            with_registry_auth(req, req.q("fromImage").unwrap_or_default(), || image_create(conn, req))?;
             return Ok(Next::Close);
         }
         ("POST", ["images", "load"]) => {
@@ -2110,6 +2110,21 @@ fn push_progress_record(l: &str) -> Value {
     }
 }
 
+const REGISTRY_AUTH: &str = "x-registry-auth";
+
+fn registry_auth(req: &Request) -> Option<String> {
+    use base64::Engine;
+    let encoded = req.headers.get(REGISTRY_AUTH)?.trim_end_matches('=');
+    let auth: Value = serde_json::from_slice(&base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(encoded).ok()?).ok()?;
+    let user = auth["username"].as_str().filter(|u| !u.is_empty())?;
+    Some(crate::registry::encode_basic(user, auth["password"].as_str()?))
+}
+
+fn with_registry_auth<T>(req: &Request, image: &str, body: impl FnOnce() -> T) -> T {
+    let (Some(auth), Ok(target)) = (registry_auth(req), Reference::parse(image)) else { return body() };
+    crate::registry::with_credentials(Arc::new(move |registry| (registry == target.registry).then(|| auth.clone())), body)
+}
+
 fn image_create(conn: &mut Conn, req: &Request) -> Result<()> {
     if let Some(src) = req.q("fromSrc") {
         let tmp = crate::transfer::tempfile_path::TempPath::new()?;
@@ -2265,7 +2280,7 @@ fn image_routes(conn: &mut Conn, req: &Request, m: &str, rest: &[&str]) -> Resul
             let fallbacks = targets.iter().map(|t| crate::transfer::push_index_fallback(t)).collect::<Result<Vec<_>>>()?;
             conn.start_stream("application/json")?;
             for (n, (target, fallback)) in targets.iter().zip(fallbacks).enumerate() {
-                match capture_stdout(|| crate::transfer::push(target, false)) {
+                match with_registry_auth(req, target, || capture_stdout(|| crate::transfer::push(target, false))) {
                     Ok(out) => {
                         for (i, l) in out.lines().enumerate() {
                             if i == 0 && n > 0 && l.starts_with("The push refers to repository") {
@@ -2576,6 +2591,48 @@ fn df_usage(df: &mut Value) {
     if let Some(cache) = items(df, "BuildCache") {
         let total: u64 = cache.iter().map(|c| c["Size"].as_u64().unwrap_or(0)).sum();
         df["BuildCacheUsage"] = usage(&cache, 0, total, total);
+    }
+}
+
+#[cfg(test)]
+mod registry_auth_tests {
+    use super::*;
+    use base64::Engine;
+
+    fn request(auth: &str) -> Request {
+        Request { method: "POST".into(), path: String::new(), query: vec![], headers: HashMap::from([(REGISTRY_AUTH.to_string(), auth.to_string())]), version: None }
+    }
+
+    fn encoded(auth: Value) -> String {
+        base64::engine::general_purpose::URL_SAFE.encode(auth.to_string())
+    }
+
+    #[test]
+    fn credentials_reach_only_the_registry_of_the_image() {
+        let req = request(&encoded(json!({"username": "u", "password": "p", "serveraddress": "other.invalid"})));
+        let used = |registry: &str| crate::registry::docker_config_auth(registry);
+        let (target, other) = with_registry_auth(&req, "target.invalid/t:1", || (used("target.invalid"), used("other.invalid")));
+        assert_eq!(target, Some(crate::registry::encode_basic("u", "p")));
+        assert_eq!(other, None);
+        assert_eq!(used("target.invalid"), None);
+    }
+
+    #[test]
+    fn a_long_password_arrives_whole_with_and_without_padding() {
+        for len in 4096..4099 {
+            let password: String = ('!'..='~').cycle().take(len).collect();
+            let header = encoded(json!({"username": "AWS", "password": password}));
+            let expected = Some(crate::registry::encode_basic("AWS", &password));
+            assert_eq!(registry_auth(&request(&header)), expected);
+            assert_eq!(registry_auth(&request(header.trim_end_matches('='))), expected);
+        }
+    }
+
+    #[test]
+    fn a_header_without_a_user_carries_no_credentials() {
+        for header in [String::new(), encoded(json!({})), encoded(json!({"username": "", "password": ""}))] {
+            assert_eq!(registry_auth(&request(&header)), None);
+        }
     }
 }
 

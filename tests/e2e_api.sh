@@ -214,6 +214,40 @@ check "label filters exclude partial match" "1" "$($D ps -a --filter label=app=x
 $D rm lbl1 lbl2 >/dev/null 2>&1
 check "default network id" "ok" "$($D network ls --filter name=bridge -q 2>&1 | grep -qv '^000000000000$' && echo ok)"
 
+A=$(mktemp -d)
+long=$(head -c 3000 /dev/urandom | base64 -w0)
+$D run --rm httpd:alpine sh -c "htpasswd -nbB u p; htpasswd -nbB long '${long:0:72}'" 2>/dev/null | grep : > $A/htpasswd
+$D rm -f apireg >/dev/null 2>&1
+$D run -d --name apireg -p 5055:5000 -v $A:/auth:ro -e REGISTRY_AUTH=htpasswd -e REGISTRY_AUTH_HTPASSWD_REALM=r -e REGISTRY_AUTH_HTPASSWD_PATH=/auth/htpasswd registry:2 >/dev/null 2>&1
+for i in $(seq 1 50); do [ "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:5055/v2/)" = 401 ] && break; sleep 0.1; done
+with_auth() { curl -s --unix-socket $SOCK -X POST ${2:+-H "X-Registry-Auth: $2"} "http://d/images/$1"; }
+auth_header() { printf '{"username":"%s","password":"%s","serveraddress":"localhost:5055"}' "$1" "$2" | base64 -w0 | tr '+/' '-_'; }
+push="localhost:5055/t/push?tag=1"
+pull="create?fromImage=localhost:5055/t&tag=1"
+denied="unauthorized: authentication required"
+$D tag alpine localhost:5055/t:1
+check "push without credentials is refused" "$denied" "$(with_auth "$push")"
+check "push with an empty X-Registry-Auth is refused" "$denied" "$(with_auth "$push" "$(printf '{}' | base64)")"
+check "push with a wrong password is refused" "$denied" "$(with_auth "$push" "$(auth_header u wrong)")"
+check "push with X-Registry-Auth" "digest: sha256:" "$(with_auth "$push" "$(auth_header u p)")"
+check "push with a password of several KB" "digest: sha256:" "$(with_auth "$push" "$(auth_header long "$long")")"
+check "push credentials are not kept" "$denied" "$(with_auth "$push")"
+for user in u long; do
+  password=p; [ $user = long ] && password=$long
+  $D rmi localhost:5055/t:1 >/dev/null 2>&1
+  check "pull without credentials is refused before $user" "$denied" "$(with_auth "$pull")"
+  check "pull with a wrong password is refused before $user" "pull access denied for localhost:5055/t" "$(with_auth "$pull" "$(auth_header u wrong)")"
+  check "pull with X-Registry-Auth as $user" "localhost:5055/t:1" "$(with_auth "$pull" "$(auth_header $user "$password")" | grep 'Status: ')"
+done
+check "docker login" "Login Succeeded" "$(echo p | $D --config $A/config login -u u --password-stdin localhost:5055 2>&1)"
+$D tag alpine localhost:5055/t:1
+check "docker push after docker login" "digest: sha256:" "$($D --config $A/config push localhost:5055/t:1 2>&1)"
+$D rmi localhost:5055/t:1 >/dev/null 2>&1
+check "docker pull after docker login" "Status: " "$($D --config $A/config pull localhost:5055/t:1 2>&1)"
+$D rm -fv apireg >/dev/null 2>&1
+$D rmi localhost:5055/t:1 >/dev/null 2>&1
+rm -r $A
+
 kill $API
 echo "passed=$pass failed=$fail"
 [ $fail -eq 0 ] || { printf '%s\n' "${failed[@]}"; exit 1; }
