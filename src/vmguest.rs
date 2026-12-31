@@ -69,6 +69,10 @@ pub fn client_env() -> BTreeMap<String, String> {
     env
 }
 
+pub fn client_var(name: &str) -> Option<String> {
+    client_env().remove(name)
+}
+
 pub fn bind_source(path: PathBuf) -> Result<PathBuf> {
     match shared_paths() {
         Some(shared) => host_source(path, &shared, Path::exists),

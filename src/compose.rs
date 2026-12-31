@@ -701,10 +701,6 @@ fn clean(p: &Path) -> PathBuf {
     out
 }
 
-pub fn client_home() -> Option<String> {
-    crate::vmguest::client_env().remove("HOME")
-}
-
 fn name_from_files(files: &[PathBuf], env: &BTreeMap<String, String>) -> Result<String> {
     let mut name = String::new();
     for f in files {
@@ -946,10 +942,10 @@ impl Project {
 
     fn resolve_path(&self, p: &str) -> String {
         if let Some(rest) = p.strip_prefix("~/") {
-            return format!("{}/{}", client_home().unwrap_or_default(), rest);
+            return format!("{}/{}", crate::vmguest::client_var("HOME").unwrap_or_default(), rest);
         }
         if p == "~" {
-            return client_home().unwrap_or_default();
+            return crate::vmguest::client_var("HOME").unwrap_or_default();
         }
         clean(&self.dir.join(p)).display().to_string()
     }

@@ -1,4 +1,5 @@
 use crate::health::parse_duration;
+use crate::vmguest::client_var;
 use crate::{engine_swarm as swarm, format, network, util};
 use anyhow::{anyhow, bail, Context, Result};
 use base64::Engine;
@@ -87,7 +88,7 @@ fn interpolate(s: &str) -> Result<String> {
                     Some(i) => (&expr[..i], &expr[i..]),
                     None => (expr.as_str(), ""),
                 };
-                let val = std::env::var(name).ok();
+                let val = client_var(name);
                 let v = if let Some(d) = rest.strip_prefix(":-") {
                     val.filter(|v| !v.is_empty()).unwrap_or_else(|| d.to_string())
                 } else if let Some(d) = rest.strip_prefix('-') {
@@ -109,7 +110,7 @@ fn interpolate(s: &str) -> Result<String> {
                         break;
                     }
                 }
-                out.push_str(&std::env::var(&name).unwrap_or_default());
+                out.push_str(&client_var(&name).unwrap_or_default());
             }
             _ => out.push('$'),
         }
@@ -261,7 +262,7 @@ fn mount_spec(stack: &str, v: &Value, volumes: &Value, dir: &Path) -> Result<Val
     if !source.is_empty() {
         let src = match kind.as_str() {
             "bind" => {
-                let p = if let Some(rest) = source.strip_prefix("~/") { PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(rest) } else { dir.join(&source) };
+                let p = if let Some(rest) = source.strip_prefix("~/") { PathBuf::from(client_var("HOME").unwrap_or_default()).join(rest) } else { dir.join(&source) };
                 std::path::absolute(&p)?.to_string_lossy().to_string()
             }
             "volume" => {
@@ -326,7 +327,7 @@ fn service_spec(stack: &str, name: &str, s: &Value, doc: &Value, dir: &Path, sec
         env.extend(text.lines().map(|l| l.trim()).filter(|l| !l.is_empty() && !l.starts_with('#')).map(String::from));
     }
     match &s["environment"] {
-        Value::Object(m) => env.extend(m.iter().map(|(k, v)| if v.is_null() { std::env::var(k).map(|x| format!("{}={}", k, x)).unwrap_or_else(|_| k.clone()) } else { format!("{}={}", k, scalar(v)) })),
+        Value::Object(m) => env.extend(m.iter().map(|(k, v)| if v.is_null() { client_var(k).map(|x| format!("{}={}", k, x)).unwrap_or_else(|| k.clone()) } else { format!("{}={}", k, scalar(v)) })),
         Value::Array(a) => env.extend(a.iter().map(scalar)),
         _ => {}
     }
@@ -492,7 +493,7 @@ fn ensure_secrets(stack: &str, kind: &str, defs: &Value, dir: &Path, quiet: bool
         } else if let Some(c) = def["content"].as_str() {
             c.as_bytes().to_vec()
         } else if let Some(e) = def["environment"].as_str() {
-            std::env::var(e).unwrap_or_default().into_bytes()
+            client_var(e).unwrap_or_default().into_bytes()
         } else {
             bail!("{} {} has no file, content or environment source", &kind[..kind.len() - 1], key);
         };

@@ -81,6 +81,34 @@ check "compose expands ~ to the macOS home" "source: $HOME/x" "$config"
 check "compose run mounts a file below \${HOME}" "from-mac" "$(cd "$dir" && $F compose run --rm a cat /from-home 2>&1)"
 (cd "$dir" && $F compose down >/dev/null 2>&1)
 unset NAME_BELOW_HOME
+check "run -e passes macOS variables by name" "$USER|$HOME" "$($F run --rm -e USER -e HOME alpine sh -c 'echo "$USER|$HOME"' 2>&1)"
+check "run keeps the image's own HOME and PATH" "/root|/usr/local/sbin:" "$($F run --rm alpine sh -c 'echo "$HOME|$PATH"' 2>&1)"
+check "run -e reaches another engine" "$USER|$HOME" "$($F -H "$DOCKER_HOST" run --rm -e USER -e HOME alpine sh -c 'echo "$USER|$HOME"' 2>&1)"
+if [ "$($F info --format '{{.Swarm.LocalNodeState}}')" = inactive ]; then
+  cat >"$dir/stack.yaml" <<'YAML'
+services:
+  a:
+    image: alpine
+    deploy:
+      replicas: 0
+    environment:
+      ALL: "${HOME}|$USER|${SHELL:-unset}"
+      LOGNAME:
+    volumes:
+      - ~/x:/x
+YAML
+  $F swarm init >/dev/null
+  $F stack deploy -c "$dir/stack.yaml" mac-e2e-stack >/dev/null
+  spec=$($F service inspect mac-e2e-stack_a --format '{{json .Spec.TaskTemplate.ContainerSpec}}' 2>&1)
+  check "stack deploy expands the macOS environment" "\"ALL=$HOME|$USER|$SHELL\"" "$spec"
+  check "stack deploy passes a macOS variable by name" "\"LOGNAME=$LOGNAME\"" "$spec"
+  check "stack deploy expands ~ to the macOS home" "\"Source\":\"$HOME/x\"" "$spec"
+  $F stack rm mac-e2e-stack >/dev/null
+  $F swarm leave --force >/dev/null
+  $F network rm docker_gwbridge >/dev/null
+else
+  echo "SKIP: stack deploy needs a machine outside a swarm"
+fi
 rm -rf "$dir"
 
 check "outbound network from a container" "Example Domain" "$($F run --rm alpine wget -qO- http://example.com 2>&1)"
