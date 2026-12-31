@@ -1,5 +1,6 @@
 use crate::context::Endpoint;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 
 pub const EXEC_PORT: u32 = 1024;
@@ -12,6 +13,8 @@ pub const HOST_SHARES: [(&str, &str); 2] = [("var-folders", "/private/var/folder
 pub const DNS_OVER_UDP: u8 = b'u';
 pub const DNS_OVER_TCP: u8 = b't';
 
+pub const CLIENT_ONLY_ENV: &[&str] = &["PATH", "HOME", "TMPDIR", "SHELL", "PWD", "OLDPWD", "USER", "LOGNAME"];
+
 pub const POWEROFF: &str = "__vmpoweroff";
 pub const ENDPOINT_COMMAND: &str = "__endpoint";
 
@@ -21,6 +24,8 @@ pub struct ExecRequest {
     pub tty: bool,
     pub cwd: String,
     pub env: Vec<String>,
+    #[serde(default)]
+    pub client_only_env: BTreeMap<String, String>,
     pub rows: u16,
     pub cols: u16,
     #[serde(default)]

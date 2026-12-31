@@ -701,6 +701,10 @@ fn clean(p: &Path) -> PathBuf {
     out
 }
 
+pub fn client_home() -> Option<String> {
+    crate::vmguest::client_env().remove("HOME")
+}
+
 fn name_from_files(files: &[PathBuf], env: &BTreeMap<String, String>) -> Result<String> {
     let mut name = String::new();
     for f in files {
@@ -718,7 +722,7 @@ fn name_from_files(files: &[PathBuf], env: &BTreeMap<String, String>) -> Result<
 impl Project {
     fn load(a: &ComposeArgs) -> Result<Project> {
         let cwd = std::env::current_dir()?;
-        let os_env: BTreeMap<String, String> = std::env::vars().collect();
+        let os_env = crate::vmguest::client_env();
         let mut files: Vec<PathBuf> = a.file.iter().map(|f| clean(&absolute(Path::new(f)))).collect();
         if files.is_empty() {
             if let Some(cf) = os_env.get("COMPOSE_FILE").filter(|v| !v.is_empty()) {
@@ -942,10 +946,10 @@ impl Project {
 
     fn resolve_path(&self, p: &str) -> String {
         if let Some(rest) = p.strip_prefix("~/") {
-            return format!("{}/{}", std::env::var("HOME").unwrap_or_default(), rest);
+            return format!("{}/{}", client_home().unwrap_or_default(), rest);
         }
         if p == "~" {
-            return std::env::var("HOME").unwrap_or_default();
+            return client_home().unwrap_or_default();
         }
         clean(&self.dir.join(p)).display().to_string()
     }
