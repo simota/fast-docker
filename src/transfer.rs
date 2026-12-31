@@ -1,6 +1,7 @@
 use crate::container::{self, Container};
 use crate::format;
 use crate::image::{self, History, ImageConfig};
+use crate::layer::{self, Source};
 use crate::mounts;
 use crate::reference::Reference;
 use crate::registry::{self, Registry};
@@ -708,8 +709,12 @@ pub fn diff(name: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn store_layer_from_tar_file(path: &Path) -> Result<(String, u64)> {
-    image::unpack_new_layer(Box::new(fs::File::open(path)?))
+pub fn store_tree(root: &Path) -> Result<String> {
+    image::new_layer(Source::Tree(Box::new(|out| write_tree_tar(root, out, false).map(|_| ()))))
+}
+
+pub fn store_upper(root: &Path) -> Result<String> {
+    image::new_layer(Source::Tree(Box::new(|out| write_upper_tar(root, out).map(|_| ()))))
 }
 
 /// Dockerfile instructions `commit` and `import` accept as `--change`
@@ -774,12 +779,7 @@ pub fn commit(name: &str, repo: Option<&str>, author: Option<String>, message: O
             }
         }
     }
-    let layer = (|| -> Result<String> {
-        let tmp = tempfile_path::TempPath::new()?;
-        let f = fs::File::create(tmp.path())?;
-        write_upper_tar(&c.upper(), f)?;
-        Ok(store_layer_from_tar_file(tmp.path())?.0)
-    })();
+    let layer = store_upper(&c.upper());
     if paused_here {
         let thawed = c.current().and_then(|cur| if cur.state.paused && cur.running() { crate::ops::pause(&cur, false) } else { Ok(()) });
         if let Err(e) = thawed {
@@ -827,8 +827,8 @@ pub fn export(name: &str, output: Option<&str>) -> Result<()> {
     })
 }
 
-fn open_maybe_compressed(path: &str) -> Result<Box<dyn Read>> {
-    let raw: Box<dyn Read> = if path == "-" { Box::new(io::stdin()) } else { Box::new(fs::File::open(path).with_context(|| format!("open {}", path))?) };
+fn open_maybe_compressed(path: &str) -> Result<Box<dyn Read + Send>> {
+    let raw: Box<dyn Read + Send> = if path == "-" { Box::new(io::stdin()) } else { Box::new(fs::File::open(path).with_context(|| format!("open {}", path))?) };
     let mut br = io::BufReader::new(raw);
     let head = {
         use std::io::BufRead;
@@ -844,13 +844,7 @@ fn open_maybe_compressed(path: &str) -> Result<Box<dyn Read>> {
 }
 
 pub fn import(file: &str, repo: Option<&str>, changes: &[String], message: Option<String>) -> Result<String> {
-    let tmp = tempfile_path::TempPath::new()?;
-    {
-        let mut r = open_maybe_compressed(file)?;
-        let mut f = fs::File::create(tmp.path())?;
-        io::copy(&mut r, &mut f)?;
-    }
-    let (diff_id, _) = store_layer_from_tar_file(tmp.path())?;
+    let diff_id = image::new_layer(Source::Stream(open_maybe_compressed(file)?))?;
     let (arch, variant) = image::host_platform();
     let now = util::rfc3339(util::now_nanos());
     let mut cfg = ImageConfig { created: Some(now.clone()), architecture: arch, os: "linux".into(), variant, ..Default::default() };
@@ -1164,6 +1158,32 @@ pub fn oci_archive<W: Write>(w: W, names: &[String], ids: &[String]) -> Result<(
     Ok((b.into_inner()?, digest))
 }
 
+const PLAIN_LAYER: &str = "application/vnd.oci.image.layer.v1.tar";
+const PLAIN_LAYER_WORKERS: usize = 2;
+
+struct LoadedLayer<'a> {
+    path: PathBuf,
+    size: u64,
+    media_type: &'static str,
+    diff_id: &'a str,
+}
+
+impl LoadedLayer<'_> {
+    fn open(path: PathBuf, diff_id: &str) -> Result<LoadedLayer<'_>> {
+        let mut file = fs::File::open(&path)?;
+        let mut head = [0u8; 4];
+        let n = file.read(&mut head)?;
+        let media_type = if n >= 2 && head[..2] == [0x1f, 0x8b] {
+            "application/vnd.oci.image.layer.v1.tar+gzip"
+        } else if n == 4 && head == [0x28, 0xb5, 0x2f, 0xfd] {
+            "application/vnd.oci.image.layer.v1.tar+zstd"
+        } else {
+            PLAIN_LAYER
+        };
+        Ok(LoadedLayer { size: file.metadata()?.len(), path, media_type, diff_id })
+    }
+}
+
 pub fn load(input: Option<&str>, quiet: bool) -> Result<()> {
     let tmp = tempfile_path::TempPath::new()?;
     fs::create_dir_all(tmp.path())?;
@@ -1179,22 +1199,17 @@ pub fn load(input: Option<&str>, quiet: bool) -> Result<()> {
         let cfg_bytes = fs::read(dir.join(cfg_path))?;
         let cfg: ImageConfig = serde_json::from_slice(&cfg_bytes)?;
         let layers = m["Layers"].as_array().cloned().unwrap_or_default();
+        let mut jobs: Vec<LoadedLayer> = Vec::new();
         for (l, diff_id) in layers.iter().zip(cfg.rootfs.diff_ids.iter()) {
-            if image::layer_dir(diff_id).exists() {
-                continue;
+            if !image::layer_dir(diff_id).exists() && !jobs.iter().any(|job| job.diff_id == diff_id) {
+                jobs.push(LoadedLayer::open(dir.join(l.as_str().unwrap_or_default()), diff_id)?);
             }
-            let p = dir.join(l.as_str().unwrap_or_default());
-            let mut head = [0u8; 4];
-            let n = fs::File::open(&p)?.read(&mut head)?;
-            let media_type = if n >= 2 && head[..2] == [0x1f, 0x8b] {
-                "application/vnd.oci.image.layer.v1.tar+gzip"
-            } else if n == 4 && head == [0x28, 0xb5, 0x2f, 0xfd] {
-                "application/vnd.oci.image.layer.v1.tar+zstd"
-            } else {
-                "application/vnd.oci.image.layer.v1.tar"
-            };
-            image::unpack_layer(Box::new(fs::File::open(&p)?), media_type, None, diff_id)?;
         }
+        let width = if jobs.iter().any(|job| job.media_type == PLAIN_LAYER) { PLAIN_LAYER_WORKERS } else { image::LAYER_WORKERS };
+        let stored = layer::each(vec![(); width.min(jobs.len())], &jobs, |job| job.size, |_, job| {
+            image::unpack_layer(Box::new(fs::File::open(&job.path)?), job.media_type, None, job.diff_id)
+        })?;
+        stored.into_iter().collect::<Result<()>>()?;
         let tags: Vec<String> = m["RepoTags"].as_array().map(|a| a.iter().filter_map(|t| t.as_str().map(String::from)).collect()).unwrap_or_default();
         let id = image::register(&cfg_bytes, None, None)?;
         for t in &tags {
@@ -1499,7 +1514,7 @@ pub fn seal_built_image(id: &str, provenance: Option<&Provenance>) -> Result<Str
         let _ = image::recover_layer_blob(d);
         if image::layer_blob_info(d).is_none() {
             let lf = layer_to_file(d, true)?;
-            image::adopt_layer_blob(&lf.path, d, &image::BlobInfo { media_type: "application/vnd.oci.image.layer.v1.tar+gzip".into(), digest: lf.digest.clone(), size: lf.size })?;
+            image::adopt_layer_blob(&lf.path, d, &layer::BlobInfo { media_type: "application/vnd.oci.image.layer.v1.tar+gzip".into(), digest: lf.digest.clone(), size: lf.size })?;
         }
     }
     let layers: Vec<Value> = layer_descs(id)?

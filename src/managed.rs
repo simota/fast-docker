@@ -347,9 +347,7 @@ pub fn create(name: &str, ctx: &Path) -> Result<Plugin> {
     if !rootfs.is_dir() {
         bail!("plugin context needs a rootfs directory");
     }
-    let tmp = crate::transfer::tempfile_path::TempPath::new()?;
-    crate::transfer::write_tree_tar(&rootfs, fs::File::create(tmp.path())?, false)?;
-    let (diff_id, _) = crate::transfer::store_layer_from_tar_file(tmp.path())?;
+    let diff_id = crate::transfer::store_tree(&rootfs)?;
     let mut config = normalize_config(raw);
     config["Rootfs"] = json!({"Type": "layers", "Diff_ids": [diff_id]});
     finish_install(name, config, "", &[])

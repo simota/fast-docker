@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc c2e2b1065ebcd4d30a4ed8a49f33d530bdce18283f83f9ccbc17df2a34b7951e # shrinks to context = [Made { path: "a", kind: 0, mode: 420, owner: 0 }], layers = [[Made { path: "b", kind: 2, mode: 420, owner: 0 }]], copies = [(true, "b", "app/a")], ignored = "a", skipped = "a", owner = None, mode = None
+cc 907cd907c541e8405c8fec3bb2e1046e521e698f290038b376217b28fa1901b2 # shrinks to context = [Made { path: "c", kind: 2, mode: 420, owner: 0 }], layers = [[Made { path: "c", kind: 0, mode: 420, owner: 0 }]], copies = [(true, "c", "./app/b"), (false, "c", "./app/b")], ignored = "a", skipped = "a", owner = None, mode = None

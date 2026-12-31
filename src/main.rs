@@ -26,6 +26,8 @@ mod compose_yaml;
 #[cfg(target_os = "linux")]
 mod container;
 #[cfg(target_os = "linux")]
+mod copyplan;
+#[cfg(target_os = "linux")]
 mod dns;
 #[cfg(target_os = "linux")]
 mod events;
@@ -57,6 +59,8 @@ mod image;
 mod init;
 #[cfg(target_os = "linux")]
 mod inspect;
+#[cfg(target_os = "linux")]
+mod layer;
 #[cfg(target_os = "linux")]
 mod logdrivers;
 #[cfg(target_os = "linux")]
