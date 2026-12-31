@@ -138,9 +138,9 @@ fn merge_env(base: &[String], overrides: &[String]) -> Vec<String> {
     for o in overrides {
         let entry = match o.split_once('=') {
             Some(_) => o.clone(),
-            None => match std::env::var(o) {
-                Ok(v) => format!("{}={}", o, v),
-                Err(_) => continue,
+            None => match crate::vmguest::client_var(o) {
+                Some(v) => format!("{}={}", o, v),
+                None => continue,
             },
         };
         let key = entry.split('=').next().unwrap_or_default().to_string();

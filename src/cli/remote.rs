@@ -305,7 +305,7 @@ fn client_env(env: &[String], files: &[String]) -> Result<Vec<String>> {
         out.extend(read_kv_file(f)?);
     }
     out.extend(env.iter().cloned());
-    Ok(out.into_iter().map(|e| if e.contains('=') { e } else { std::env::var(&e).map(|v| format!("{e}={v}")).unwrap_or(e) }).collect())
+    Ok(out.into_iter().map(|e| if e.contains('=') { e } else { crate::vmguest::client_var(&e).map(|v| format!("{e}={v}")).unwrap_or(e) }).collect())
 }
 
 fn restart_policy(spec: &str) -> Result<Value> {
