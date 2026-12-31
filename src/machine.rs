@@ -13,7 +13,7 @@ use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{define_class, msg_send, AnyThread, DefinedClass};
 use objc2_foundation::{NSArray, NSString, NSURL};
 use objc2_virtualization::*;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::hash::{DefaultHasher, Hasher};
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -30,7 +30,6 @@ use std::time::{Duration, Instant};
 const DEFAULT_MEMORY_MIB: u64 = 2048;
 const DATA_DISK_BYTES: u64 = 100 << 30;
 const START_TIMEOUT: Duration = Duration::from_secs(60);
-const HIDDEN_ENV: &[&str] = &["PATH", "HOME", "TMPDIR", "SHELL", "PWD", "OLDPWD", "USER", "LOGNAME"];
 
 struct Paths {
     home: PathBuf,
@@ -444,9 +443,10 @@ fn forward(paths: &Paths, endpoint: Endpoint, mut args: Vec<String>) -> Result<i
     }
     let tty = is_tty(0) && is_tty(1);
     let (rows, cols) = if tty { winsize() } else { (0, 0) };
-    let env = std::env::vars().filter(|(k, _)| !HIDDEN_ENV.contains(&k.as_str())).map(|(k, v)| format!("{}={}", k, v)).collect();
+    let (client_only_env, env): (BTreeMap<_, _>, BTreeMap<_, _>) = std::env::vars().partition(|(k, _)| vmproto::CLIENT_ONLY_ENV.contains(&k.as_str()));
+    let env = env.into_iter().map(|(k, v)| format!("{}={}", k, v)).collect();
     let cwd = std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_default();
-    let req = ExecRequest { args, tty, cwd, env, rows, cols, endpoint: Some(endpoint), tunnel: None };
+    let req = ExecRequest { args, tty, cwd, env, client_only_env, rows, cols, endpoint: Some(endpoint), tunnel: None };
     let mut conn = PolledStream::from(UnixStream::connect(&paths.run_sock).with_context(|| format!("connect {}", paths.run_sock.display()))?);
     writeln!(conn, "{}", serde_json::to_string(&req)?)?;
     let sender = Arc::new(Mutex::new(conn.try_clone()?));

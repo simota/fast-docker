@@ -54,6 +54,33 @@ printf 'FROM alpine\nCOPY file /file\nCMD ["cat", "/file"]\n' >"$dir/Dockerfile"
 (cd "$dir" && $F build -q -t mac-e2e-build . >/dev/null)
 check "build with a relative context" "from-mac" "$($F run --rm mac-e2e-build)"
 $F rmi mac-e2e-build >/dev/null
+cat >"$dir/compose.yaml" <<'YAML'
+name: mac-e2e-env
+services:
+  a:
+    image: alpine
+    volumes:
+      - ${HOME}/${NAME_BELOW_HOME}/file:/from-home:ro
+YAML
+cat >"$dir/config.yaml" <<'YAML'
+name: mac-e2e-env
+services:
+  a:
+    image: alpine
+    environment:
+      ALL: "${HOME}|${USER}|${LOGNAME}|${SHELL}|${PWD}|${TMPDIR}|${PATH}"
+      USER:
+    volumes:
+      - ~/x:/x
+YAML
+export NAME_BELOW_HOME=${dir##*/}
+config=$(cd "$dir" && $F compose -f config.yaml config 2>&1)
+check "compose expands the macOS environment" "ALL: $HOME|$USER|$LOGNAME|$SHELL|$dir|$TMPDIR|$PATH" "$config"
+check "compose passes a macOS variable by name" " USER: $USER" "$config"
+check "compose expands ~ to the macOS home" "source: $HOME/x" "$config"
+check "compose run mounts a file below \${HOME}" "from-mac" "$(cd "$dir" && $F compose run --rm a cat /from-home 2>&1)"
+(cd "$dir" && $F compose down >/dev/null 2>&1)
+unset NAME_BELOW_HOME
 rm -rf "$dir"
 
 check "outbound network from a container" "Example Domain" "$($F run --rm alpine wget -qO- http://example.com 2>&1)"

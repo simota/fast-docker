@@ -25,6 +25,7 @@ const HOST_ADDRESS: Ipv4Addr = Ipv4Addr::new(192, 168, 65, 254);
 const HOST_NAME: &str = "host.docker.internal";
 const HOST_PROXY_PORT: u16 = 1027;
 const SHARED_PATHS_ENV: &str = "FAST_DOCKER_VM_SHARED_PATHS";
+const CLIENT_ENV: &str = "FAST_DOCKER_VM_CLIENT_ENV";
 const ALPINE_PLACEHOLDER_DIRS: [&str; 4] = ["/home", "/mnt", "/opt", "/srv"];
 const LEASE_TIMEOUT: Duration = Duration::from_secs(25);
 const MODULES: &[&str] = &[
@@ -57,6 +58,15 @@ fn shared_paths() -> Option<Vec<PathBuf>> {
 
 pub fn host_address() -> Option<Ipv4Addr> {
     std::env::var_os(SHARED_PATHS_ENV).map(|_| HOST_ADDRESS)
+}
+
+pub fn client_env() -> BTreeMap<String, String> {
+    let mut env: BTreeMap<String, String> = std::env::vars().collect();
+    if let Some(client) = env.remove(CLIENT_ENV) {
+        env.retain(|k, _| !vmproto::CLIENT_ONLY_ENV.contains(&k.as_str()));
+        env.extend(serde_json::from_str::<BTreeMap<String, String>>(&client).expect(CLIENT_ENV));
+    }
+    env
 }
 
 pub fn bind_source(path: PathBuf) -> Result<PathBuf> {
@@ -501,6 +511,7 @@ fn serve_exec(mut conn: UnixStream) -> Result<()> {
             cmd.env(k, v);
         }
     }
+    cmd.env(CLIENT_ENV, serde_json::to_string(&req.client_only_env)?);
     cmd.current_dir(if fs::metadata(&req.cwd).map(|m| m.is_dir()).unwrap_or(false) { req.cwd.as_str() } else { "/" });
     let out = Arc::new(Mutex::new(conn.try_clone()?));
     let mut dialer = None;

@@ -1496,8 +1496,8 @@ fn loader_dir_of(dir: &str, p: &str) -> String {
 
 fn expand_user(p: &str) -> String {
     match p.strip_prefix('~') {
-        Some(rest) => match std::env::var("HOME") {
-            Ok(home) if !home.is_empty() => go_join(&home, rest),
+        Some(rest) => match crate::compose::client_home() {
+            Some(home) if !home.is_empty() => go_join(&home, rest),
             _ => p.to_string(),
         },
         None => p.to_string(),
