@@ -1409,7 +1409,8 @@ impl Builder<'_> {
         let srcs = &args[..args.len() - 1];
         let workdir = if cfg.config.working_dir.is_empty() { "/".to_string() } else { cfg.config.working_dir.clone() };
         let dest = if dest_raw.starts_with('/') { dest_raw.clone() } else { format!("{}/{}", workdir.trim_end_matches('/'), dest_raw) };
-        let dest_is_dir = dest_raw.ends_with('/') || dest_raw == "." || srcs.len() > 1;
+        let dest = dest.split('/').filter(|part| *part != ".").collect::<Vec<_>>().join("/");
+        let dest_is_dir = dest_raw.ends_with('/') || dest_raw == "." || dest_raw.ends_with("/.") || srcs.len() > 1;
         let stage = TempPath::new()?;
         fs::create_dir_all(stage.path())?;
         let mut h = Sha256::new();

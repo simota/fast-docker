@@ -166,6 +166,24 @@ printf 'NOTACMD x\nFROM alpine\n' > $P/Dockerfile
 check "build unknown instruction error" "dockerfile parse error on line 1: unknown instruction: NOTACMD" "$($F build -q $P 2>&1)"
 $F rmi bparents >/dev/null
 rm -rf $P
+W=$(mktemp -d)
+mkdir -p $W/src/sub $W/src/empty
+echo top > $W/src/a.txt; echo nested > $W/src/sub/b.txt
+copied_to_workdir() {
+  printf 'FROM alpine AS from\nCOPY src/ /dir/\nFROM alpine\nWORKDIR /build\n%s\n' "$1" > $W/Dockerfile
+  $F build -q -t bworkdir $W 2>&1 >/dev/null && $F run --rm bworkdir sh -c "cd /build/$2 && find . | sort | tr '\n' ' ' && cat a.txt sub/b.txt | tr '\n' ' '" 2>&1
+  $F rmi bworkdir >/dev/null 2>&1
+}
+tree="[. ./a.txt ./empty ./sub ./sub/b.txt top nested ]"
+for step in 'COPY src/ ./' 'COPY src/ .' 'COPY --from=from /dir/ ./' 'COPY --from=from /dir/ .' 'ADD src/ ./' 'COPY --chown=nobody --chmod=755 src/ ./'; do
+  check "build into a new workdir: $step" "$tree" "[$(copied_to_workdir "$step")]"
+done
+check "build into a new workdir: COPY . ." "$tree" "[$(copied_to_workdir 'COPY . .' src)]"
+check "build into a new workdir: COPY --parents" "$tree" "[$(copied_to_workdir 'COPY --parents src/ ./' src)]"
+printf 'FROM alpine\nWORKDIR /build\nCOPY src/a.txt out/.\nCMD cat /build/out/a.txt\n' > $W/Dockerfile
+check "build copy file to dir/." "[top]" "[$($F build -q -t bworkdir $W 2>&1 >/dev/null && $F run --rm bworkdir 2>&1)]"
+$F rmi bworkdir >/dev/null 2>&1
+rm -rf $W
 rm -rf $N $B
 
 echo "passed=$pass failed=$fail"
