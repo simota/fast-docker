@@ -1,0 +1,27 @@
+{
+  "id": "G-86",
+  "commits": [
+    "b59dece"
+  ],
+  "source": "found by d29_prop_invalid_settings_win_over_missing_image in CI; moby daemon/create.go mergeAndVerifyConfig",
+  "title": "a create request without a command was answered 500",
+  "contract": "A create with no command of its own or of the image is the client's error",
+  "status": "pbt",
+  "tests": [
+    "api::bug_pbt::g86_prop_a_create_without_a_command_is_a_client_error"
+  ],
+  "mutants": [
+    {
+      "name": "g86_untyped_error",
+      "kind": "revert",
+      "test": "api::bug_pbt::g86_prop_a_create_without_a_command_is_a_client_error",
+      "edits": [
+        {
+          "file": "src/ops.rs",
+          "old": "return Err(crate::errdefs::invalid_parameter(\"no command specified\"));",
+          "new": "bail!(\"no command specified\");"
+        }
+      ]
+    }
+  ]
+}
