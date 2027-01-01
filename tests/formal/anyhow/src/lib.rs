@@ -1,6 +1,3 @@
-//! The part of `anyhow` the verified modules use, with errors that carry no text, so
-//! that proofs do not execute message formatting. Trusted: building a message never fails.
-
 #[derive(Debug)]
 pub struct Error;
 pub type Result<T, E = Error> = std::result::Result<T, E>;

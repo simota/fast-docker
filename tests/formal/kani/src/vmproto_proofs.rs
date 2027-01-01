@@ -32,8 +32,6 @@ fn vmproto_stdin_eof_round_trip() {
     round_trip(Frame::StdinEof);
 }
 
-/// A frame of `SIZE - 5` body bytes, whole or one byte short, of every kind but Dial, whose
-/// UTF-8 check is left to the standard library.
 fn read_any_frame<const SIZE: usize>(cut: usize) {
     let mut wire: [u8; SIZE] = kani::any();
     wire[1..5].copy_from_slice(&((SIZE - 5) as u32).to_be_bytes());

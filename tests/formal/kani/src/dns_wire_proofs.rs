@@ -4,8 +4,6 @@ mod proofs {
 
     const LONGEST: usize = HEADER + MAX_NAME + 4;
 
-    /// Reads nothing behind a name of 255 bytes, its type and its class, so a message
-    /// of up to that length plus one covers every message.
     #[kani::proof]
     #[kani::unwind(130)]
     fn dns_question_is_inside_the_message() {

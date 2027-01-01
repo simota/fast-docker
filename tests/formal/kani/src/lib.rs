@@ -1,5 +1,3 @@
-//! Kani proofs over the product's own source files, included by path.
-//! Run with `tests/formal/run.sh kani`.
 #![cfg(kani)]
 
 #[path = "../../../../src/hpack_tables.rs"]

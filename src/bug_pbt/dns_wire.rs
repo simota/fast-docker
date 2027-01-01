@@ -5,7 +5,6 @@
 use super::*;
 use proptest::prelude::*;
 
-/// Labels of the name at `at`, and where it ends: 63 bytes a label, 255 bytes a name.
 fn model_name(msg: &[u8], at: usize) -> Option<(Vec<Vec<u8>>, usize)> {
     let (mut labels, mut i) = (Vec::new(), at);
     loop {
@@ -50,7 +49,7 @@ fn message() -> impl Strategy<Value = Vec<u8>> {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 4096, failure_persistence: None, ..ProptestConfig::default() })]
 
-    /// A question is accepted exactly when it is whole and within the limits, and the
+    /// G-89: A question is accepted exactly when it is whole and within the limits, and the
     /// reply to it repeats the question and names each answer.
     #[test]
     fn g89_prop_only_whole_questions_are_answered(msg in message(), rcode in 0u8..6, answers in proptest::collection::vec((any::<u16>(), proptest::collection::vec(any::<u8>(), 0..20)), 0..4)) {
@@ -90,7 +89,7 @@ proptest! {
         }
     }
 
-    /// Only four decimal octets name an IPv4 address (RFC 1035 section 3.5).
+    /// G-90: Only four decimal octets name an IPv4 address (RFC 1035 section 3.5).
     #[test]
     fn g90_prop_a_reverse_name_has_four_octets(labels in proptest::collection::vec(prop_oneof![6 => (0u16..300).prop_map(|n| n.to_string()), 1 => "[a-z+-]{0,3}", 1 => "\\+[0-9]"], 0..7)) {
         let octets: Option<Vec<u8>> = labels.iter().map(|l| l.bytes().all(|b| b.is_ascii_digit()).then(|| l.parse().ok()).flatten()).collect();

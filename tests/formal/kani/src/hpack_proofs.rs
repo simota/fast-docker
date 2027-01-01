@@ -2,7 +2,6 @@
 mod proofs {
     use super::*;
 
-    /// An integer is at most seven bytes, so eight symbolic bytes cover every buffer.
     #[kani::proof]
     #[kani::unwind(9)]
     fn hpack_int_never_fails_a_check() {

@@ -2,7 +2,6 @@
 mod proofs {
     use super::*;
 
-    /// A varint is at most ten bytes, so eleven symbolic bytes cover every buffer.
     #[kani::proof]
     #[kani::unwind(12)]
     fn proto_read_varint_never_fails_a_check() {
@@ -30,7 +29,6 @@ mod proofs {
         kani::cover!(out.len() == 10);
     }
 
-    /// One field: a key and a length of at most ten bytes each, then a slice.
     #[kani::proof]
     #[kani::unwind(12)]
     fn proto_next_stays_inside_the_buffer() {

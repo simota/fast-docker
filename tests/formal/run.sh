@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Runs the proofs and the model checks of tests/formal, see tests/formal/README.md.
-#   tests/formal/run.sh install|smt|tla|tla-full|kani [HARNESS]|all
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 tools=${FORMAL_TOOLS:-$HOME/.cache/fast-docker-formal}
@@ -30,7 +28,6 @@ smt() {
     done
 }
 
-# model NAME MODULE EXPECTED CONFIG: EXPECTED is "none" or what TLC must report as violated
 model() {
     local name=$1 module=$2 expected=$3 config=$4 dir status=0
     dir=$(mktemp -d)
@@ -97,5 +94,5 @@ tla) tla ;;
 tla-full) tla_full ;;
 kani) kani "${2:-}" ;;
 all) smt && tla_full && kani ;;
-*) sed -n '2,3p' "$0" && exit 2 ;;
+*) echo "usage: tests/formal/run.sh install|smt|tla|tla-full|kani [HARNESS]|all" >&2 && exit 2 ;;
 esac

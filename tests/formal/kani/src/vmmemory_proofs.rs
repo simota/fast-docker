@@ -12,8 +12,6 @@ mod proofs {
         guest
     }
 
-    /// The step of an induction over the life of the VM: the state before is any state
-    /// with the invariant, not one reached by a bounded run.
     #[kani::proof]
     fn vmmemory_step_keeps_the_invariant() {
         let mut a = Allowance { memory: kani::any(), withheld: kani::any(), first_withheld: kani::any() };

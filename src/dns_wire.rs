@@ -12,7 +12,6 @@ pub struct Question {
     end: usize,
 }
 
-/// Where the name of the only question ends, if it, its type and its class are whole.
 fn name_end(msg: &[u8]) -> Option<usize> {
     if msg.len() < HEADER || u16::from_be_bytes([msg[4], msg[5]]) != 1 {
         return None;

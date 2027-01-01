@@ -49,7 +49,6 @@ impl Block {
         self.first <= addr && addr <= self.last()
     }
 
-    /// Lowest and highest offset of an address an endpoint may have, if there is one.
     pub fn host_offsets(&self) -> Option<(u128, u128)> {
         let (low, high) = match (self.v4, self.host_mask) {
             (true, 0 | 1) => (0, self.host_mask),
@@ -80,8 +79,6 @@ impl Block {
         self.host_offsets().map(|(low, _)| self.address(low))
     }
 
-    /// Offsets tried for an automatic address, in order: from the third address of
-    /// the block up, then the ones before it.
     pub fn candidates(&self) -> Option<[(u128, u128); 2]> {
         let (low, high) = self.host_offsets()?;
         let high = if self.v4 { high } else { high.min(AUTO_ADDRESSES) };

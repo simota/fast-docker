@@ -16,7 +16,6 @@ fn bits(ip: IpAddr) -> u128 {
     }
 }
 
-/// Same network part, written without `Block`: the bits above the host part agree.
 fn same_network(a: IpAddr, b: IpAddr, host_bits: u32) -> bool {
     (bits(a) ^ bits(b)).checked_shr(host_bits).unwrap_or(0) == 0
 }
@@ -141,8 +140,6 @@ fn ipam_v6_overlap() {
     overlap_is_a_common_address(block(v6()), block(v6()), v6());
 }
 
-/// The search itself, for every IPv4 block of at most eight addresses and every set
-/// of taken addresses in it: the result is free, and there is one unless all are taken.
 #[kani::proof]
 #[kani::unwind(10)]
 fn ipam_v4_free_host_small_blocks() {

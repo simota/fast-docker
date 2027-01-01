@@ -42,7 +42,6 @@ fn write_raft(term: u64, voted: &str, leader: &str) {
     util::write_json(&raft_path(), &json!({"Term": term, "VotedFor": voted, "Leader": leader, "LeaderSeen": now()})).unwrap();
 }
 
-/// This node is the manager "me" with these revisions; `managers` have acknowledged theirs.
 fn manager(own: Rev, applied: Rev, managers: &[(&str, Rev, bool)]) {
     let _ = fs::remove_dir_all(dir());
     for k in ["nodes", "services", "configs", "tasks"] {
@@ -60,7 +59,7 @@ fn rev() -> impl Strategy<Value = Rev> {
     (0u64..4, 0u64..4)
 }
 
-/// A vote goes to one candidate a term, whose store is at least as new as the voter's,
+/// G-97: A vote goes to one candidate a term, whose store is at least as new as the voter's,
 /// whether the voter leads, led, or only follows.
 #[test]
 fn g97_prop_votes_go_once_a_term_to_a_store_as_new() {
@@ -96,7 +95,7 @@ fn g97_example_leader_keeps_its_vote_from_a_lagging_candidate() {
     });
 }
 
-/// A write is committed only while its writer leads its term and a majority has it.
+/// G-98: A write is committed only while its writer leads its term and a majority has it.
 #[test]
 fn g98_prop_a_commit_has_a_majority_and_its_leader() {
     isolated("swarm::bug_pbt::g98_prop_a_commit_has_a_majority_and_its_leader", || {
@@ -135,7 +134,6 @@ fn g98_example_no_other_manager_has_the_write() {
 #[derive(Clone, Debug)]
 enum Op {
     Write,
-    /// A writer that checked the leader before a newer term came.
     LateWrite,
     StepDown(u64),
     Campaign { newer_term_first: bool },
@@ -150,7 +148,7 @@ fn op() -> impl Strategy<Value = Op> {
     ]
 }
 
-/// Every revision a node makes has a term that node was elected in, grows, and is
+/// G-99: Every revision a node makes has a term that node was elected in, grows, and is
 /// what the node votes with after it stepped down.
 #[test]
 fn g99_prop_revisions_carry_a_term_this_node_led() {
@@ -217,7 +215,7 @@ fn g99_example_write_after_a_newer_term() {
     });
 }
 
-/// Changes of raft.json by several processes of this node are all kept.
+/// G-100: Changes of raft.json by several processes of this node are all kept.
 #[test]
 fn g100_prop_every_process_keeps_the_votes_of_the_others() {
     const NAME: &str = "swarm::bug_pbt::g100_prop_every_process_keeps_the_votes_of_the_others";
@@ -247,7 +245,7 @@ fn g100_prop_every_process_keeps_the_votes_of_the_others() {
     });
 }
 
-/// A change another writer makes while a leader steps down stays.
+/// G-101: A change another writer makes while a leader steps down stays.
 #[test]
 fn g101_prop_stepping_down_keeps_a_concurrent_change() {
     isolated("swarm::bug_pbt::g101_prop_stepping_down_keeps_a_concurrent_change", || {
@@ -274,7 +272,7 @@ fn g101_prop_stepping_down_keeps_a_concurrent_change() {
     });
 }
 
-/// A raft.json that cannot be read is an error: no vote, no term, no new file.
+/// G-102: A raft.json that cannot be read is an error: no vote, no term, no new file.
 #[test]
 fn g102_prop_an_unreadable_vote_record_is_not_an_empty_one() {
     isolated("swarm::bug_pbt::g102_prop_an_unreadable_vote_record_is_not_an_empty_one", || {
@@ -296,7 +294,7 @@ fn g102_prop_an_unreadable_vote_record_is_not_an_empty_one() {
     });
 }
 
-/// An answer of the leader of an older term changes nothing.
+/// G-103: An answer of the leader of an older term changes nothing.
 #[test]
 fn g103_prop_the_leader_of_an_older_term_is_not_followed() {
     isolated("swarm::bug_pbt::g103_prop_the_leader_of_an_older_term_is_not_followed", || {
@@ -315,7 +313,7 @@ fn g103_prop_the_leader_of_an_older_term_is_not_followed() {
     });
 }
 
-/// Every overlay network made or removed gives the store a new revision, so that a
+/// G-104: Every overlay network made or removed gives the store a new revision, so that a
 /// commit waits for the managers to have it.
 #[test]
 fn g104_prop_a_network_change_is_a_new_revision() {

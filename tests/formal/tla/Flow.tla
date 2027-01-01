@@ -1,12 +1,4 @@
 -------------------------------- MODULE Flow --------------------------------
-(* One direction of a flow controlled byte stream: src/vmflow.rs, where a     *)
-(* receiver gives back what it has written out (CONSUMED), and the send side  *)
-(* of src/h2.rs, where a peer gives a window (WINDOW_UPDATE) or ends the      *)
-(* stream (RST_STREAM). A sender asleep on the condition variable looks at    *)
-(* the window again only after a notification, as in Condvar::wait.           *)
-(*                                                                            *)
-(* ResetWithoutWake in Bugs is h2.rs before the fix: RST_STREAM forgot the    *)
-(* window of the stream and did not notify.                                   *)
 EXTENDS Naturals
 CONSTANTS Window, Chunk, Bytes, MayReset, Bugs
 VARIABLES unsent, credit, open, asleep, wire, buffer, back, delivered, done

@@ -39,7 +39,7 @@ fn fresh_store() {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 2048, failure_persistence: None, ..ProptestConfig::default() })]
 
-    /// A MAC address is six octets of two hexadecimal digits and nothing else, in one of
+    /// G-91: A MAC address is six octets of two hexadecimal digits and nothing else, in one of
     /// the forms of Go's net.ParseMAC, which moby uses.
     #[test]
     fn g91_prop_a_mac_address_is_six_octets(octets in proptest::collection::vec(prop_oneof![12 => "[0-9a-fA-F]{2}", 1 => "[0-9a-fA-F]{0,3}", 1 => "[g-z+-][0-9]"], 4..9)) {
@@ -53,7 +53,7 @@ proptest! {
         }
     }
 
-    /// docker/go-connections nat.ParsePortSpec: a range goes up, a container port is
+    /// G-92: docker/go-connections nat.ParsePortSpec: a range goes up, a container port is
     /// required, and two ranges have the same length.
     #[test]
     fn g92_prop_published_ranges_are_whole(host in proptest::option::of((any::<u16>(), prop_oneof![Just(0i32), -3i32..6])), container in proptest::option::of((any::<u16>(), prop_oneof![Just(0i32), -3i32..6]))) {
@@ -85,7 +85,6 @@ fn g92_example_ranges() {
     }
 }
 
-/// A subnet of `1 << bits` addresses around `seed`, and its first address.
 fn block(seed: u32, bits: u32) -> (u64, u64) {
     let size = 1u64 << bits;
     (u64::from(seed) / size * size, size)
@@ -95,7 +94,6 @@ fn v4(n: u64) -> String {
     Ipv4Addr::from(n as u32).to_string()
 }
 
-/// Offsets an endpoint may have in an IPv4 block of `size` addresses.
 fn usable(size: u64) -> std::ops::Range<u64> {
     if size <= 2 { 0..size } else { 1..size - 1 }
 }
@@ -157,14 +155,12 @@ fn op() -> impl Strategy<Value = Op> {
     ]
 }
 
-/// The address of one family by the model: the requested one when it is usable and free,
-/// else any usable free one.
 fn allowed(request: Option<i64>, hosts: &std::ops::Range<i64>, gateway: i64, taken: &BTreeMap<i64, usize>) -> Vec<i64> {
     let free = |o: &i64| hosts.contains(o) && *o != gateway && !taken.contains_key(o);
     request.map_or_else(|| hosts.clone().filter(free).collect(), |o| Some(o).filter(free).into_iter().collect())
 }
 
-/// Every address handed out is inside the block, is not reserved, is not the gateway
+/// G-94: Every address handed out is inside the block, is not reserved, is not the gateway
 /// and has one owner, for any sequence of requests and releases on small blocks.
 #[test]
 fn g94_prop_addresses_are_inside_free_and_not_the_gateway() {
@@ -231,7 +227,7 @@ fn g94_example_requested_addresses() {
     });
 }
 
-/// Leases that cannot be read are an error and stay as they are.
+/// G-95: Leases that cannot be read are an error and stay as they are.
 #[test]
 fn g95_prop_unreadable_leases_give_out_no_address() {
     isolated("network::bug_pbt_ipam::g95_prop_unreadable_leases_give_out_no_address", || {
@@ -259,7 +255,7 @@ fn g95_prop_unreadable_leases_give_out_no_address() {
     });
 }
 
-/// The address of a live swarm task goes to the container of that task only.
+/// G-96: The address of a live swarm task goes to the container of that task only.
 #[test]
 fn g96_prop_a_task_address_passes_only_to_its_container() {
     isolated("network::bug_pbt_ipam::g96_prop_a_task_address_passes_only_to_its_container", || {

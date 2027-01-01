@@ -8,8 +8,6 @@ use super::*;
 use proptest::prelude::*;
 use std::time::Duration;
 
-/// The decoder by its definition, over the bytes: `%XY` with two hexadecimal digits is
-/// one byte, every other byte is itself.
 fn model_decode(s: &[u8]) -> Vec<u8> {
     match s {
         [] => Vec::new(),
@@ -49,8 +47,6 @@ fn g87_example_percent_before_a_two_byte_character() {
     assert_eq!(percent_decode("%+1"), "%+1");
 }
 
-/// The result of sending `size` bytes to a peer that resets the stream after `after`
-/// bytes and never gives more credit; `None` when the sender still waits.
 fn sent_to_a_resetting_peer(size: usize, after: usize) -> Option<bool> {
     let (mut peer, ours) = UnixStream::pair().unwrap();
     peer.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
@@ -81,7 +77,7 @@ fn sent_to_a_resetting_peer(size: usize, after: usize) -> Option<bool> {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 12, failure_persistence: None, ..ProptestConfig::default() })]
 
-    /// The initial window of a stream is 65535 bytes (RFC 9113 section 6.5.2), so a
+    /// G-88: The initial window of a stream is 65535 bytes (RFC 9113 section 6.5.2), so a
     /// longer message waits for credit when the reset arrives.
     #[test]
     fn g88_prop_a_reset_ends_a_waiting_send(size in 65_536usize..300_000) {

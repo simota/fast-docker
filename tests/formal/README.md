@@ -63,6 +63,27 @@ Each G number is a record in `tests/bug_pbt/bugs/` with the fix, a property test
 - **Kani** does not model threads. `tests/formal/anyhow` replaces the text of errors, not where they occur.
 - **`Flow`** treats one stream with a window of 4, chunks of 3 and 11 bytes.
 
+## How the models map to the code
+
+| `Swarm` | `src/swarm.rs` |
+|---|---|
+| `term`, `voted`, `ldr` | `raft.json`: `Term`, `VotedFor`, and `Leader` is this node |
+| `own` | the file `rev`, read by `own_rev` |
+| `srev` | `_rev` of `state.json`: the replica applied last |
+| `store` | the objects, as the set of writes they contain |
+| `acks` | `_rev` of every manager in the `nodes` objects |
+| `lock` | a writer holds the file lock of the store |
+| `Campaign`, `Elected` | `candidacy`, `become_leader` |
+| `VoteBegin`, `VoteRead`, `VoteEnd` | `handle_vote`: lower the term, read the revision, grant |
+| `Lower`, `SaveRev`, `Resign` | `step_down`: `raft.json`, then `_rev`; without a new term |
+| `WriteBegin`, `WriteEnd` | `lock_as_leader`, then the write and `bump_rev` |
+| `Commit` | `commit` |
+| `Sync`, `SyncLower`, `Receive` | `sync_node` at the leader, and `agent_sync` at the manager |
+
+`Flow` is one direction of a stream: `Give` is `CONSUMED` in `src/vmflow.rs` and `WINDOW_UPDATE` in `src/h2.rs`, and `Reset` is `RST_STREAM`. A sender asleep on the condition variable looks at the window again only after a notification. `Bugs` restores the behaviour before the fix of each named defect.
+
+The Kani harnesses take buffers as long as the longest input their code reads in one call, and assert that it reads no more: 271 bytes and one more for a DNS question, 7 for an HPACK integer, 10 for a varint.
+
 ## Not proved
 
 - Changes of the set of managers (join, leave, promote, demote, `--force-new-cluster`) are in no model. Raft needs a rule for them, and the code replaces the set in one write.

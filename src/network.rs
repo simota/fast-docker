@@ -626,7 +626,6 @@ fn leases_path(n: &Network) -> PathBuf {
     net_root().join(format!("{}.leases.json", n.name))
 }
 
-/// A swarm task's address is leased to the task first and passes to its container.
 fn passes_to(owner: &str, cid: &str) -> bool {
     owner.strip_prefix("task-").is_some_and(|task| Container::load(cid).is_ok_and(|c| c.spec.labels.get("com.docker.swarm.task.id").is_some_and(|id| id == task)))
 }
