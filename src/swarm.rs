@@ -3831,7 +3831,7 @@ fn shared_state(s: &Value) -> Value {
 fn replica(s: &Value) -> Result<Value> {
     use base64::Engine;
     let nets: Vec<network::Network> = network::list()?.into_iter().filter(|n| n.driver == "overlay").collect();
-    let leases: serde_json::Map<String, Value> = nets.iter().map(|n| (n.name.clone(), serde_json::to_value(network::leases_of(n)).unwrap_or_default())).collect();
+    let leases: serde_json::Map<String, Value> = nets.iter().map(|n| Ok((n.name.clone(), serde_json::to_value(network::leases_of(n)?)?))).collect::<Result<_>>()?;
     let mut out = json!({
         "State": shared_state(s),
         "Services": read_all("services"),

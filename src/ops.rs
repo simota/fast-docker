@@ -74,6 +74,9 @@ pub fn validate_create(opts: &CreateOpts) -> Result<()> {
     if !matches!(opts.runtime.as_str(), "" | "runc" | "io.containerd.runc.v2" | "fast-docker") {
         return Err(invalid_parameter(format!("unknown or invalid runtime name: {}", opts.runtime)));
     }
+    if !s.mac_address.is_empty() && network::parse_mac(&s.mac_address).is_none() {
+        return Err(invalid_parameter(format!("{} is not a valid mac address", s.mac_address)));
+    }
     if (!opts.publish.is_empty() || s.publish_all) && s.network.starts_with("container:") {
         return Err(invalid_parameter("conflicting options: port publishing and the container type network mode"));
     }
@@ -335,7 +338,7 @@ pub fn create(opts: CreateOpts, err: &mut dyn Write) -> Result<Container> {
     }
     let mut ports: Vec<PortBinding> = Vec::new();
     for p in &opts.publish {
-        for b in network::parse_publish(p)? {
+        for b in network::parse_publish(p).map_err(|e| invalid_parameter(format!("{:#}", e)))? {
             let key = format!("{}/{}", b.container_port, b.proto);
             if !exposed.contains(&key) {
                 exposed.push(key);
