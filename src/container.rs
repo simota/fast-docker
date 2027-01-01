@@ -2350,3 +2350,7 @@ mod bug_pbt_g2;
 #[cfg(test)]
 #[path = "bug_pbt/container_g4b.rs"]
 mod bug_pbt_g4b;
+
+#[cfg(test)]
+#[path = "bug_pbt/container_g9.rs"]
+mod bug_pbt_g9;

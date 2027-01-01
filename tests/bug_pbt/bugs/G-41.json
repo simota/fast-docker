@@ -1,0 +1,39 @@
+{
+  "id": "G-41",
+  "commits": [
+    "76277a4"
+  ],
+  "source": "git show 76277a4; Compose Specification, extends",
+  "title": "compose ignored extends",
+  "contract": "A service has the values of every service it extends, its own winning; a cycle or a missing base is an error",
+  "status": "pbt",
+  "tests": [
+    "compose_load::bug_pbt_g9::g41_prop_extends_resolves_chains_and_refuses_broken_ones"
+  ],
+  "mutants": [
+    {
+      "name": "g41_extends_ignored",
+      "kind": "revert",
+      "test": "compose_load::bug_pbt_g9::g41_prop_extends_resolves_chains_and_refuses_broken_ones",
+      "edits": [
+        {
+          "file": "src/compose_load.rs",
+          "old": "let Some(extends) = service.get(\"extends\") else { return Ok(s) };",
+          "new": "let Some(extends) = service.get(\"extends\").filter(|v| v.is_null()) else { return Ok(s) };"
+        }
+      ]
+    },
+    {
+      "name": "g41_base_wins",
+      "kind": "analog",
+      "test": "compose_load::bug_pbt_g9::g41_prop_extends_resolves_chains_and_refuses_broken_ones",
+      "edits": [
+        {
+          "file": "src/compose_load.rs",
+          "old": "merge_yaml(source, s.clone(), &mut vec![\"services\".into(), \"x\".into()])?;",
+          "new": "merge_yaml(s.clone(), source, &mut vec![\"services\".into(), \"x\".into()])?;"
+        }
+      ]
+    }
+  ]
+}

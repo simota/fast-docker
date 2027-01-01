@@ -1,0 +1,28 @@
+{
+  "id": "G-34",
+  "commits": [
+    "ea88725"
+  ],
+  "source": "git show ea88725; moby ContainerExecStart",
+  "title": "the output of a detached exec went to the terminal of the engine",
+  "contract": "The output of a detached exec is discarded",
+  "status": "pbt",
+  "tests": [
+    "machine_g9::g34_prop_detached_exec_output_is_discarded"
+  ],
+  "mutants": [
+    {
+      "name": "g34_inherited",
+      "kind": "revert",
+      "system": true,
+      "test": "machine_g9::g34_prop_detached_exec_output_is_discarded",
+      "edits": [
+        {
+          "file": "src/api.rs",
+          "old": "if detach { ExecIo::Null } else { ExecIo::Pipes }",
+          "new": "if detach { ExecIo::Inherit } else { ExecIo::Pipes }"
+        }
+      ]
+    }
+  ]
+}

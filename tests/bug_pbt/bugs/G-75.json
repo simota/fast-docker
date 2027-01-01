@@ -1,0 +1,30 @@
+{
+  "id": "G-75",
+  "commits": [
+    "acaaa5d"
+  ],
+  "source": "git show acaaa5d",
+  "title": "each retry for the memory of a silent guest left a thread and a connection behind",
+  "contract": "Giving up a guest that does not answer closes its connection",
+  "status": "pbt",
+  "tests": [
+    "vmmemory::bug_pbt_g9::g75_prop_a_silent_guest_loses_its_connection"
+  ],
+  "examples": [
+    "vmmemory::tests::a_guest_that_stops_answering_is_an_error_and_loses_its_connection"
+  ],
+  "mutants": [
+    {
+      "name": "g75_connection_left_open",
+      "kind": "revert",
+      "test": "vmmemory::bug_pbt_g9::g75_prop_a_silent_guest_loses_its_connection",
+      "edits": [
+        {
+          "file": "src/vmmemory.rs",
+          "old": "        let _ = self.requests.shutdown(Shutdown::Both);\n",
+          "new": "        let _ = Shutdown::Both;\n"
+        }
+      ]
+    }
+  ]
+}

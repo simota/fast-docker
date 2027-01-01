@@ -1,0 +1,39 @@
+{
+  "id": "G-42",
+  "commits": [
+    "76277a4"
+  ],
+  "source": "git show 76277a4; Compose Specification, include",
+  "title": "compose ignored include",
+  "contract": "Every service of an included file is in the project; a different definition of the same name is an error",
+  "status": "pbt",
+  "tests": [
+    "compose_load::bug_pbt_g9::g42_prop_include_keeps_every_service_and_refuses_conflicts"
+  ],
+  "mutants": [
+    {
+      "name": "g42_include_ignored",
+      "kind": "revert",
+      "test": "compose_load::bug_pbt_g9::g42_prop_include_keeps_every_service_and_refuses_conflicts",
+      "edits": [
+        {
+          "file": "src/compose_load.rs",
+          "old": "            to.insert(name.clone(), a.clone());\n",
+          "new": "            let _ = a;\n"
+        }
+      ]
+    },
+    {
+      "name": "g42_conflict_overwritten",
+      "kind": "analog",
+      "test": "compose_load::bug_pbt_g9::g42_prop_include_keeps_every_service_and_refuses_conflicts",
+      "edits": [
+        {
+          "file": "src/compose_load.rs",
+          "old": "if conflict == a {",
+          "new": "if conflict == a || name.is_ascii() {"
+        }
+      ]
+    }
+  ]
+}

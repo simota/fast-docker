@@ -1,0 +1,27 @@
+{
+  "id": "G-51",
+  "commits": [
+    "078ea09"
+  ],
+  "source": "git show 078ea09; docker/cli TopLevelCommand",
+  "title": "the global --config flag was refused",
+  "contract": "Global flags are read in every spelling up to the command; the rest reaches the command unchanged",
+  "status": "pbt",
+  "tests": [
+    "context::bug_pbt_g9::g51_prop_global_flags_are_read_up_to_the_command"
+  ],
+  "mutants": [
+    {
+      "name": "g51_no_config_flag",
+      "kind": "revert",
+      "test": "context::bug_pbt_g9::g51_prop_global_flags_are_read_up_to_the_command",
+      "edits": [
+        {
+          "file": "src/context.rs",
+          "old": "            \"--config\" => (&mut selection.config, \"--config\"),\n",
+          "new": ""
+        }
+      ]
+    }
+  ]
+}

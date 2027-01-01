@@ -14,6 +14,7 @@ mod compose_g8;
 mod plugins_g8;
 mod container_files;
 mod lifecycle;
+mod machine_g9;
 
 #[test]
 #[ignore = "system: needs root and cgroup2 (scripts/bug_pbt_system.sh)"]

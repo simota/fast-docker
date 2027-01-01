@@ -1,0 +1,28 @@
+{
+  "id": "G-18",
+  "commits": [
+    "6bcc655"
+  ],
+  "source": "git show 6bcc655",
+  "title": "a plugin whose enable timed out kept running",
+  "contract": "After a timed-out plugin enable the plugin process is gone",
+  "status": "pbt",
+  "tests": [
+    "plugins_g8::f44_prop_timeout_stops_the_plugin_process"
+  ],
+  "mutants": [
+    {
+      "name": "g18_stale_handle",
+      "kind": "revert",
+      "system": true,
+      "test": "plugins_g8::f44_prop_timeout_stops_the_plugin_process",
+      "edits": [
+        {
+          "file": "src/managed.rs",
+          "old": "crate::ops::remove(&started, true, false)",
+          "new": "{ let _ = &started; crate::ops::remove(&c, true, false) }"
+        }
+      ]
+    }
+  ]
+}

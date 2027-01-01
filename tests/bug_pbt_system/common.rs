@@ -50,7 +50,7 @@ pub fn rootfs_tar() -> &'static Path {
         for d in ["etc", "tmp", "proc", "sys", "dev", "root", "var", "data"] {
             std::fs::create_dir_all(fs_dir.join(d)).unwrap();
         }
-        let tools = ["bash", "sh", "sleep", "cat", "echo", "ls", "true", "false", "env", "id", "hostname", "kill", "head", "wc", "touch", "mkdir", "rm", "ln", "stat", "dd", "printf", "grep"];
+        let tools = ["bash", "sh", "sleep", "cat", "echo", "ls", "true", "false", "env", "id", "hostname", "kill", "head", "wc", "touch", "mkdir", "rm", "ln", "stat", "dd", "printf", "grep", "stty"];
         let mut libs = std::collections::BTreeSet::new();
         for t in tools {
             let Some(src) = which(t) else { continue };
@@ -165,9 +165,12 @@ impl Sys {
     /// One HTTP/1.1 request; returns (status, headers, body). Handles chunked bodies.
     pub fn api(&mut self, method: &str, path: &str, body: Option<&str>) -> (u16, String, String) {
         self.api_start();
+        self.api_on_running(method, path, body.unwrap_or(""))
+    }
+
+    pub fn api_on_running(&self, method: &str, path: &str, body: &str) -> (u16, String, String) {
         let mut s = UnixStream::connect(&self.sock).unwrap();
         s.set_read_timeout(Some(Duration::from_secs(120))).unwrap();
-        let body = body.unwrap_or("");
         let ct = if body.is_empty() { String::new() } else { "Content-Type: application/json\r\n".into() };
         write!(s, "{} {} HTTP/1.1\r\nHost: docker\r\n{}Content-Length: {}\r\nConnection: close\r\n\r\n{}", method, path, ct, body.len(), body).unwrap();
         parse_http(&read_response(&mut s))

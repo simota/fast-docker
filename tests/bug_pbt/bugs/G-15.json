@@ -1,0 +1,30 @@
+{
+  "id": "G-15",
+  "commits": [
+    "6bcc655"
+  ],
+  "source": "git show 6bcc655; docker/cli system/prune.go",
+  "title": "system prune --volumes with until removed containers, networks and images before the volume step failed",
+  "contract": "system prune refuses until together with --volumes before anything is removed, and accepts every other combination",
+  "status": "pbt",
+  "tests": [
+    "cli::bug_pbt_g9::g15_prop_until_with_volumes_is_refused"
+  ],
+  "examples": [
+    "cli::tests::system_prune_refuses_until_with_volumes"
+  ],
+  "mutants": [
+    {
+      "name": "g15_not_refused",
+      "kind": "revert",
+      "test": "cli::bug_pbt_g9::g15_prop_until_with_volumes_is_refused",
+      "edits": [
+        {
+          "file": "src/cli.rs",
+          "old": "if volumes && !f.values(\"until\").is_empty() {",
+          "new": "if volumes && f.values(\"until\").iter().any(|v| v.is_empty()) {"
+        }
+      ]
+    }
+  ]
+}

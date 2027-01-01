@@ -779,7 +779,7 @@ pub fn commit(name: &str, repo: Option<&str>, author: Option<String>, message: O
             }
         }
     }
-    let layer = store_upper(&c.upper());
+    let layer = fs::create_dir_all(c.upper()).map_err(Into::into).and_then(|()| store_upper(&c.upper()));
     if paused_here {
         let thawed = c.current().and_then(|cur| if cur.state.paused && cur.running() { crate::ops::pause(&cur, false) } else { Ok(()) });
         if let Err(e) = thawed {
@@ -1948,3 +1948,7 @@ pub(crate) mod bug_pbt_g6b;
 #[cfg(test)]
 #[path = "bug_pbt/transfer_g4b.rs"]
 mod bug_pbt_g4b;
+
+#[cfg(test)]
+#[path = "bug_pbt/transfer_g9.rs"]
+mod bug_pbt_g9;

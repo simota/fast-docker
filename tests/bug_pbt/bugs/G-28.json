@@ -1,0 +1,52 @@
+{
+  "id": "G-28",
+  "commits": [
+    "540d27b"
+  ],
+  "source": "git show 540d27b",
+  "title": "a file that changed size while it was archived corrupted every later entry",
+  "contract": "Each archive entry has exactly the announced number of bytes, or the archive fails",
+  "status": "pbt",
+  "tests": [
+    "transfer::bug_pbt_g9::g28_prop_entries_keep_their_announced_size",
+    "transfer::bug_pbt_g9::g28_prop_live_kernel_files_do_not_corrupt_the_archive"
+  ],
+  "mutants": [
+    {
+      "name": "g28_layer_reads_to_the_end",
+      "kind": "revert",
+      "test": "transfer::bug_pbt_g9::g28_prop_live_kernel_files_do_not_corrupt_the_archive",
+      "edits": [
+        {
+          "file": "src/transfer.rs",
+          "old": "b.append_data(&mut h, &relp, SizedReader::new(f, md.len(), &relp))?;",
+          "new": "b.append_data(&mut h, &relp, f)?;"
+        }
+      ]
+    },
+    {
+      "name": "g28_copy_reads_to_the_end",
+      "kind": "analog",
+      "test": "transfer::bug_pbt_g9::g28_prop_live_kernel_files_do_not_corrupt_the_archive",
+      "edits": [
+        {
+          "file": "src/transfer.rs",
+          "old": "append_raw(&mut b, &mut h, &stored, None, SizedReader::new(file, md.len(), &path))?;",
+          "new": "append_raw(&mut b, &mut h, &stored, None, file)?;"
+        }
+      ]
+    },
+    {
+      "name": "g28_short_file_accepted",
+      "kind": "analog",
+      "test": "transfer::bug_pbt_g9::g28_prop_entries_keep_their_announced_size",
+      "edits": [
+        {
+          "file": "src/transfer.rs",
+          "old": "SizedReader { inner: inner.take(len), left: len,",
+          "new": "SizedReader { inner: inner.take(len), left: 0 * len,"
+        }
+      ]
+    }
+  ]
+}

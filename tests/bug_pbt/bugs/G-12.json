@@ -1,0 +1,27 @@
+{
+  "id": "G-12",
+  "commits": [
+    "6bcc655"
+  ],
+  "source": "git show 6bcc655",
+  "title": "update --pids-limit 0 kept the old limit",
+  "contract": "After update --pids-limit N with N <= 0 the stored limit is unlimited",
+  "status": "pbt",
+  "tests": [
+    "ops::bug_pbt::b17_prop_cli_update_pids_limit_zero_lifts_the_limit"
+  ],
+  "mutants": [
+    {
+      "name": "g12_zero_stored",
+      "kind": "revert",
+      "test": "ops::bug_pbt::b17_prop_cli_update_pids_limit_zero_lifts_the_limit",
+      "edits": [
+        {
+          "file": "src/ops.rs",
+          "old": "s.pids_limit = if v <= 0 { -1 } else { v };",
+          "new": "s.pids_limit = v;"
+        }
+      ]
+    }
+  ]
+}

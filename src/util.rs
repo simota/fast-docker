@@ -711,3 +711,7 @@ mod tests {
 #[cfg(test)]
 #[path = "bug_pbt/util_atomic.rs"]
 mod bug_pbt_atomic;
+
+#[cfg(test)]
+#[path = "bug_pbt/util_g9.rs"]
+pub(crate) mod bug_pbt_g9;

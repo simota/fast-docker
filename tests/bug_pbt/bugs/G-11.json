@@ -1,0 +1,27 @@
+{
+  "id": "G-11",
+  "commits": [
+    "6bcc655"
+  ],
+  "source": "git show 6bcc655; dockerd daemon_unix.go",
+  "title": "a malformed CpusetMems was parsed to no nodes and accepted",
+  "contract": "A CpusetMems value that is not a cpuset list fails with \"Invalid value X for cpuset mems\"",
+  "status": "pbt",
+  "tests": [
+    "ops::bug_pbt::c05_prop_malformed_memory_node_lists_are_rejected"
+  ],
+  "mutants": [
+    {
+      "name": "g11_list_not_validated",
+      "kind": "revert",
+      "test": "ops::bug_pbt::c05_prop_malformed_memory_node_lists_are_rejected",
+      "edits": [
+        {
+          "file": "src/ops.rs",
+          "old": "if !s.cpuset_mems.is_empty() && !util::valid_cpu_list(&s.cpuset_mems) {",
+          "new": "if s.cpuset_mems.is_empty() && !util::valid_cpu_list(\"0\") {"
+        }
+      ]
+    }
+  ]
+}

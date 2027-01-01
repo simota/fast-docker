@@ -4168,3 +4168,7 @@ secrets:
 #[cfg(test)]
 #[path = "bug_pbt/compose_g4b.rs"]
 mod bug_pbt_g4b;
+
+#[cfg(test)]
+#[path = "bug_pbt/compose_g9.rs"]
+mod bug_pbt_g9;

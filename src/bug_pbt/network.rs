@@ -292,7 +292,7 @@ proptest! {
         if !options.is_empty() {
             expect.push(format!("options {}", options.join(" ")));
         }
-        let out = host_resolv(&dns, &search, &options);
+        let out = host_resolv(&dns, &search, &options, false);
         assert_layout(&out)?;
         prop_assert_eq!(out.lines().map(String::from).collect::<Vec<_>>(), expect);
 
@@ -335,13 +335,13 @@ proptest! {
         if let Some(o) = &host_options {
             host.push_str(&format!("options {}\n", o));
         }
-        assert_layout(&resolv_from_host(&host, &search, &options))?;
+        assert_layout(&resolv_from_host(&host, &search, &options, true))?;
     }
 }
 
 #[test]
 fn a60_example_dns_and_search() {
-    assert_eq!(host_resolv(&["1.1.1.1".into()], &["example.com".into()], &[]), "nameserver 1.1.1.1\nsearch example.com\n");
+    assert_eq!(host_resolv(&["1.1.1.1".into()], &["example.com".into()], &[], false), "nameserver 1.1.1.1\nsearch example.com\n");
     assert_eq!(embedded_resolv("search corp\n", &[], &[]), "nameserver 127.0.0.11\nsearch corp\noptions ndots:0\n");
 }
 

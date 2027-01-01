@@ -1,0 +1,39 @@
+{
+  "id": "G-31",
+  "commits": [
+    "540d27b"
+  ],
+  "source": "git show 540d27b; Linux cgroup-v2.rst cgroup.freeze",
+  "title": "pause returned before the processes had stopped",
+  "contract": "Freezing succeeds only once cgroup.events reports frozen 1; otherwise it fails and thaws",
+  "status": "pbt",
+  "tests": [
+    "cgroup::bug_pbt_g9::g31_prop_freeze_returns_only_when_frozen"
+  ],
+  "mutants": [
+    {
+      "name": "g31_no_wait",
+      "kind": "revert",
+      "test": "cgroup::bug_pbt_g9::g31_prop_freeze_returns_only_when_frozen",
+      "edits": [
+        {
+          "file": "src/cgroup.rs",
+          "old": "if !frozen {\n        return Ok(());",
+          "new": "if !frozen || timeout.as_nanos() > 0 {\n        return Ok(());"
+        }
+      ]
+    },
+    {
+      "name": "g31_left_frozen",
+      "kind": "analog",
+      "test": "cgroup::bug_pbt_g9::g31_prop_freeze_returns_only_when_frozen",
+      "edits": [
+        {
+          "file": "src/cgroup.rs",
+          "old": "            let _ = write(dir, \"cgroup.freeze\", \"0\");\n            bail!",
+          "new": "            bail!"
+        }
+      ]
+    }
+  ]
+}

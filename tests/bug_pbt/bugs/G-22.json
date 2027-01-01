@@ -1,0 +1,40 @@
+{
+  "id": "G-22",
+  "commits": [
+    "88f7f97"
+  ],
+  "source": "git show 88f7f97",
+  "title": "load recompressed the default platform layers, so later digests changed",
+  "contract": "load followed by save or push keeps the original manifest, index and layer digests",
+  "status": "pbt",
+  "tests": [
+    "transfer::bug_pbt_g6b::b33_prop_push_after_load_of_saved_pull_keeps_original_bytes",
+    "transfer::bug_pbt_g6b::c22_prop_load_save_round_trip_keeps_digests"
+  ],
+  "mutants": [
+    {
+      "name": "g22_push_after_recompression",
+      "kind": "revert",
+      "test": "transfer::bug_pbt_g6b::b33_prop_push_after_load_of_saved_pull_keeps_original_bytes",
+      "edits": [
+        {
+          "file": "src/transfer.rs",
+          "old": "image::unpack_layer(Box::new(fs::File::open(&job.path)?), job.media_type, None, job.diff_id)",
+          "new": "image::unpack_layer(match job.media_type {\n                PLAIN_LAYER => Box::new(fs::File::open(&job.path)?) as Box<dyn Read + Send>,\n                t if t.ends_with(\"zstd\") => Box::new(zstd::stream::read::Decoder::new(fs::File::open(&job.path)?)?),\n                _ => Box::new(flate2::read::MultiGzDecoder::new(fs::File::open(&job.path)?)),\n            }, PLAIN_LAYER, None, job.diff_id)"
+        }
+      ]
+    },
+    {
+      "name": "g22_round_trip_after_recompression",
+      "kind": "revert",
+      "test": "transfer::bug_pbt_g6b::c22_prop_load_save_round_trip_keeps_digests",
+      "edits": [
+        {
+          "file": "src/transfer.rs",
+          "old": "image::unpack_layer(Box::new(fs::File::open(&job.path)?), job.media_type, None, job.diff_id)",
+          "new": "image::unpack_layer(match job.media_type {\n                PLAIN_LAYER => Box::new(fs::File::open(&job.path)?) as Box<dyn Read + Send>,\n                t if t.ends_with(\"zstd\") => Box::new(zstd::stream::read::Decoder::new(fs::File::open(&job.path)?)?),\n                _ => Box::new(flate2::read::MultiGzDecoder::new(fs::File::open(&job.path)?)),\n            }, PLAIN_LAYER, None, job.diff_id)"
+        }
+      ]
+    }
+  ]
+}

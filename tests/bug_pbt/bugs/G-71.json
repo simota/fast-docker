@@ -1,0 +1,53 @@
+{
+  "id": "G-71",
+  "commits": [
+    "52c3f9e",
+    "db2d350"
+  ],
+  "source": "git show 52c3f9e db2d350",
+  "title": "run -e NAME, run -v ~/x and stack files read the variables of the VM",
+  "contract": "run and stack take names without a value and the home directory from the client",
+  "status": "pbt",
+  "tests": [
+    "ops::bug_pbt_g9::g71_prop_run_takes_names_and_home_from_the_client",
+    "stack::bug_pbt_g9::g72_prop_stack_variables_come_from_the_client"
+  ],
+  "mutants": [
+    {
+      "name": "g71_run_reads_the_vm",
+      "kind": "revert",
+      "test": "ops::bug_pbt_g9::g71_prop_run_takes_names_and_home_from_the_client",
+      "edits": [
+        {
+          "file": "src/ops.rs",
+          "old": "None => match crate::vmguest::client_var(o) {",
+          "new": "None => match std::env::var(o).ok() {"
+        }
+      ]
+    },
+    {
+      "name": "g71_home_of_the_vm",
+      "kind": "revert",
+      "test": "ops::bug_pbt_g9::g71_prop_run_takes_names_and_home_from_the_client",
+      "edits": [
+        {
+          "file": "src/ops.rs",
+          "old": "crate::vmguest::client_var(\"HOME\").unwrap_or_default()",
+          "new": "std::env::var(\"HOME\").unwrap_or_default()"
+        }
+      ]
+    },
+    {
+      "name": "g71_stack_reads_the_vm",
+      "kind": "revert",
+      "test": "stack::bug_pbt_g9::g72_prop_stack_variables_come_from_the_client",
+      "edits": [
+        {
+          "file": "src/stack.rs",
+          "old": "let val = client_var(name);",
+          "new": "let val = std::env::var(name).ok();"
+        }
+      ]
+    }
+  ]
+}

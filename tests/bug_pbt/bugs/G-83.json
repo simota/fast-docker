@@ -1,0 +1,42 @@
+{
+  "id": "G-83",
+  "commits": [
+    "654de9e"
+  ],
+  "source": "git show 654de9e",
+  "title": "a whiteout below a symbolic link deleted files of the host",
+  "contract": "Unpacking a layer changes nothing outside of it",
+  "status": "pbt",
+  "tests": [
+    "layer::bug_pbt_g9::g83_prop_whiteouts_stay_inside_the_layer"
+  ],
+  "examples": [
+    "layer::tests::a_whiteout_cannot_remove_files_outside_the_layer"
+  ],
+  "mutants": [
+    {
+      "name": "g83_link_followed",
+      "kind": "revert",
+      "test": "layer::bug_pbt_g9::g83_prop_whiteouts_stay_inside_the_layer",
+      "edits": [
+        {
+          "file": "src/image.rs",
+          "old": "        let d = dest.join(&parent);\n        ensure_inside(&d)?;\n        let target = d.join(name);",
+          "new": "        let d = dest.join(&parent);\n        let _ = ensure_inside(&d);\n        let target = d.join(name);"
+        }
+      ]
+    },
+    {
+      "name": "g83_opaque_link_followed",
+      "kind": "revert",
+      "test": "layer::bug_pbt_g9::g83_prop_whiteouts_stay_inside_the_layer",
+      "edits": [
+        {
+          "file": "src/image.rs",
+          "old": "        ensure_inside(&d)?;\n        set_opaque(&d)?;",
+          "new": "        let _ = ensure_inside(&d);\n        set_opaque(&d)?;"
+        }
+      ]
+    }
+  ]
+}

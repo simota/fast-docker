@@ -1,0 +1,39 @@
+{
+  "id": "G-48",
+  "commits": [
+    "55fc285"
+  ],
+  "source": "git show 55fc285; moby containerExtractToDir",
+  "title": "PUT archive wrote to a read-only rootfs and into read-only mounts",
+  "contract": "An archive for a read-only destination is refused with 400 and nothing is written",
+  "status": "pbt",
+  "tests": [
+    "api::bug_pbt_g9::g48_prop_read_only_destinations_refuse_archives"
+  ],
+  "mutants": [
+    {
+      "name": "g48_rootfs_written",
+      "kind": "revert",
+      "test": "api::bug_pbt_g9::g48_prop_read_only_destinations_refuse_archives",
+      "edits": [
+        {
+          "file": "src/api.rs",
+          "old": "        None if c.spec.read_only => return",
+          "new": "        None if c.spec.read_only && path.is_empty() => return"
+        }
+      ]
+    },
+    {
+      "name": "g48_mount_written",
+      "kind": "revert",
+      "test": "api::bug_pbt_g9::g48_prop_read_only_destinations_refuse_archives",
+      "edits": [
+        {
+          "file": "src/api.rs",
+          "old": "        Some(m) if m.readonly => return",
+          "new": "        Some(m) if m.readonly && path.is_empty() => return"
+        }
+      ]
+    }
+  ]
+}

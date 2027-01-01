@@ -1,0 +1,42 @@
+{
+  "id": "G-25",
+  "commits": [
+    "88f7f97"
+  ],
+  "source": "git show 88f7f97; the tar crate canonicalizes /proc/PID/root paths against the host root",
+  "title": "an archive could not be unpacked into a directory that exists only in the running container",
+  "contract": "Archive PUT and cp - into a running container behave as for a stopped one, whatever exists at the same path on the host",
+  "status": "pbt",
+  "tests": [
+    "api::a17_prop_running_put_archive_destination_kinds",
+    "compose_g8::f59_prop_any_archive_reaches_every_replica"
+  ],
+  "mutants": [
+    {
+      "name": "g25_api_unpacks_from_the_host",
+      "kind": "revert",
+      "system": true,
+      "test": "api::a17_prop_running_put_archive_destination_kinds",
+      "edits": [
+        {
+          "file": "src/api.rs",
+          "old": "    if c.running() {\n        return crate::transfer::unpack_in_root(root, &dst, owner, &mut tar);\n    }\n    image::unpack_tar_as(tar, &dst, owner)",
+          "new": "    image::unpack_tar_as(&mut tar, &dst, owner)"
+        }
+      ]
+    },
+    {
+      "name": "g25_cp_unpacks_from_the_host",
+      "kind": "revert",
+      "system": true,
+      "test": "compose_g8::f59_prop_any_archive_reaches_every_replica",
+      "edits": [
+        {
+          "file": "src/transfer.rs",
+          "old": "                        if running {\n                            unpack_in_root(root, &p, None, &mut tar)",
+          "new": "                        if running && p == root {\n                            unpack_in_root(root, &p, None, &mut tar)"
+        }
+      ]
+    }
+  ]
+}

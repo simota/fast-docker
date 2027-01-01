@@ -1,0 +1,54 @@
+{
+  "id": "G-72",
+  "commits": [
+    "db2d350"
+  ],
+  "source": "git show db2d350; docker/cli opts.ReadKVEnvStrings",
+  "title": "exec -e NAME and a stack list entry without a value gave an empty variable",
+  "contract": "A name without a value takes the value of the client; exec drops a name the client has not set",
+  "status": "pbt",
+  "tests": [
+    "machine_g9::g72_prop_exec_environment_has_only_set_names",
+    "cli::bug_pbt_g9::g72_prop_exec_names_take_the_value_of_the_client",
+    "stack::bug_pbt_g9::g72_prop_stack_variables_come_from_the_client"
+  ],
+  "mutants": [
+    {
+      "name": "g72_bare_name_passed",
+      "kind": "revert",
+      "system": true,
+      "test": "machine_g9::g72_prop_exec_environment_has_only_set_names",
+      "edits": [
+        {
+          "file": "src/exec.rs",
+          "old": "if e.contains('=') {",
+          "new": "if !e.is_empty() {"
+        }
+      ]
+    },
+    {
+      "name": "g72_exec_name_not_looked_up",
+      "kind": "revert",
+      "test": "cli::bug_pbt_g9::g72_prop_exec_names_take_the_value_of_the_client",
+      "edits": [
+        {
+          "file": "src/cli/remote.rs",
+          "old": "crate::vmguest::client_var(&e).map(",
+          "new": "crate::vmguest::client_var(&e).filter(|_| e.is_empty()).map("
+        }
+      ]
+    },
+    {
+      "name": "g72_list_entry_kept_bare",
+      "kind": "revert",
+      "test": "stack::bug_pbt_g9::g72_prop_stack_variables_come_from_the_client",
+      "edits": [
+        {
+          "file": "src/stack.rs",
+          "old": ".map(|e| if e.contains('=') { e } else { by_name(&e) })",
+          "new": ""
+        }
+      ]
+    }
+  ]
+}

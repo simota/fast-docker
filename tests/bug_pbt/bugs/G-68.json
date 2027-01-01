@@ -1,0 +1,41 @@
+{
+  "id": "G-68",
+  "commits": [
+    "e073aee"
+  ],
+  "source": "git show e073aee; ext4 delayed allocation",
+  "title": "layers lost their files when the VM was killed after a load",
+  "contract": "After a power loss a layer with its final name has all of its files and its archive",
+  "status": "pbt",
+  "tests": [
+    "machine_g9::g68_prop_layers_survive_a_power_loss"
+  ],
+  "mutants": [
+    {
+      "name": "g68_layer_not_synced",
+      "kind": "revert",
+      "system": true,
+      "test": "machine_g9::g68_prop_layers_survive_a_power_loss",
+      "edits": [
+        {
+          "file": "src/image.rs",
+          "old": "            util::sync_filesystem(&tmp)?;\n",
+          "new": ""
+        }
+      ]
+    },
+    {
+      "name": "g68_built_archive_not_synced",
+      "kind": "revert",
+      "system": true,
+      "test": "machine_g9::g68_prop_layers_survive_a_power_loss",
+      "edits": [
+        {
+          "file": "src/image.rs",
+          "old": "    fs::File::open(file)?.sync_data()?;\n",
+          "new": ""
+        }
+      ]
+    }
+  ]
+}

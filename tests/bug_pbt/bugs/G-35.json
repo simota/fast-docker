@@ -1,0 +1,28 @@
+{
+  "id": "G-35",
+  "commits": [
+    "540d27b"
+  ],
+  "source": "git show 540d27b; moby daemon/commit.go",
+  "title": "commit recorded no event",
+  "contract": "Every commit that made an image is an event of its container with comment, imageID and imageRef",
+  "status": "pbt",
+  "tests": [
+    "machine_g9::g35_prop_commits_are_events"
+  ],
+  "mutants": [
+    {
+      "name": "g35_no_event",
+      "kind": "revert",
+      "system": true,
+      "test": "machine_g9::g35_prop_commits_are_events",
+      "edits": [
+        {
+          "file": "src/transfer.rs",
+          "old": "    crate::events::container(\"commit\", &c, &[(\"comment\", message.as_deref().unwrap_or(\"\")), (\"imageID\", &id), (\"imageRef\", &image_ref)]);\n",
+          "new": "    let _ = image_ref;\n"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "id": "G-66",
+  "commits": [
+    "21d4dfe"
+  ],
+  "source": "git show 21d4dfe; BuildKit",
+  "title": "COPY src/ ./ failed in a workdir no layer had yet",
+  "contract": "The spelling of a destination directory does not matter: ./, ., /. and dots inside name the same place",
+  "status": "pbt",
+  "tests": [
+    "build::bug_pbt_g6a::g66_prop_copy_into_a_new_directory_ignores_dots"
+  ],
+  "mutants": [
+    {
+      "name": "g66_dots_kept",
+      "kind": "revert",
+      "test": "build::bug_pbt_g6a::g66_prop_copy_into_a_new_directory_ignores_dots",
+      "edits": [
+        {
+          "file": "src/build.rs",
+          "old": "        let dest = dest.split('/').filter(|part| *part != \".\").collect::<Vec<_>>().join(\"/\");\n",
+          "new": ""
+        }
+      ]
+    },
+    {
+      "name": "g66_slash_dot_is_a_file",
+      "kind": "revert",
+      "test": "build::bug_pbt_g6a::g66_prop_copy_into_a_new_directory_ignores_dots",
+      "edits": [
+        {
+          "file": "src/build.rs",
+          "old": " || dest_raw.ends_with(\"/.\") || srcs.len() > 1",
+          "new": " || srcs.len() > 1"
+        }
+      ]
+    }
+  ]
+}

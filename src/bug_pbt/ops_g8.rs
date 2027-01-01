@@ -35,6 +35,7 @@ pub(crate) fn isolated(test: &str, body: impl FnOnce()) {
         .args(["--exact", test, "--nocapture", "--test-threads=1", "--include-ignored"])
         .env("FAST_DOCKER_G8_STORE_TEST", test)
         .env("FAST_DOCKER_ROOT", &base)
+        .env("DOCKER_CONFIG", &base)
         .output()
         .unwrap();
     let _ = fs::remove_dir_all(&base);
@@ -431,6 +432,18 @@ fn f25_prop_volume_prune_is_all_or_nothing() {
     in_child("ops::bug_pbt_g8::f25_prop_volume_prune_is_all_or_nothing", || {
         proptest!(proptest_config(96), |(spec in store_spec(), f in fault(), all in any::<bool>())| {
             f25_case(spec, f, VolOp::Prune(all), true)?;
+        });
+    });
+}
+
+/// G-13: the same with the fault where the loss needs it: the in-use index
+/// bucket of any one of several unused volumes, which only the check of that
+/// volume reads.
+#[test]
+fn g13_prop_damaged_bucket_of_one_candidate_keeps_the_others() {
+    in_child("ops::bug_pbt_g8::g13_prop_damaged_bucket_of_one_candidate_keeps_the_others", || {
+        proptest!(proptest_config(48), |(spec in store_spec().prop_filter("two volumes", |s| s.volumes.len() > 1), bucket in 0usize..8)| {
+            f25_case(spec, Fault::VolumeBucket(bucket), VolOp::Prune(true), true)?;
         });
     });
 }

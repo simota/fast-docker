@@ -1,0 +1,39 @@
+{
+  "id": "G-70",
+  "commits": [
+    "a7db048"
+  ],
+  "source": "git show a7db048",
+  "title": "compose expanded ${HOME} and ~ with the values of the VM",
+  "contract": "The variables withheld from processes in the VM are read from the client; others are unchanged",
+  "status": "pbt",
+  "tests": [
+    "vmguest::bug_pbt_g9::g70_prop_client_variables_come_from_the_client"
+  ],
+  "mutants": [
+    {
+      "name": "g70_vm_values",
+      "kind": "revert",
+      "test": "vmguest::bug_pbt_g9::g70_prop_client_variables_come_from_the_client",
+      "edits": [
+        {
+          "file": "src/vmguest.rs",
+          "old": "        env.extend(serde_json::from_str::<BTreeMap<String, String>>(&client).expect(CLIENT_ENV));\n",
+          "new": "        let _ = client;\n"
+        }
+      ]
+    },
+    {
+      "name": "g70_vm_values_when_unset",
+      "kind": "analog",
+      "test": "vmguest::bug_pbt_g9::g70_prop_client_variables_come_from_the_client",
+      "edits": [
+        {
+          "file": "src/vmguest.rs",
+          "old": "        env.retain(|k, _| !vmproto::CLIENT_ONLY_ENV.contains(&k.as_str()));\n",
+          "new": ""
+        }
+      ]
+    }
+  ]
+}

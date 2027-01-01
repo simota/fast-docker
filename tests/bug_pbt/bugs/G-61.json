@@ -1,0 +1,28 @@
+{
+  "id": "G-61",
+  "commits": [
+    "078ea09"
+  ],
+  "source": "git show 078ea09",
+  "title": "host-gateway led to the VM instead of the Mac",
+  "contract": "host-gateway is the address of the client machine in the macOS VM and the gateway of the network elsewhere",
+  "status": "pbt",
+  "tests": [
+    "network::bug_pbt_g9::g61_prop_host_gateway_reaches_the_client_machine"
+  ],
+  "note": "Checked on Linux with the environment the VM sets; the VM itself is exercised by tests/e2e_macos.sh.",
+  "mutants": [
+    {
+      "name": "g61_bridge_gateway",
+      "kind": "revert",
+      "test": "network::bug_pbt_g9::g61_prop_host_gateway_reaches_the_client_machine",
+      "edits": [
+        {
+          "file": "src/network.rs",
+          "old": "let gw = crate::vmguest::host_address().map(|ip| ip.to_string()).or_else(||",
+          "new": "let gw = crate::vmguest::host_address().filter(|ip| ip.is_loopback()).map(|ip| ip.to_string()).or_else(||"
+        }
+      ]
+    }
+  ]
+}

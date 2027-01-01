@@ -1,0 +1,28 @@
+{
+  "id": "G-85",
+  "commits": [
+    "2eb1935"
+  ],
+  "source": "found by g35_prop_commits_are_events at 8b6fa9f",
+  "title": "commit of a container that was never started failed",
+  "contract": "A container can be committed in any state",
+  "status": "pbt",
+  "tests": [
+    "machine_g9::g35_prop_commits_are_events"
+  ],
+  "mutants": [
+    {
+      "name": "g85_no_layer_directory",
+      "kind": "revert",
+      "system": true,
+      "test": "machine_g9::g35_prop_commits_are_events",
+      "edits": [
+        {
+          "file": "src/transfer.rs",
+          "old": "fs::create_dir_all(c.upper()).map_err(Into::into).and_then(|()| store_upper(&c.upper()))",
+          "new": "store_upper(&c.upper())"
+        }
+      ]
+    }
+  ]
+}

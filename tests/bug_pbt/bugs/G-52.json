@@ -1,0 +1,43 @@
+{
+  "id": "G-52",
+  "commits": [
+    "11049f3"
+  ],
+  "source": "git show 11049f3; RFC 9113 section 5.2",
+  "title": "a build context was queued in memory without bound when the disk was slower than the client",
+  "contract": "Unread data of a stream stays within its window and the files asked for at once within what the sender can queue",
+  "status": "pbt",
+  "tests": [
+    "h2::bug_pbt_g9::g52_prop_unread_data_stays_within_the_window",
+    "buildkit::bug_pbt_g9::g52_prop_context_files_are_requested_in_bounded_numbers"
+  ],
+  "examples": [
+    "h2::tests::unread_stream_data_is_bounded_by_the_window"
+  ],
+  "mutants": [
+    {
+      "name": "g52_credit_on_arrival",
+      "kind": "revert",
+      "test": "h2::bug_pbt_g9::g52_prop_unread_data_stays_within_the_window",
+      "edits": [
+        {
+          "file": "src/h2.rs",
+          "old": "self.deliver(id, Event::Data(p, end, n));",
+          "new": "if !end {\n                        self.frame(WINDOW_UPDATE, 0, id, &n.to_be_bytes())?;\n                    }\n                    self.deliver(id, Event::Data(p, end, 0));"
+        }
+      ]
+    },
+    {
+      "name": "g52_all_files_at_once",
+      "kind": "revert",
+      "test": "buildkit::bug_pbt_g9::g52_prop_context_files_are_requested_in_bounded_numbers",
+      "edits": [
+        {
+          "file": "src/buildkit.rs",
+          "old": "ids.by_ref().take(MAX_REQUESTS)",
+          "new": "ids.by_ref().take(MAX_REQUESTS * 1000)"
+        }
+      ]
+    }
+  ]
+}

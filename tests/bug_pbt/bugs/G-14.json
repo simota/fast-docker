@@ -1,0 +1,30 @@
+{
+  "id": "G-14",
+  "commits": [
+    "6bcc655"
+  ],
+  "source": "git show 6bcc655",
+  "title": "fast-docker version printed a minimum API version the server does not enforce",
+  "contract": "The minimum version printed by version equals MinAPIVersion of GET /version",
+  "status": "not-pbt",
+  "reason": "The contract has no input: one printed constant equals one served constant. The example covers the whole domain and its mutant is listed.",
+  "tests": [],
+  "examples": [
+    "api::a02_example_cli_version_minimum_matches_api"
+  ],
+  "mutants": [
+    {
+      "name": "g14_constant_1_24",
+      "kind": "revert",
+      "system": true,
+      "test": "api::a02_example_cli_version_minimum_matches_api",
+      "edits": [
+        {
+          "file": "src/cli.rs",
+          "old": "let (major, minor) = crate::api::MIN_API_VERSION;",
+          "new": "let (major, minor) = (1, 24);"
+        }
+      ]
+    }
+  ]
+}

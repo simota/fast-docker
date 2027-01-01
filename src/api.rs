@@ -40,13 +40,10 @@ impl Request {
     }
 }
 
-/// `POST /commit?pause=`: moby pauses when the value is absent or empty
-/// (API >= 1.13); otherwise only 0/no/false/none (any case) turn it off.
+/// `POST /commit?pause=` as moby 28 and 29 read it: on when the parameter is
+/// absent, otherwise `httputils.BoolValue`, for which an empty value is false.
 fn commit_pause(v: Option<&str>) -> bool {
-    match v {
-        None | Some("") => true,
-        Some(v) => !matches!(v.to_ascii_lowercase().as_str(), "0" | "no" | "false" | "none"),
-    }
+    v.is_none() || go_bool(v)
 }
 
 #[derive(Debug)]
@@ -2738,11 +2735,15 @@ mod commit_query_tests {
 
     #[test]
     fn pause_defaults_on_and_only_false_words_turn_it_off() {
-        for on in [None, Some(""), Some("1"), Some("true"), Some("yes"), Some("True")] {
+        for on in [None, Some("1"), Some("true"), Some("yes"), Some("True")] {
             assert!(commit_pause(on), "{:?}", on);
         }
-        for off in ["0", "no", "false", "none", "FALSE", "No"] {
+        for off in ["", "0", "no", "false", "none", "FALSE", "No"] {
             assert!(!commit_pause(Some(off)), "{:?}", off);
         }
     }
 }
+
+#[cfg(test)]
+#[path = "bug_pbt/api_g9.rs"]
+mod bug_pbt_g9;

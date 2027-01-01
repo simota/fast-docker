@@ -1,0 +1,27 @@
+{
+  "id": "G-21",
+  "commits": [
+    "88f7f97"
+  ],
+  "source": "git show 88f7f97",
+  "title": "a complete multi-platform index was pushed as the host manifest only",
+  "contract": "When every entry of the original index is in the store, push sends that index byte for byte",
+  "status": "pbt",
+  "tests": [
+    "api::bug_pbt_g6b::c20_prop_complete_index_pushes_the_original_index"
+  ],
+  "mutants": [
+    {
+      "name": "g21_own_manifest_only",
+      "kind": "revert",
+      "test": "api::bug_pbt_g6b::c20_prop_complete_index_pushes_the_original_index",
+      "edits": [
+        {
+          "file": "src/transfer.rs",
+          "old": "std::iter::once(img).chain(&others)",
+          "new": "std::iter::once(img).chain(others.iter().take(0))"
+        }
+      ]
+    }
+  ]
+}

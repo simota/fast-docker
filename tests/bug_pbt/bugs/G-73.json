@@ -1,0 +1,53 @@
+{
+  "id": "G-73",
+  "commits": [
+    "74b73b6"
+  ],
+  "source": "git show 74b73b6",
+  "title": "the VM kept all of its memory once the page cache had filled it",
+  "contract": "The guest is allowed what it uses plus a headroom, more as it runs short, never more than its memory",
+  "status": "pbt",
+  "tests": [
+    "vmmemory::bug_pbt_g9::g73_prop_allowance_follows_the_use_of_the_guest",
+    "vmguest::bug_pbt_g9::g73_prop_guest_memory_reports_available_and_ballooned"
+  ],
+  "note": "The allowance is checked against a simulated guest; the balloon of Virtualization.framework is not exercised.",
+  "mutants": [
+    {
+      "name": "g73_everything_allowed",
+      "kind": "revert",
+      "test": "vmmemory::bug_pbt_g9::g73_prop_allowance_follows_the_use_of_the_guest",
+      "edits": [
+        {
+          "file": "src/vmmemory.rs",
+          "old": "self.first_withheld = guest.available.saturating_sub(HEADROOM) / MIB * MIB;",
+          "new": "self.first_withheld = guest.available.saturating_sub(HEADROOM) / MIB * 0;"
+        }
+      ]
+    },
+    {
+      "name": "g73_shortage_ignored",
+      "kind": "analog",
+      "test": "vmmemory::bug_pbt_g9::g73_prop_allowance_follows_the_use_of_the_guest",
+      "edits": [
+        {
+          "file": "src/vmmemory.rs",
+          "old": "available >= LOW_HEADROOM {",
+          "new": "available >= LOW_HEADROOM / 8 {"
+        }
+      ]
+    },
+    {
+      "name": "g73_returned_pages_counted",
+      "kind": "analog",
+      "test": "vmguest::bug_pbt_g9::g73_prop_guest_memory_reports_available_and_ballooned",
+      "edits": [
+        {
+          "file": "src/vmguest.rs",
+          "old": ".saturating_sub(field(vmstat, \"balloon_deflate \")?)",
+          "new": ""
+        }
+      ]
+    }
+  ]
+}

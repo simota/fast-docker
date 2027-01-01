@@ -1,0 +1,27 @@
+{
+  "id": "G-32",
+  "commits": [
+    "540d27b"
+  ],
+  "source": "git show 540d27b; docker/cli formatter/volume.go",
+  "title": "volume ls --format json lacked fields docker prints",
+  "contract": "A volume row has exactly the fields of docker's volume formatter",
+  "status": "pbt",
+  "tests": [
+    "format::bug_pbt_g9::g32_prop_volume_rows_have_dockers_fields"
+  ],
+  "mutants": [
+    {
+      "name": "g32_missing_field",
+      "kind": "revert",
+      "test": "format::bug_pbt_g9::g32_prop_volume_rows_have_dockers_fields",
+      "edits": [
+        {
+          "file": "src/format.rs",
+          "old": "        \"Availability\": \"N/A\",\n",
+          "new": ""
+        }
+      ]
+    }
+  ]
+}

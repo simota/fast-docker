@@ -1,0 +1,53 @@
+{
+  "id": "G-65",
+  "commits": [
+    "f3a7265"
+  ],
+  "source": "git show f3a7265",
+  "title": "a container killed with the VM was shown as Exited (0) 57 years ago",
+  "contract": "An interrupted container has exit code 137 and the time it ended, unless this start already ended; no finish time shows no time",
+  "status": "pbt",
+  "tests": [
+    "container::bug_pbt_g9::g65_prop_interrupted_containers_show_how_they_ended",
+    "container::bug_pbt_g9::g65_prop_no_finish_time_shows_no_time",
+    "ops::bug_pbt_g9::g65_prop_boot_records_the_end_of_interrupted_containers"
+  ],
+  "mutants": [
+    {
+      "name": "g65_not_recorded",
+      "kind": "revert",
+      "test": "ops::bug_pbt_g9::g65_prop_boot_records_the_end_of_interrupted_containers",
+      "edits": [
+        {
+          "file": "src/container.rs",
+          "old": "                s.interrupt();\n",
+          "new": "                s.status = \"exited\".into();\n"
+        }
+      ]
+    },
+    {
+      "name": "g65_old_finish_time_kept",
+      "kind": "analog",
+      "test": "container::bug_pbt_g9::g65_prop_interrupted_containers_show_how_they_ended",
+      "edits": [
+        {
+          "file": "src/container.rs",
+          "old": "if self.finished_at == 0 || self.finished_at < self.started_at {",
+          "new": "if self.finished_at == 0 {"
+        }
+      ]
+    },
+    {
+      "name": "g65_epoch_shown",
+      "kind": "revert",
+      "test": "container::bug_pbt_g9::g65_prop_no_finish_time_shows_no_time",
+      "edits": [
+        {
+          "file": "src/container.rs",
+          "old": "if self.finished_at == 0 { String::new() } else {",
+          "new": "if self.finished_at < 0 { String::new() } else {"
+        }
+      ]
+    }
+  ]
+}

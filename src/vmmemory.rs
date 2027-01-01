@@ -10,7 +10,6 @@ const MIB: u64 = 1 << 20;
 const HEADROOM: u64 = 1024 * MIB;
 const LOW_HEADROOM: u64 = HEADROOM / 4 * 3;
 const WORTH_RESTARTING: u64 = 512 * MIB;
-pub const SAMPLE_INTERVAL: Duration = Duration::from_millis(250);
 const REPLY_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub struct Allowance {
@@ -161,3 +160,7 @@ mod tests {
         assert_eq!(requests, b"\n");
     }
 }
+
+#[cfg(test)]
+#[path = "bug_pbt/vmmemory_g9.rs"]
+mod bug_pbt_g9;

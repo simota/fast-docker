@@ -1467,3 +1467,7 @@ mod prune_request_tests {
 #[cfg(test)]
 #[path = "bug_pbt/buildkit_g6a.rs"]
 mod bug_pbt_g6a;
+
+#[cfg(test)]
+#[path = "bug_pbt/buildkit_g9.rs"]
+mod bug_pbt_g9;

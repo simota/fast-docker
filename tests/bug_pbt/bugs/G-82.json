@@ -1,0 +1,39 @@
+{
+  "id": "G-82",
+  "commits": [
+    "17eb8cb"
+  ],
+  "source": "found by g72_prop_exec_names_take_the_value_of_the_client at 8b6fa9f; docker/cli pkg/kvfile",
+  "title": "env files lost trailing whitespace of values and passed names without a value",
+  "contract": "Env and label files are read as docker/cli pkg/kvfile reads them",
+  "status": "pbt",
+  "tests": [
+    "cli::bug_pbt_g9::g82_prop_env_files_are_read_like_docker"
+  ],
+  "mutants": [
+    {
+      "name": "g82_trimmed",
+      "kind": "revert",
+      "test": "cli::bug_pbt_g9::g82_prop_env_files_are_read_like_docker",
+      "edits": [
+        {
+          "file": "src/cli.rs",
+          "old": ".lines().map(str::trim_start).filter(",
+          "new": ".lines().map(str::trim).filter("
+        }
+      ]
+    },
+    {
+      "name": "g82_bare_names_kept",
+      "kind": "revert",
+      "test": "cli::bug_pbt_g9::g82_prop_env_files_are_read_like_docker",
+      "edits": [
+        {
+          "file": "src/cli.rs",
+          "old": "out.extend(value.map(String::from).or_else(|| lookup(key)).map(|v| format!(\"{}={}\", key, v)));",
+          "new": "out.push(value.map(String::from).or_else(|| lookup(key)).map(|v| format!(\"{}={}\", key, v)).unwrap_or_else(|| line.to_string()));"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "id": "G-04",
+  "commits": [
+    "bbf7f50"
+  ],
+  "source": "git show bbf7f50",
+  "title": "overlapping explicit IPv6 subnets were accepted",
+  "contract": "Creating a bridge network with an explicit IPv6 subnet fails exactly when the subnet intersects one in use",
+  "status": "pbt",
+  "tests": [
+    "network::bug_pbt::b25_prop_explicit_ipv6_subnets_never_overlap"
+  ],
+  "mutants": [
+    {
+      "name": "g04_no_ipv6_overlap_check",
+      "kind": "revert",
+      "test": "network::bug_pbt::b25_prop_explicit_ipv6_subnets_never_overlap",
+      "edits": [
+        {
+          "file": "src/network.rs",
+          "old": "if all.iter().any(|n| subnets_overlap(&n.subnet6, s6)) {",
+          "new": "if all.iter().any(|n| n.subnet6.is_empty() && subnets_overlap(&n.subnet6, s6)) {"
+        }
+      ]
+    },
+    {
+      "name": "g04_string_compare",
+      "kind": "analog",
+      "test": "network::bug_pbt::b25_prop_explicit_ipv6_subnets_never_overlap",
+      "edits": [
+        {
+          "file": "src/network.rs",
+          "old": "if all.iter().any(|n| subnets_overlap(&n.subnet6, s6)) {",
+          "new": "if all.iter().any(|n| n.subnet6 == *s6) {"
+        }
+      ]
+    }
+  ]
+}

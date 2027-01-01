@@ -1,0 +1,31 @@
+{
+  "id": "G-62",
+  "commits": [
+    "078ea09"
+  ],
+  "source": "git show 078ea09",
+  "title": "the macOS machine skipped loopback resolvers of the Mac",
+  "contract": "Every resolver of the host is used once and in order, loopback ones included",
+  "status": "pbt",
+  "tests": [
+    "dns_forward::bug_pbt_g9::g62_prop_every_host_resolver_is_used_once"
+  ],
+  "examples": [
+    "dns_forward::tests::host_nameservers_include_loopback_resolvers_once"
+  ],
+  "note": "The function runs on macOS only; the property runs it on Linux.",
+  "mutants": [
+    {
+      "name": "g62_loopback_skipped",
+      "kind": "revert",
+      "test": "dns_forward::bug_pbt_g9::g62_prop_every_host_resolver_is_used_once",
+      "edits": [
+        {
+          "file": "src/dns_forward.rs",
+          "old": "if !servers.contains(&server) {",
+          "new": "if !servers.contains(&server) && !server.ip().is_loopback() {"
+        }
+      ]
+    }
+  ]
+}

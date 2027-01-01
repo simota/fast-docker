@@ -1168,7 +1168,7 @@ pub fn serve_ports(listeners: Vec<Listener>, target: Ipv4Addr, netns: Option<i32
     }
 }
 
-pub fn host_resolv(dns: &[String], search: &[String], options: &[String]) -> String {
+pub fn host_resolv(dns: &[String], search: &[String], options: &[String], ipv6: bool) -> String {
     let mut out = String::new();
     let options_line = if options.is_empty() { String::new() } else { format!("options {}\n", options.join(" ")) };
     if !dns.is_empty() {
@@ -1186,20 +1186,27 @@ pub fn host_resolv(dns: &[String], search: &[String], options: &[String]) -> Str
         .filter_map(|p| fs::read_to_string(p).ok())
         .find(|s| s.lines().any(|l| l.starts_with("nameserver") && !l.contains(" 127.")))
         .unwrap_or_default();
-    resolv_from_host(&host, search, options)
+    resolv_from_host(&host, search, options, ipv6)
+}
+
+/// moby's `TransformForLegacyNw`: a container cannot reach the host's loopback,
+/// nor an IPv6 server from a network without IPv6.
+fn usable_nameserver(server: &str, ipv6: bool) -> bool {
+    let address = server.trim().split(['%', ' ', '\t']).next().unwrap_or_default();
+    address.parse::<std::net::IpAddr>().is_ok_and(|ip| !ip.to_canonical().is_loopback() && (ip.is_ipv4() || ipv6))
 }
 
 /// `host_resolv` without `--dns`: the host's resolv.conf `host` with its
 /// loopback nameservers dropped and `search`/`options` overriding the host's.
-fn resolv_from_host(host: &str, search: &[String], options: &[String]) -> String {
+fn resolv_from_host(host: &str, search: &[String], options: &[String], ipv6: bool) -> String {
     let mut nameservers = String::new();
     let mut host_search = None;
     let mut host_options: Vec<&str> = Vec::new();
     let mut others = String::new();
     for line in host.lines() {
         let t = line.trim();
-        if t.starts_with("nameserver") {
-            if !t.contains(" 127.") && !t.contains("::1") {
+        if let Some(server) = t.strip_prefix("nameserver") {
+            if usable_nameserver(server, ipv6) {
                 nameservers.push_str(&format!("{}\n", line));
             }
         } else if let Some(s) = t.strip_prefix("search") {
@@ -1212,6 +1219,9 @@ fn resolv_from_host(host: &str, search: &[String], options: &[String]) -> String
     }
     if nameservers.is_empty() {
         nameservers.push_str("nameserver 8.8.8.8\nnameserver 8.8.4.4\n");
+        if ipv6 {
+            nameservers.push_str("nameserver 2001:4860:4860::8888\nnameserver 2001:4860:4860::8844\n");
+        }
     }
     let mut out = nameservers;
     if !search.is_empty() {
@@ -1353,3 +1363,7 @@ mod bug_pbt;
 #[cfg(test)]
 #[path = "bug_pbt/network_g4b.rs"]
 mod bug_pbt_g4b;
+
+#[cfg(test)]
+#[path = "bug_pbt/network_g9.rs"]
+mod bug_pbt_g9;

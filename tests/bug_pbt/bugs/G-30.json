@@ -1,0 +1,27 @@
+{
+  "id": "G-30",
+  "commits": [
+    "540d27b"
+  ],
+  "source": "git show 540d27b; moby CreateImageFromContainer",
+  "title": "commit to a digest reference was accepted",
+  "contract": "commit refuses a digest reference before it looks the container up",
+  "status": "pbt",
+  "tests": [
+    "transfer::bug_pbt_g9::g30_prop_digest_references_are_refused_first"
+  ],
+  "mutants": [
+    {
+      "name": "g30_digest_ignored",
+      "kind": "revert",
+      "test": "transfer::bug_pbt_g9::g30_prop_digest_references_are_refused_first",
+      "edits": [
+        {
+          "file": "src/transfer.rs",
+          "old": "            if parsed.digest.is_some() {\n                return Err(crate::errdefs::invalid_parameter(\"refusing to create a tag with a digest reference\"));\n            }\n",
+          "new": ""
+        }
+      ]
+    }
+  ]
+}

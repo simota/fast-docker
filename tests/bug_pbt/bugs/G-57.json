@@ -1,0 +1,27 @@
+{
+  "id": "G-57",
+  "commits": [
+    "078ea09"
+  ],
+  "source": "git show 078ea09; moby container/view.go",
+  "title": "the publish filter of ps compared the container port",
+  "contract": "publish matches the host port, expose the container port",
+  "status": "pbt",
+  "tests": [
+    "filters::bug_pbt::d05_prop_health_publish_expose_istask_are_applied"
+  ],
+  "mutants": [
+    {
+      "name": "g57_container_port",
+      "kind": "revert",
+      "test": "filters::bug_pbt::d05_prop_health_publish_expose_istask_are_applied",
+      "edits": [
+        {
+          "file": "src/filters.rs",
+          "old": "port_match(v, p.host_port, &p.proto)",
+          "new": "port_match(v, p.container_port, &p.proto)"
+        }
+      ]
+    }
+  ]
+}

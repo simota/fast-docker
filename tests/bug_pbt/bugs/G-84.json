@@ -1,0 +1,43 @@
+{
+  "id": "G-84",
+  "commits": [
+    "bee5a25"
+  ],
+  "source": "found by g83_prop_whiteouts_stay_inside_the_layer at 8b6fa9f",
+  "title": "a layer entry named .wh... deleted every layer of the store",
+  "contract": "A whiteout hides one name of its directory; one that names the directory itself or its parent is an error",
+  "status": "pbt",
+  "tests": [
+    "layer::bug_pbt_g9::g84_prop_whiteouts_hide_one_name_of_their_directory",
+    "layer::bug_pbt_g9::g83_prop_whiteouts_stay_inside_the_layer"
+  ],
+  "examples": [
+    "layer::bug_pbt_g9::g84_example_a_whiteout_named_dot_dot_keeps_the_other_layers"
+  ],
+  "mutants": [
+    {
+      "name": "g84_any_name",
+      "kind": "revert",
+      "test": "layer::bug_pbt_g9::g83_prop_whiteouts_stay_inside_the_layer",
+      "edits": [
+        {
+          "file": "src/image.rs",
+          "old": "if matches!(name, \"\" | \".\" | \"..\") {",
+          "new": "if name.contains('\\0') {"
+        }
+      ]
+    },
+    {
+      "name": "g84_directory_itself",
+      "kind": "analog",
+      "test": "layer::bug_pbt_g9::g84_prop_whiteouts_hide_one_name_of_their_directory",
+      "edits": [
+        {
+          "file": "src/image.rs",
+          "old": "if matches!(name, \"\" | \".\" | \"..\") {",
+          "new": "if name == \"..\" {"
+        }
+      ]
+    }
+  ]
+}

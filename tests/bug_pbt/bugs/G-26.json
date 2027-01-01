@@ -1,0 +1,42 @@
+{
+  "id": "G-26",
+  "commits": [
+    "577846c"
+  ],
+  "source": "found by this property at 8b6fa9f; moby libnetwork/internal/resolvconf TransformForLegacyNw",
+  "title": "IPv6 nameservers whose address contains ::1 were dropped from resolv.conf, and unreachable IPv6 servers were kept",
+  "contract": "A container gets each non-loopback nameserver of the host, IPv6 ones only on a network with IPv6, and public servers when none is left",
+  "status": "pbt",
+  "tests": [
+    "network::bug_pbt_g9::g26_prop_only_unreachable_host_nameservers_are_dropped"
+  ],
+  "examples": [
+    "network::bug_pbt_g9::g26_example_cloudflare_ipv6_resolver_is_kept"
+  ],
+  "mutants": [
+    {
+      "name": "g26_substring_match",
+      "kind": "revert",
+      "test": "network::bug_pbt_g9::g26_prop_only_unreachable_host_nameservers_are_dropped",
+      "edits": [
+        {
+          "file": "src/network.rs",
+          "old": "if usable_nameserver(server, ipv6) {",
+          "new": "if !server.contains(\" 127.\") && !server.contains(\"::1\") {"
+        }
+      ]
+    },
+    {
+      "name": "g26_ipv6_always_kept",
+      "kind": "analog",
+      "test": "network::bug_pbt_g9::g26_prop_only_unreachable_host_nameservers_are_dropped",
+      "edits": [
+        {
+          "file": "src/network.rs",
+          "old": "(ip.is_ipv4() || ipv6))",
+          "new": "(ip.is_ipv4() || ipv6 || ip.is_ipv6()))"
+        }
+      ]
+    }
+  ]
+}

@@ -649,3 +649,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "bug_pbt/h2_g9.rs"]
+pub(crate) mod bug_pbt_g9;

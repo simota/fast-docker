@@ -74,9 +74,10 @@ fn deliver(received: mpsc::Receiver<Vec<u8>>, mut local: UnixStream, vsock: &Mut
             let _ = local.shutdown(Shutdown::Write);
             return;
         }
-        if local.write_all(&data).and_then(|()| send(vsock, CONSUMED, data.len(), &[])).is_err() {
+        if local.write_all(&data).is_err() {
             break;
         }
+        let _ = send(vsock, CONSUMED, data.len(), &[]);
     }
     let _ = local.shutdown(Shutdown::Both);
     let _ = vsock.lock().unwrap().shutdown(Shutdown::Both);
@@ -194,3 +195,7 @@ mod tests {
         assert!(matches!(error.kind(), io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset | io::ErrorKind::NotConnected), "{error}");
     }
 }
+
+#[cfg(test)]
+#[path = "bug_pbt/vmflow_g9.rs"]
+mod bug_pbt_g9;
