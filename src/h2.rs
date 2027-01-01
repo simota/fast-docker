@@ -126,8 +126,9 @@ fn percent_decode(s: &str) -> String {
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'%' && i + 2 < b.len() {
-            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
-                out.push(v);
+            let digit = |c: u8| (c as char).to_digit(16);
+            if let (Some(high), Some(low)) = (digit(b[i + 1]), digit(b[i + 2])) {
+                out.push((high << 4 | low) as u8);
                 i += 3;
                 continue;
             }
@@ -207,8 +208,9 @@ impl Conn {
                     if self.closed.load(Ordering::SeqCst) {
                         bail!("http2: connection closed");
                     }
-                    let initial = win.initial;
-                    let sw = *win.streams.entry(id).or_insert(initial);
+                    let Some(&sw) = win.streams.get(&id) else {
+                        bail!("http2: stream {} is closed", id);
+                    };
                     let avail = win.conn.min(sw).min(self.max_frame.load(Ordering::SeqCst) as i64).min((data.len() - sent) as i64);
                     if avail > 0 {
                         win.conn -= avail;
@@ -330,7 +332,8 @@ impl Conn {
                 RST_STREAM => {
                     let code = if p.len() >= 4 { u32::from_be_bytes([p[0], p[1], p[2], p[3]]) } else { 0 };
                     self.deliver(id, Event::Reset(code));
-                    self.streams.lock().unwrap().remove(&id);
+                    self.forget(id);
+                    self.cv.notify_all();
                 }
                 SETTINGS if flags & ACK == 0 => {
                     for s in p.chunks(6) {
@@ -653,3 +656,7 @@ mod tests {
 #[cfg(test)]
 #[path = "bug_pbt/h2_g9.rs"]
 pub(crate) mod bug_pbt_g9;
+
+#[cfg(test)]
+#[path = "bug_pbt/h2_wire.rs"]
+mod bug_pbt_wire;
