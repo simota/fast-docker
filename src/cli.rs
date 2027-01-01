@@ -1172,13 +1172,22 @@ pub fn client_err(msg: impl Into<String>) -> anyhow::Error {
     anyhow::Error::new(ClientError(msg.into()))
 }
 
-fn read_kv_file(path: &str) -> Result<Vec<String>> {
-    let s = std::fs::read_to_string(path).with_context(|| format!("open {}", path))?;
-    Ok(s.lines()
-        .map(|l| l.trim())
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .map(String::from)
-        .collect())
+/// docker/cli pkg/kvfile: trailing whitespace belongs to the value, and a name
+/// without a value is looked up or left out.
+fn read_kv_file(path: &str, lookup: impl Fn(&str) -> Option<String>) -> Result<Vec<String>> {
+    let text = std::fs::read_to_string(path).with_context(|| format!("open {}", path))?;
+    let mut out = Vec::new();
+    for line in text.strip_prefix('\u{feff}').unwrap_or(&text).lines().map(str::trim_start).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        let (key, value) = line.split_once('=').map_or((line, None), |(k, v)| (k, Some(v)));
+        if key.is_empty() {
+            bail!("invalid env file ({}): no variable name on line '{}'", path, line);
+        }
+        if key.contains([' ', '\t']) {
+            bail!("invalid env file ({}): variable '{}' contains whitespaces", path, key);
+        }
+        out.extend(value.map(String::from).or_else(|| lookup(key)).map(|v| format!("{}={}", key, v)));
+    }
+    Ok(out)
 }
 
 fn parse_labels(list: &[String]) -> BTreeMap<String, String> {
@@ -1199,7 +1208,7 @@ pub fn create_opts(a: &CreateArgs) -> Result<CreateOpts> {
     o.entrypoint = a.entrypoint.as_ref().map(|e| if e.is_empty() { vec![] } else { vec![e.clone()] });
     let mut env = Vec::new();
     for f in &a.env_file {
-        env.extend(read_kv_file(f)?);
+        env.extend(read_kv_file(f, crate::vmguest::client_var)?);
     }
     env.extend(a.env.iter().cloned());
     o.env = env;
@@ -1293,7 +1302,7 @@ pub fn create_opts(a: &CreateArgs) -> Result<CreateOpts> {
     s.links = a.link.clone();
     let mut labels = Vec::new();
     for f in &a.label_file {
-        labels.extend(read_kv_file(f)?);
+        labels.extend(read_kv_file(f, |_| None)?);
     }
     labels.extend(a.label.iter().cloned());
     s.labels = parse_labels(&labels);

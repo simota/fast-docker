@@ -302,7 +302,7 @@ fn stop(names: &[String], verb: &str, time: Option<i64>, signal: Option<String>)
 pub fn client_env(env: &[String], files: &[String]) -> Result<Vec<String>> {
     let mut out = Vec::new();
     for f in files {
-        out.extend(read_kv_file(f)?);
+        out.extend(read_kv_file(f, crate::vmguest::client_var)?);
     }
     out.extend(env.iter().cloned());
     Ok(out.into_iter().map(|e| if e.contains('=') { e } else { crate::vmguest::client_var(&e).map(|v| format!("{e}={v}")).unwrap_or(e) }).collect())
