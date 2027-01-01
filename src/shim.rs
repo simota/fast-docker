@@ -806,3 +806,7 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 }
+
+#[cfg(test)]
+#[path = "bug_pbt/shim_g9.rs"]
+mod bug_pbt_g9;

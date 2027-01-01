@@ -1333,3 +1333,100 @@ fn f58_example_created_kept_after_hit() {
         assert_eq!(cache_records()[0]["CreatedAt"], before);
     });
 }
+
+// ---------------------------------------------------------------- G-66
+
+/// G-66: a copied directory lands in a destination no layer has yet, however the
+/// destination spells it (`./`, `.`, `/.`, dots inside), from the context and from
+/// another stage, with an archive unpacked beside it or not.
+#[test]
+fn g66_prop_copy_into_a_new_directory_ignores_dots() {
+    store_case("build::bug_pbt_g6a::g66_prop_copy_into_a_new_directory_ignores_dots", || {
+        let dest = || (prop::collection::vec(prop::sample::select(vec!["a", "b", "."]), 0..4), prop::sample::select(vec!["/", "/."]), any::<bool>());
+        run_prop(24, (tree(), dest(), any::<bool>(), any::<bool>(), prop::sample::select(vec!["COPY", "ADD"]), any::<bool>()), |(t, (segments, end, absolute), staged, file, instruction, packed)| {
+            let packed = packed && instruction == "ADD";
+            let t = Tree { files: t.files, ignore: vec![] };
+            let ctx = tmpdir("ctx");
+            t.write(&ctx);
+            fs::write(ctx.join("single"), "one").unwrap();
+            if packed {
+                let mut b = tar::Builder::new(fs::File::create(ctx.join("packed.tar")).unwrap());
+                let mut h = tar::Header::new_gnu();
+                h.set_size(6);
+                h.set_mode(0o644);
+                h.set_uid(0);
+                h.set_gid(0);
+                h.set_mtime(0);
+                b.append_data(&mut h, "packed", &b"packed"[..]).unwrap();
+                b.into_inner().unwrap();
+            }
+            let below = segments.join("/");
+            let destination = match (absolute, below.is_empty()) {
+                (true, _) => format!("/new/{}{}", below, end),
+                (false, true) => format!(".{}", end),
+                (false, false) => format!("{}{}", below, end),
+            };
+            let source = match (file, packed) {
+                (true, false) => "single",
+                (false, false) => "./",
+                (true, true) => "packed.tar single",
+                (false, true) => "packed.tar ./",
+            };
+            let (stage, from) = if staged && instruction == "COPY" { ("FROM scratch AS src\nCOPY . /in/\n", "--from=src /in/") } else { ("", "") };
+            let source = if from.is_empty() { format!(" {}", source) } else { format!(" {}{}", from, if file { "single" } else { "" }) };
+            let dockerfile = format!("{}FROM scratch\nWORKDIR /new\n{}{} {}\n", stage, instruction, source, destination);
+            let id = build_df(&ctx, &dockerfile, |_| {}).map_err(|e| TestCaseError::fail(format!("{}: {:#}", dockerfile, e)))?;
+            let mut got = under(&image_tree(&id), &clean(&format!("new/{}", below)));
+            let mut want = BTreeMap::from([("single".to_string(), Entry::File("one".into()))]);
+            if !file {
+                want.extend(t.entries());
+            }
+            if packed {
+                want.insert("packed".into(), Entry::File("packed".into()));
+            }
+            got.remove("packed.tar");
+            let _ = fs::remove_dir_all(&ctx);
+            prop_assert_eq!(got, want, "{}", dockerfile);
+            Ok(())
+        });
+    });
+}
+
+// ---------------------------------------------------------------- G-53
+
+/// G-53: `ADD <url>` stores a download of any size whole without holding it in
+/// memory.
+#[test]
+fn g53_prop_downloads_are_whole_and_not_held_in_memory() {
+    store_case("build::bug_pbt_g6a::g53_prop_downloads_are_whole_and_not_held_in_memory", || {
+        run_prop(3, (prop_oneof![1 => 0u64..200_000, 3 => (64u64 << 20)..(72 << 20)], any::<u8>()), |(len, seed)| {
+            use std::io::BufRead;
+            let dir = tmpdir("add");
+            let object = dir.join("object");
+            let want = crate::util::bug_pbt_g9::sparse_file(&object, len, seed);
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/object", listener.local_addr().unwrap());
+            std::thread::spawn(move || {
+                for s in listener.incoming() {
+                    let mut s = s.unwrap();
+                    let mut r = std::io::BufReader::new(s.try_clone().unwrap());
+                    let mut line = String::new();
+                    while r.read_line(&mut line).unwrap() > 2 {
+                        line.clear();
+                    }
+                    write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", len).unwrap();
+                    let _ = std::io::copy(&mut fs::File::open(&object).unwrap(), &mut s);
+                }
+            });
+            let ctx = tmpdir("ctx");
+            let mut built = None;
+            let grown = crate::util::bug_pbt_g9::peak_growth(|| built = Some(build_df(&ctx, &format!("FROM scratch\nADD {} /object\n", url), |_| {})));
+            let id = built.unwrap().map_err(|e| TestCaseError::fail(format!("{:#}", e)))?;
+            let flat = tmpdir("flat").join("root");
+            flatten_image(&id, &flat).unwrap();
+            prop_assert_eq!(crate::util::bug_pbt_g9::digest(&mut fs::File::open(flat.join("object")).unwrap()), want);
+            prop_assert!(grown < 48 << 20, "{} bytes held for a download of {}", grown, len);
+            Ok(())
+        });
+    });
+}

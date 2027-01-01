@@ -322,3 +322,7 @@ mod tests {
         validate(&json!({"name": "p", "x-a": 1, "services": {"a": {"image": "x", "ports": [80, "81:81", {"target": 82}], "environment": {"A": 5, "B": null}, "develop": {"watch": [{"path": "./s", "action": "sync", "target": "/s", "initial_sync": true, "include": ["*.go"]}]}}}})).unwrap();
     }
 }
+
+#[cfg(test)]
+#[path = "bug_pbt/compose_schema_g9.rs"]
+mod bug_pbt_g9;

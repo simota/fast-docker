@@ -435,6 +435,18 @@ fn f25_prop_volume_prune_is_all_or_nothing() {
     });
 }
 
+/// G-13: the same with the fault where the loss needs it: the in-use index
+/// bucket of any one of several unused volumes, which only the check of that
+/// volume reads.
+#[test]
+fn g13_prop_damaged_bucket_of_one_candidate_keeps_the_others() {
+    in_child("ops::bug_pbt_g8::g13_prop_damaged_bucket_of_one_candidate_keeps_the_others", || {
+        proptest!(proptest_config(48), |(spec in store_spec().prop_filter("two volumes", |s| s.volumes.len() > 1), bucket in 0usize..8)| {
+            f25_case(spec, Fault::VolumeBucket(bucket), VolOp::Prune(true), true)?;
+        });
+    });
+}
+
 /// F-25: the reproduction: a volume used by a container whose state cannot
 /// be read is neither removed nor pruned.
 #[test]

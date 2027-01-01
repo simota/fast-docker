@@ -195,3 +195,7 @@ mod tests {
         assert!(matches!(error.kind(), io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset | io::ErrorKind::NotConnected), "{error}");
     }
 }
+
+#[cfg(test)]
+#[path = "bug_pbt/vmflow_g9.rs"]
+mod bug_pbt_g9;

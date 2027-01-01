@@ -356,3 +356,7 @@ mod tests {
 #[cfg(test)]
 #[path = "bug_pbt/format_g3.rs"]
 mod bug_pbt_g3;
+
+#[cfg(test)]
+#[path = "bug_pbt/format_g9.rs"]
+mod bug_pbt_g9;

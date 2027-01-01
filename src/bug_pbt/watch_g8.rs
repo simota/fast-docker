@@ -431,6 +431,32 @@ proptest! {
     }
 }
 
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 8, failure_persistence: None, ..ProptestConfig::default() })]
+
+    /// G-03: a directory moved away reports no event for the files in it, so
+    /// those missing from the directory created in its place are removed from
+    /// the container only if the watcher knew them.
+    #[test]
+    fn g03_prop_directory_replaced_in_one_batch_leaves_no_stale_files(
+        spec in rule_spec(),
+        dir in 1..DIRS.len(),
+        before in proptest::collection::vec(0..NAMES.len(), 1..4),
+        rest in tree(),
+        after in proptest::collection::vec(0..NAMES.len(), 1..3),
+    ) {
+        let mut t: Vec<(usize, usize)> = before.iter().map(|n| (dir, *n)).collect();
+        t.extend(rest);
+        let (mut s, mut w) = session(spec, &t, &[]);
+        let ops: Vec<Op> = std::iter::once(Op::MoveDirAway(dir)).chain(after.iter().map(|n| Op::Write(dir, *n))).collect();
+        s.apply(&ops, true);
+        let rule = std::mem::take(&mut s.rule);
+        let got = sync_batch(&mut w, &rule, &s.d.0.join("root"));
+        s.rule = rule;
+        prop_assert_eq!(files(&s.app()), s.expected(), "after {:?} (batch {:?}) with {:?}", ops, got, s.spec);
+    }
+}
+
 /// F-65: the reproduction: `rm -rf src` and, later, `mkdir src` with a new file.
 #[test]
 fn f65_example_recreated_root_is_synced() {
@@ -509,5 +535,29 @@ fn f66_example_dir_recreated_after_move_away_is_watched() {
         let got = sync_batch(&mut w, &rule, &s.d.0.join("root"));
         s.rule = rule;
         assert_eq!(files(&s.app()), s.expected(), "after {:?} (batch {:?})", ops, got);
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 64, failure_persistence: None, ..ProptestConfig::default() })]
+
+    /// G-53: comparing in chunks gives the answer of comparing the whole files, for
+    /// one byte changed, missing or added anywhere.
+    #[test]
+    fn g53_prop_chunked_comparison_equals_whole_comparison(chunks in 0usize..3, extra in prop_oneof![Just(0usize), 1usize..4, COMPARE_CHUNK - 2..COMPARE_CHUNK], at in any::<prop::sample::Index>(), change in 0u8..4) {
+        let d = Tmp::new("compare");
+        let data: Vec<u8> = (0..chunks * COMPARE_CHUNK + extra).map(|i| (i % 253) as u8).collect();
+        let mut other = data.clone();
+        match change {
+            1 if !other.is_empty() => { let i = at.index(other.len()); other[i] ^= 1; }
+            2 if !other.is_empty() => { let i = at.index(other.len()); other.truncate(i); }
+            3 => other.push(0),
+            _ => {}
+        }
+        let (a, b) = (d.0.join("a"), d.0.join("b"));
+        fs::write(&a, &data).unwrap();
+        fs::write(&b, &other).unwrap();
+        prop_assert_eq!(same_content(&a, &b).unwrap(), data == other);
+        prop_assert_eq!(same_content(&b, &a).unwrap(), data == other);
     }
 }

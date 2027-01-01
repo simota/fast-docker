@@ -788,3 +788,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "bug_pbt/vmguest_g9.rs"]
+mod bug_pbt_g9;

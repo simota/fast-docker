@@ -776,3 +776,7 @@ mod tests {
         assert!(each(vec![(); 0], &[] as &[u64], |j| *j, |_, j| *j).unwrap().is_empty());
     }
 }
+
+#[cfg(test)]
+#[path = "bug_pbt/layer_g9.rs"]
+mod bug_pbt_g9;

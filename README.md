@@ -137,7 +137,7 @@ Containers
 
 Networking
 
-- `src/dns_forward.rs` — DNS forwarding over UDP and TCP, shared by the embedded DNS and the macOS VM host
+- `src/dns_forward.rs` — DNS forwarding over UDP and TCP and the Mac's nameservers, shared by the embedded DNS and the macOS VM host
 - `src/network.rs`, `src/netlink.rs`, `src/dns.rs` — bridge networks (IPv4/IPv6, multi-network, connect/disconnect), IPAM, port publishing, embedded DNS at 127.0.0.11
 
 Images and builds
@@ -169,6 +169,7 @@ Swarm
 macOS
 
 - `src/machine.rs` — macOS: Virtualization.framework VM host, command and API forwarding over vsock, connections to other engines, port forwarding
+- `src/machine_args.rs` — macOS: the `machine` command line, parsed before anything acts on the VM
 - `src/menubar.rs` — macOS menu bar icon: VM state and running container count, drawn by a child of the VM host process
 - `src/polled.rs` — stream reads that wait with `poll`: on macOS a blocked `recv` can miss the end of a half-closed Unix stream
 - `src/vmflow.rs` — flow control on every vsock connection, so a client that stops reading cannot stall the VM

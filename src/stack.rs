@@ -704,3 +704,7 @@ pub fn cmd_stack(c: StackCmd) -> Result<i32> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "bug_pbt/stack_g9.rs"]
+mod bug_pbt_g9;

@@ -1083,3 +1083,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "bug_pbt/context_g9.rs"]
+mod bug_pbt_g9;

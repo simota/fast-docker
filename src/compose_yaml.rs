@@ -1095,3 +1095,7 @@ mod tests {
         assert_eq!(got, "a:\n  e: \"yes\"\n  empty: {}\n  h: \"\"\n  i: '*star'\n  j: '- dash'\n  k: 'a: b'\n  l: 'x #y'\n  list:\n    - x\n    - k: 1\n      l:\n        - true\n  m: ' lead'\n  \"n\": 'trail '\n  none: []\n  o: |\n    multi\n    line\n  p: |-\n    multi\n    line\n  q: \"12:30\"\n  r: \"1e3\"\n  t: \"2001-12-14\"\n  u: µs ok\n  \"y\": it's\n  z: \"tab\\there\"\n");
     }
 }
+
+#[cfg(test)]
+#[path = "bug_pbt/compose_yaml_g9.rs"]
+mod bug_pbt_g9;

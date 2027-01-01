@@ -2124,3 +2124,7 @@ mod tests {
         assert_eq!(parse_port_config("9000").unwrap(), vec![json!({"mode": "ingress", "target": 9000, "protocol": "tcp"})]);
     }
 }
+
+#[cfg(test)]
+#[path = "bug_pbt/compose_load_g9.rs"]
+mod bug_pbt_g9;

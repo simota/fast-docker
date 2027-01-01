@@ -1,10 +1,11 @@
 use crate::context::{self, Address, Client, Endpoint, Remote};
-use crate::dns_forward::{forward_tcp, forward_udp};
+use crate::dns_forward::{forward_tcp, forward_udp, host_nameservers};
+use crate::machine_args::{parse_machine, start_flags, MachineCommand};
 use crate::menubar::{self, MenuBar, Status};
 use crate::polled::PolledStream;
 use crate::tty::{is_tty, RawMode};
 use crate::vmflow;
-use crate::vmmemory::{self, Allowance};
+use crate::vmmemory::{Allowance, Guest};
 use crate::vmproto::{self, ExecRequest, Frame, Tunnel};
 use anyhow::{anyhow, bail, Context, Result};
 use block2::RcBlock;
@@ -18,7 +19,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::hash::{DefaultHasher, Hasher};
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::os::unix::io::{AsRawFd, FromRawFd, IntoRawFd, RawFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::CommandExt;
@@ -28,10 +29,10 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
-const DEFAULT_MEMORY_MIB: u64 = 2048;
 const DATA_DISK_BYTES: u64 = 100 << 30;
 const START_TIMEOUT: Duration = Duration::from_secs(60);
 const POWEROFF_TIMEOUT: Duration = Duration::from_secs(30);
+const MEMORY_SAMPLE_INTERVAL: Duration = Duration::from_millis(250);
 const IDLE_BEFORE_RESTART: Duration = Duration::from_secs(60);
 
 struct Paths {
@@ -119,77 +120,6 @@ fn finish(result: Result<i32>) -> i32 {
     }
 }
 
-const MACHINE_USAGE: &str = "Manage the Linux VM on macOS
-
-Usage: fast-docker machine COMMAND
-
-Commands:
-  status    Check if the machine is running
-  start     Start the VM [--cpus N] [--memory MiB]
-  stop      Shut down and keep the data disk
-  rm        Delete the machine and its data disk
-
-Run 'fast-docker machine COMMAND --help' for details.";
-
-enum MachineCommand {
-    Help(&'static str),
-    Start { cpus: usize, memory: u64 },
-    Stop,
-    Status,
-    Remove { force: bool },
-}
-
-fn parse_machine(args: &[String]) -> Result<MachineCommand> {
-    use MachineCommand::*;
-    let Some((command, flags)) = args.split_first() else {
-        return Ok(Help(MACHINE_USAGE));
-    };
-    let usage = match command.as_str() {
-        "-h" | "--help" => return Ok(Help(MACHINE_USAGE)),
-        "start" => "Start the Linux VM on macOS
-
-Usage: fast-docker machine start [OPTIONS]
-
-Options:
-  --cpus N      CPU count (default: up to 4)
-  --memory MiB  Memory in MiB (default: 2048)
-
-Stop the machine before changing these settings.
-Example:
-  fast-docker machine start --cpus 2 --memory 4096",
-        "stop" => "Shut down the VM and keep its data disk
-
-Usage: fast-docker machine stop",
-        "status" => "Print running or stopped without starting the VM
-
-Usage: fast-docker machine status",
-        "rm" => "Delete the stopped VM and its data disk
-All VM images, containers and volumes will be lost.
-
-Usage: fast-docker machine rm [OPTIONS]
-
-Options:
-  -f, --force  Skip the confirmation prompt",
-        _ => bail!("Unknown machine command.\n\n{MACHINE_USAGE}"),
-    };
-    if flags.iter().any(|arg| matches!(arg.as_str(), "-h" | "--help")) {
-        return Ok(Help(usage));
-    }
-    match command.as_str() {
-        "start" => {
-            let (cpus, memory) = start_flags(flags)
-                .map_err(|e| anyhow!("{e}\n\nRun 'fast-docker machine start --help' for examples."))?;
-            Ok(Start { cpus, memory })
-        }
-        "stop" if flags.is_empty() => Ok(Stop),
-        "status" if flags.is_empty() => Ok(Status),
-        "rm" if flags.iter().all(|arg| matches!(arg.as_str(), "-f" | "--force")) => {
-            Ok(Remove { force: !flags.is_empty() })
-        }
-        _ => bail!("Unexpected argument.\n\n{usage}"),
-    }
-}
-
 fn machine_cmd(args: &[String]) -> Result<i32> {
     use MachineCommand::*;
     match parse_machine(args)? {
@@ -251,31 +181,6 @@ fn machine_cmd(args: &[String]) -> Result<i32> {
             Ok(0)
         }
     }
-}
-
-fn start_flags(args: &[String]) -> Result<(usize, u64)> {
-    let ncpu = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2);
-    let (mut cpus, mut memory) = (ncpu.min(4), DEFAULT_MEMORY_MIB);
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        let (flag, inline) = match a.split_once('=') {
-            Some((f, v)) => (f, Some(v.to_string())),
-            None => (a.as_str(), None),
-        };
-        let mut value = || inline.clone().or_else(|| it.next().cloned()).ok_or_else(|| anyhow!("flag needs an argument: {}", flag));
-        match flag {
-            "--cpus" => {
-                cpus = value()?.parse().ok().filter(|&n| n > 0)
-                    .context("--cpus needs a positive integer, e.g. --cpus 2")?;
-            }
-            "--memory" => {
-                memory = value()?.parse().ok().filter(|&n| n > 0 && n <= u64::MAX >> 20)
-                    .context("--memory needs a positive MiB count, e.g. --memory 2048")?;
-            }
-            _ => bail!("unknown flag: {}", flag),
-        }
-    }
-    Ok((cpus, memory))
 }
 
 fn running(paths: &Paths) -> bool {
@@ -596,22 +501,6 @@ fn ns_err(e: &objc2_foundation::NSError) -> anyhow::Error {
     anyhow!("{}", e.localizedDescription())
 }
 
-fn host_nameservers(resolv_conf: &str) -> Vec<SocketAddr> {
-    let mut servers = Vec::new();
-    for ns in resolv_conf.lines().filter_map(|l| l.strip_prefix("nameserver")).map(str::trim) {
-        for server in (ns, 53).to_socket_addrs().into_iter().flatten() {
-            let server = match server.ip().to_canonical() {
-                ip if ip.is_ipv4() => SocketAddr::new(ip, 53),
-                _ => server,
-            };
-            if !servers.contains(&server) {
-                servers.push(server);
-            }
-        }
-    }
-    servers
-}
-
 fn answer_dns(mut guest: PolledStream) -> Result<()> {
     let mut transport = [0u8; 1];
     guest.read_exact(&mut transport)?;
@@ -771,12 +660,12 @@ impl Host {
     }
 
     fn follow_guest_memory(&self) -> Result<()> {
-        let mut guest = vmmemory::Guest::new(self.connect(vmproto::MEMORY_PORT)?)?;
+        let mut guest = Guest::new(self.connect(vmproto::MEMORY_PORT)?)?;
         loop {
             if let Some(target) = guest.next_target(&self.allowance)? {
                 self.set_memory_target(target);
             }
-            std::thread::sleep(vmmemory::SAMPLE_INTERVAL);
+            std::thread::sleep(MEMORY_SAMPLE_INTERVAL);
         }
     }
 
@@ -1129,43 +1018,7 @@ mod tests {
     }
 
     #[test]
-    fn host_nameservers_include_loopback_resolvers_once() {
-        let conf = "# generated\nnameserver 127.0.2.2\nnameserver ::ffff:7f00:202\nnameserver 1.1.1.1\nnameserver 2606:4700:4700::1111\nnameserver bad host\nsearch lan\n";
-        assert_eq!(host_nameservers(conf), ["127.0.2.2:53", "1.1.1.1:53", "[2606:4700:4700::1111]:53"].map(|s| s.parse().unwrap()));
-    }
-
-    #[test]
     fn config_directories_lose_links_even_before_they_exist() {
         assert_eq!(without_links(Path::new("/tmp/fast-docker-none/config")), Path::new("/private/tmp/fast-docker-none/config"));
-    }
-
-    #[test]
-    fn start_flags_parse_both_forms() {
-        assert_eq!(start_flags(&["--cpus".into(), "3".into(), "--memory=4096".into()]).unwrap(), (3, 4096));
-        assert!(start_flags(&["--bogus".into()]).is_err());
-    }
-
-    #[test]
-    fn machine_help_precedes_actions() {
-        for command in ["start", "stop", "status", "rm"] {
-            for flag in ["--help", "-h"] {
-                let parsed = parse_machine(&[command.into(), flag.into()]).unwrap();
-                assert!(matches!(parsed, MachineCommand::Help(usage) if usage.contains(&format!("machine {command}"))));
-            }
-        }
-        for flags in [["-f", "--help"], ["-h", "--force"]] {
-            let parsed = parse_machine(&["rm".into(), flags[0].into(), flags[1].into()]).unwrap();
-            assert!(matches!(parsed, MachineCommand::Help(_)));
-        }
-    }
-
-    #[test]
-    fn machine_rejects_invalid_arguments_before_dispatch() {
-        for args in ["stop extra", "status -f", "rm --force other", "start --cpus=0",
-                     "start --memory", "start --memory 2G", "start --memory=17592186044416"] {
-            assert!(parse_machine(&args.split_whitespace().map(String::from).collect::<Vec<_>>()).is_err(), "{args}");
-        }
-        assert!(matches!(parse_machine(&["rm".into()]), Ok(MachineCommand::Remove { force: false })));
-        assert!(matches!(parse_machine(&["rm".into(), "--force".into()]), Ok(MachineCommand::Remove { force: true })));
     }
 }

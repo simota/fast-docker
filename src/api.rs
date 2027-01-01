@@ -2743,3 +2743,7 @@ mod commit_query_tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "bug_pbt/api_g9.rs"]
+mod bug_pbt_g9;

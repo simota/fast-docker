@@ -1397,3 +1397,7 @@ pub(crate) mod bug_pbt_g8;
 #[cfg(test)]
 #[path = "bug_pbt/ops_g4b.rs"]
 mod bug_pbt_g4b;
+
+#[cfg(test)]
+#[path = "bug_pbt/ops_g9.rs"]
+mod bug_pbt_g9;

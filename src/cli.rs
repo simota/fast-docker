@@ -3264,3 +3264,7 @@ mod bug_pbt_g2;
 #[cfg(test)]
 #[path = "bug_pbt/cli_g8.rs"]
 mod bug_pbt_g8;
+
+#[cfg(test)]
+#[path = "bug_pbt/cli_g9.rs"]
+mod bug_pbt_g9;

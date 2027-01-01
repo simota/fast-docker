@@ -379,3 +379,7 @@ mod freeze_tests {
         fs::remove_dir_all(d).unwrap();
     }
 }
+
+#[cfg(test)]
+#[path = "bug_pbt/cgroup_g9.rs"]
+mod bug_pbt_g9;

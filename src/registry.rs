@@ -459,3 +459,7 @@ mod tests {
 #[cfg(test)]
 #[path = "bug_pbt/registry_g6b.rs"]
 mod bug_pbt_g6b;
+
+#[cfg(test)]
+#[path = "bug_pbt/registry_g9.rs"]
+mod bug_pbt_g9;
