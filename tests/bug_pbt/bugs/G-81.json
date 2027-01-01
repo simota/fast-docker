@@ -1,0 +1,28 @@
+{
+  "id": "G-81",
+  "commits": [
+    "85c37a6"
+  ],
+  "source": "found by this property at 8b6fa9f",
+  "title": "the end of a stream to or from the VM was lost when the peer had already closed",
+  "contract": "Everything sent before an end arrives, however slowly it is read and whoever closes first",
+  "status": "pbt",
+  "tests": [
+    "vmflow::bug_pbt_g9::g64_prop_both_directions_arrive_whole"
+  ],
+  "note": "Shown over Unix sockets; the same code carries the vsock connections of the macOS machine, where it was not run.",
+  "mutants": [
+    {
+      "name": "g81_stops_when_credit_is_refused",
+      "kind": "revert",
+      "test": "vmflow::bug_pbt_g9::g64_prop_both_directions_arrive_whole",
+      "edits": [
+        {
+          "file": "src/vmflow.rs",
+          "old": "        if local.write_all(&data).is_err() {\n            break;\n        }\n        let _ = send(vsock, CONSUMED, data.len(), &[]);\n",
+          "new": "        if local.write_all(&data).and_then(|()| send(vsock, CONSUMED, data.len(), &[])).is_err() {\n            break;\n        }\n"
+        }
+      ]
+    }
+  ]
+}

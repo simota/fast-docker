@@ -1,0 +1,39 @@
+{
+  "id": "G-60",
+  "commits": [
+    "078ea09"
+  ],
+  "source": "git show 078ea09",
+  "title": "--add-host was ignored with --network host",
+  "contract": "A host network container has the entries of the host and one line per extra host",
+  "status": "pbt",
+  "tests": [
+    "network::bug_pbt_g9::g60_prop_host_network_adds_every_extra_host"
+  ],
+  "mutants": [
+    {
+      "name": "g60_extra_hosts_dropped",
+      "kind": "revert",
+      "test": "network::bug_pbt_g9::g60_prop_host_network_adds_every_extra_host",
+      "edits": [
+        {
+          "file": "src/network.rs",
+          "old": "Ok(format!(\"{hosts}{separator}{}\", extra_host_lines(extra_hosts, &gateway)))",
+          "new": "{ let _ = extra_host_lines(extra_hosts, &gateway); Ok(format!(\"{hosts}{separator}\")) }"
+        }
+      ]
+    },
+    {
+      "name": "g60_joined_to_the_last_line",
+      "kind": "analog",
+      "test": "network::bug_pbt_g9::g60_prop_host_network_adds_every_extra_host",
+      "edits": [
+        {
+          "file": "src/network.rs",
+          "old": "if hosts.is_empty() || hosts.ends_with('\\n') { \"\" } else { \"\\n\" }",
+          "new": "if hosts.is_empty() || hosts.ends_with('\\n') { \"\" } else { \" \" }"
+        }
+      ]
+    }
+  ]
+}

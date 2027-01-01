@@ -1,0 +1,27 @@
+{
+  "id": "G-47",
+  "commits": [
+    "55fc285"
+  ],
+  "source": "git show 55fc285; moby containerExtractToDir",
+  "title": "PUT archive ignored copyUIDGID",
+  "contract": "With copyUIDGID each entry belongs to the container user, otherwise to the owner in the archive",
+  "status": "pbt",
+  "tests": [
+    "api::bug_pbt_g9::g47_prop_extracted_entries_belong_to_the_requested_owner"
+  ],
+  "mutants": [
+    {
+      "name": "g47_flag_ignored",
+      "kind": "revert",
+      "test": "api::bug_pbt_g9::g47_prop_extracted_entries_belong_to_the_requested_owner",
+      "edits": [
+        {
+          "file": "src/api.rs",
+          "old": "let owner = if copy_uid_gid && !c.spec.user.is_empty() {",
+          "new": "let owner = if copy_uid_gid && c.spec.user == \"\\0\" {"
+        }
+      ]
+    }
+  ]
+}

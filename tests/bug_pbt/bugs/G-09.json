@@ -1,0 +1,27 @@
+{
+  "id": "G-09",
+  "commits": [
+    "6bcc655"
+  ],
+  "source": "git show 6bcc655; moby acceptedPruneFilters",
+  "title": "volume prune accepted the until filter and ignored it",
+  "contract": "Volume prune accepts label, label! and all only; until is a client error",
+  "status": "pbt",
+  "tests": [
+    "filters::bug_pbt::d07_prop_volume_prune_rejects_until"
+  ],
+  "mutants": [
+    {
+      "name": "g09_until_accepted",
+      "kind": "revert",
+      "test": "filters::bug_pbt::d07_prop_volume_prune_rejects_until",
+      "edits": [
+        {
+          "file": "src/filters.rs",
+          "old": ".copied().filter(|k| !(volumes && *k == \"until\")).collect();",
+          "new": ".copied().filter(|k| !(volumes && k.is_empty())).collect();"
+        }
+      ]
+    }
+  ]
+}

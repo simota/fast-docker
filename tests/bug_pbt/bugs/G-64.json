@@ -1,0 +1,44 @@
+{
+  "id": "G-64",
+  "commits": [
+    "078ea09"
+  ],
+  "source": "git show 078ea09",
+  "title": "a reader that stopped blocked every other connection to the VM",
+  "contract": "No more than one window of a connection is outstanding, and both directions arrive whole",
+  "status": "pbt",
+  "tests": [
+    "vmflow::bug_pbt_g9::g64_prop_no_more_than_a_window_is_outstanding",
+    "vmflow::bug_pbt_g9::g64_prop_both_directions_arrive_whole"
+  ],
+  "examples": [
+    "vmflow::tests::a_reader_that_stops_leaves_nothing_unread_on_the_vsock"
+  ],
+  "note": "Runs over Unix sockets; vsock itself is exercised by tests/e2e_macos.sh.",
+  "mutants": [
+    {
+      "name": "g64_no_credit",
+      "kind": "revert",
+      "test": "vmflow::bug_pbt_g9::g64_prop_no_more_than_a_window_is_outstanding",
+      "edits": [
+        {
+          "file": "src/vmflow.rs",
+          "old": "            *left -= n;\n",
+          "new": "            *left -= 0 * n;\n"
+        }
+      ]
+    },
+    {
+      "name": "g64_credit_lost",
+      "kind": "analog",
+      "test": "vmflow::bug_pbt_g9::g64_prop_no_more_than_a_window_is_outstanding",
+      "edits": [
+        {
+          "file": "src/vmflow.rs",
+          "old": "            *left += n;\n",
+          "new": "            *left += n / 2;\n"
+        }
+      ]
+    }
+  ]
+}

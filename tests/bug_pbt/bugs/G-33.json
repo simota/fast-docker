@@ -1,0 +1,28 @@
+{
+  "id": "G-33",
+  "commits": [
+    "540d27b"
+  ],
+  "source": "git show 540d27b",
+  "title": "commit ignored pause, so an image mixed files of different moments",
+  "contract": "The files of a committed image are those of one moment",
+  "status": "pbt",
+  "tests": [
+    "machine_g9::g33_prop_commit_sees_one_moment"
+  ],
+  "mutants": [
+    {
+      "name": "g33_pause_ignored",
+      "kind": "revert",
+      "system": true,
+      "test": "machine_g9::g33_prop_commit_sees_one_moment",
+      "edits": [
+        {
+          "file": "src/transfer.rs",
+          "old": "if pause && c.running() && !c.state.paused {",
+          "new": "if pause && !c.running() && !c.state.paused {"
+        }
+      ]
+    }
+  ]
+}

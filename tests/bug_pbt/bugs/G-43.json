@@ -1,0 +1,53 @@
+{
+  "id": "G-43",
+  "commits": [
+    "b7eee41",
+    "50e512a"
+  ],
+  "source": "git show b7eee41 50e512a; compose-spec.json",
+  "title": "compose files with values the specification forbids were loaded",
+  "contract": "Repeated items of unique lists, wrong types, values out of range and unknown fields are refused",
+  "status": "pbt",
+  "tests": [
+    "compose_schema::bug_pbt_g9::g43_prop_repeated_items_are_refused",
+    "compose_schema::bug_pbt_g9::g43_prop_wrong_types_ranges_and_names_are_refused"
+  ],
+  "mutants": [
+    {
+      "name": "g43_repeats_accepted",
+      "kind": "revert",
+      "test": "compose_schema::bug_pbt_g9::g43_prop_repeated_items_are_refused",
+      "edits": [
+        {
+          "file": "src/compose_schema.rs",
+          "old": "if schema[\"uniqueItems\"] == json!(true) {",
+          "new": "if schema[\"uniqueItems\"] == json!(1) {"
+        }
+      ]
+    },
+    {
+      "name": "g43_types_unchecked",
+      "kind": "revert",
+      "test": "compose_schema::bug_pbt_g9::g43_prop_wrong_types_ranges_and_names_are_refused",
+      "edits": [
+        {
+          "file": "src/compose_schema.rs",
+          "old": "if !type_allows(&types, node) {",
+          "new": "if !type_allows(&types, node) && path.is_empty() {"
+        }
+      ]
+    },
+    {
+      "name": "g43_unknown_fields_accepted",
+      "kind": "analog",
+      "test": "compose_schema::bug_pbt_g9::g43_prop_wrong_types_ranges_and_names_are_refused",
+      "edits": [
+        {
+          "file": "src/compose_schema.rs",
+          "old": "Value::Bool(false) => Self::add(",
+          "new": "Value::Bool(false) if path.is_empty() => Self::add("
+        }
+      ]
+    }
+  ]
+}

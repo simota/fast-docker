@@ -1,0 +1,27 @@
+{
+  "id": "G-20",
+  "commits": [
+    "88f7f97"
+  ],
+  "source": "git show 88f7f97",
+  "title": "a push without a tag ignored the local tags of a Docker Hub repository",
+  "contract": "A push without a tag pushes exactly the local tags of that repository, on any registry",
+  "status": "pbt",
+  "tests": [
+    "api::bug_pbt_g6b::c16_prop_push_targets_are_the_local_tags_of_the_repository"
+  ],
+  "mutants": [
+    {
+      "name": "g20_full_name_compared",
+      "kind": "revert",
+      "test": "api::bug_pbt_g6b::c16_prop_push_targets_are_the_local_tags_of_the_repository",
+      "edits": [
+        {
+          "file": "src/api.rs",
+          "old": "let repo = parsed.familiar_name();",
+          "new": "let repo = parsed.full_name();"
+        }
+      ]
+    }
+  ]
+}

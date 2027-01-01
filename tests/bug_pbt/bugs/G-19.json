@@ -1,0 +1,27 @@
+{
+  "id": "G-19",
+  "commits": [
+    "88f7f97"
+  ],
+  "source": "git show 88f7f97; RFC 9110 section 9.3.2",
+  "title": "HEAD requests answered outside the error branch got a body",
+  "contract": "No response to a HEAD request has a body, whichever branch answers",
+  "status": "pbt",
+  "tests": [
+    "api::bug_pbt::a04_prop_every_head_response_has_no_body_on_the_wire"
+  ],
+  "mutants": [
+    {
+      "name": "g19_body_always_written",
+      "kind": "revert",
+      "test": "api::bug_pbt::a04_prop_every_head_response_has_no_body_on_the_wire",
+      "edits": [
+        {
+          "file": "src/api.rs",
+          "old": "self.head = method == \"HEAD\";",
+          "new": "self.head = false;"
+        }
+      ]
+    }
+  ]
+}

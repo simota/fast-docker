@@ -1,0 +1,44 @@
+{
+  "id": "G-49",
+  "commits": [
+    "f6c1b49"
+  ],
+  "source": "git show f6c1b49",
+  "title": "machine rm --help deleted the data disk",
+  "contract": "A help flag anywhere gives help, an unknown argument an error; neither gives an action",
+  "status": "pbt",
+  "tests": [
+    "machine_args::bug_pbt_g9::g49_prop_help_never_becomes_an_action",
+    "machine_args::bug_pbt_g9::g49_prop_unknown_arguments_are_refused",
+    "machine_args::bug_pbt_g9::g49_prop_start_uses_the_last_value_of_each_flag"
+  ],
+  "examples": [
+    "machine_args::tests::machine_help_precedes_actions"
+  ],
+  "mutants": [
+    {
+      "name": "g49_help_ignored",
+      "kind": "revert",
+      "test": "machine_args::bug_pbt_g9::g49_prop_help_never_becomes_an_action",
+      "edits": [
+        {
+          "file": "src/machine_args.rs",
+          "old": "if flags.iter().any(|arg|",
+          "new": "if flags.len() > 99 && flags.iter().any(|arg|"
+        }
+      ]
+    },
+    {
+      "name": "g49_extra_arguments_ignored",
+      "kind": "revert",
+      "test": "machine_args::bug_pbt_g9::g49_prop_unknown_arguments_are_refused",
+      "edits": [
+        {
+          "file": "src/machine_args.rs",
+          "old": "\"stop\" if flags.is_empty() => Ok(Stop),",
+          "new": "\"stop\" => Ok(Stop),"
+        }
+      ]
+    }
+  ]
+}

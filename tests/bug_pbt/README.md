@@ -1,6 +1,9 @@
 # Past bugs as property-based tests
 
-Every bug fixed in this repository's history has a record in `bugs/<ID>.json`:
+Every bug fixed in this repository's history has a record in `bugs/<ID>.json`.
+`audit.py` checks that claim against the history: each commit that changes the product
+is named by a record, or has a reason in `audit.json` why it fixed no bug. A fix is
+committed first and its record, which names that commit, in a second commit.
 
 ```json
 {
@@ -38,3 +41,4 @@ Commands:
 - `scripts/bug_pbt_system.sh [FILTER]` — system properties (root; mounts cgroup2 in a private mount namespace when the host has a hybrid hierarchy).
 - `python3 tests/bug_pbt/mutants.py [--system] [ID...]` — detection power: baseline must pass, each mutant must be killed. Writes `target/bug-pbt/mutants.json`.
 - `python3 tests/bug_pbt/ledger.py [--out FILE] [--results target/bug-pbt/mutants.json]` — checks every record (tests exist, mutants listed, each mutant anchor occurs exactly once; run in CI); `--out` also writes a Markdown ledger.
+- `python3 tests/bug_pbt/audit.py` — every commit that changes the product is accounted for. Needs the whole history, which CI checkouts do not have, so it is not part of `make check`; run it before a pull request that fixes a bug.

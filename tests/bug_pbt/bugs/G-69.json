@@ -1,0 +1,42 @@
+{
+  "id": "G-69",
+  "commits": [
+    "9a69808",
+    "98ccc59"
+  ],
+  "source": "git show 9a69808 98ccc59; moby ConsoleSize",
+  "title": "a terminal had size 0x0 until the client resized it",
+  "contract": "A terminal has the size of the client before the process starts, for run, exec and the API",
+  "status": "pbt",
+  "tests": [
+    "machine_g9::g69_prop_terminals_start_with_the_size_of_the_client"
+  ],
+  "mutants": [
+    {
+      "name": "g69_run_size_unset",
+      "kind": "revert",
+      "system": true,
+      "test": "machine_g9::g69_prop_terminals_start_with_the_size_of_the_client",
+      "edits": [
+        {
+          "file": "src/runtime.rs",
+          "old": "open_pty(c.spec.console_size)",
+          "new": "open_pty([0, 0])"
+        }
+      ]
+    },
+    {
+      "name": "g69_exec_size_unset",
+      "kind": "revert",
+      "system": true,
+      "test": "machine_g9::g69_prop_terminals_start_with_the_size_of_the_client",
+      "edits": [
+        {
+          "file": "src/exec.rs",
+          "old": "open_pty(o.console_size)",
+          "new": "open_pty([0, 0])"
+        }
+      ]
+    }
+  ]
+}

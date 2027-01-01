@@ -1,0 +1,27 @@
+{
+  "id": "G-29",
+  "commits": [
+    "540d27b"
+  ],
+  "source": "git show 540d27b; moby builder/dockerfile validCommitCommands",
+  "title": "commit --change accepted instructions docker refuses",
+  "contract": "--change accepts exactly the instructions of moby's validCommitCommands, in any case",
+  "status": "pbt",
+  "tests": [
+    "transfer::bug_pbt_g9::g29_prop_changes_are_limited_to_commit_instructions"
+  ],
+  "mutants": [
+    {
+      "name": "g29_any_instruction",
+      "kind": "revert",
+      "test": "transfer::bug_pbt_g9::g29_prop_changes_are_limited_to_commit_instructions",
+      "edits": [
+        {
+          "file": "src/transfer.rs",
+          "old": "if !CHANGE_COMMANDS.contains(&lower.as_str()) {",
+          "new": "if lower.is_empty() {"
+        }
+      ]
+    }
+  ]
+}

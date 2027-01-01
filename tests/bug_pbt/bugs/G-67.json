@@ -1,0 +1,28 @@
+{
+  "id": "G-67",
+  "commits": [
+    "c7c261e"
+  ],
+  "source": "git show c7c261e; ext4 data=ordered",
+  "title": "records were empty after the VM was killed",
+  "contract": "After a power loss every record that exists can be read",
+  "status": "pbt",
+  "tests": [
+    "machine_g9::g67_prop_records_survive_a_power_loss"
+  ],
+  "mutants": [
+    {
+      "name": "g67_no_writeback",
+      "kind": "revert",
+      "system": true,
+      "test": "machine_g9::g67_prop_records_survive_a_power_loss",
+      "edits": [
+        {
+          "file": "src/util.rs",
+          "old": "        start_writeback(&file).with_context(|| format!(\"write back {}\", tmp.display()))?;\n",
+          "new": ""
+        }
+      ]
+    }
+  ]
+}

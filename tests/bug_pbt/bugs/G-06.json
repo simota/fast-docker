@@ -1,0 +1,28 @@
+{
+  "id": "G-06",
+  "commits": [
+    "bbf7f50"
+  ],
+  "source": "git show bbf7f50; moby prints ep.ID()",
+  "title": "a port conflict named an endpoint ID that no endpoint has",
+  "contract": "The endpoint ID in the port binding failure equals the EndpointID inspect reports once the container starts",
+  "status": "pbt",
+  "tests": [
+    "api::a42_prop_failure_names_the_real_endpoint_id"
+  ],
+  "mutants": [
+    {
+      "name": "g06_id_from_network_name",
+      "kind": "revert",
+      "system": true,
+      "test": "api::a42_prop_failure_names_the_real_endpoint_id",
+      "edits": [
+        {
+          "file": "src/shim.rs",
+          "old": "network::find(&c.spec.network).map(|n| network::endpoint_id(&c.id, &n)).unwrap_or_default()",
+          "new": "util::random_id_stable(&c.id, &c.spec.network)"
+        }
+      ]
+    }
+  ]
+}

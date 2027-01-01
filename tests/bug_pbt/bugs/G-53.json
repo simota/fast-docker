@@ -1,0 +1,82 @@
+{
+  "id": "G-53",
+  "commits": [
+    "11049f3"
+  ],
+  "source": "git show 11049f3; docs/performance/large-object-memory.md",
+  "title": "layer uploads, archive responses, ADD URL and compose watch read whole objects into memory",
+  "contract": "An object of any size is transferred or compared whole with a bounded part of it in memory",
+  "status": "pbt",
+  "tests": [
+    "api::bug_pbt_g9::g53_prop_file_responses_are_whole_and_not_held_in_memory",
+    "registry::bug_pbt_g9::g53_prop_layer_uploads_are_whole_and_not_held_in_memory",
+    "build::bug_pbt_g6a::g53_prop_downloads_are_whole_and_not_held_in_memory",
+    "watch::bug_pbt_g8::g53_prop_chunked_comparison_equals_whole_comparison"
+  ],
+  "examples": [
+    "registry::tests::file_upload_is_resent_whole_after_an_auth_challenge",
+    "watch::tests::same_content_compares_whole_files_across_chunks"
+  ],
+  "mutants": [
+    {
+      "name": "g53_response_buffered",
+      "kind": "revert",
+      "test": "api::bug_pbt_g9::g53_prop_file_responses_are_whole_and_not_held_in_memory",
+      "edits": [
+        {
+          "file": "src/api.rs",
+          "old": "        let sent = io::copy(&mut file.take(len), &mut self.stream)?;",
+          "new": "        let mut whole = Vec::new();\n        file.take(len).read_to_end(&mut whole)?;\n        self.stream.write_all(&whole)?;\n        let sent = whole.len() as u64;"
+        }
+      ]
+    },
+    {
+      "name": "g53_upload_buffered",
+      "kind": "revert",
+      "test": "registry::bug_pbt_g9::g53_prop_layer_uploads_are_whole_and_not_held_in_memory",
+      "edits": [
+        {
+          "file": "src/registry.rs",
+          "old": "        self.upload(digest, Body::File(&file, len))",
+          "new": "        let mut whole = Vec::new();\n        file.take(len).read_to_end(&mut whole)?;\n        self.upload(digest, Body::Bytes(&whole))"
+        }
+      ]
+    },
+    {
+      "name": "g53_upload_not_rewound",
+      "kind": "analog",
+      "test": "registry::bug_pbt_g9::g53_prop_layer_uploads_are_whole_and_not_held_in_memory",
+      "edits": [
+        {
+          "file": "src/registry.rs",
+          "old": "file.seek(SeekFrom::Start(0))?;",
+          "new": "file.seek(SeekFrom::Current(0))?;"
+        }
+      ]
+    },
+    {
+      "name": "g53_download_buffered",
+      "kind": "revert",
+      "test": "build::bug_pbt_g6a::g53_prop_downloads_are_whole_and_not_held_in_memory",
+      "edits": [
+        {
+          "file": "src/build.rs",
+          "old": "let mut body = resp.into_reader();",
+          "new": "let mut whole = Vec::new();\n                    resp.into_reader().read_to_end(&mut whole)?;\n                    let mut body = &whole[..];"
+        }
+      ]
+    },
+    {
+      "name": "g53_first_chunk_only",
+      "kind": "analog",
+      "test": "watch::bug_pbt_g8::g53_prop_chunked_comparison_equals_whole_comparison",
+      "edits": [
+        {
+          "file": "src/watch.rs",
+          "old": "if x != y || x.is_empty() {",
+          "new": "if x != y || !x.is_empty() || y.is_empty() {"
+        }
+      ]
+    }
+  ]
+}

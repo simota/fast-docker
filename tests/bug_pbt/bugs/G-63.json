@@ -1,0 +1,42 @@
+{
+  "id": "G-63",
+  "commits": [
+    "078ea09"
+  ],
+  "source": "git show 078ea09",
+  "title": "a bind source the VM does not see was created empty inside the VM",
+  "contract": "A bind source is a shared path or one the guest has; /tmp and /var/folders mean their macOS places; anything else is refused",
+  "status": "pbt",
+  "tests": [
+    "vmguest::bug_pbt_g9::g63_prop_bind_sources_are_shared_or_refused"
+  ],
+  "examples": [
+    "vmguest::tests::bind_sources_are_shared_known_to_the_guest_or_denied"
+  ],
+  "mutants": [
+    {
+      "name": "g63_unshared_accepted",
+      "kind": "revert",
+      "test": "vmguest::bug_pbt_g9::g63_prop_bind_sources_are_shared_or_refused",
+      "edits": [
+        {
+          "file": "src/vmguest.rs",
+          "old": "if shared.iter().any(|s| path.starts_with(s)) || in_guest(&path) {",
+          "new": "if shared.iter().any(|s| path.starts_with(s)) || in_guest(&path) || path.is_absolute() {"
+        }
+      ]
+    },
+    {
+      "name": "g63_prefix_of_the_name",
+      "kind": "analog",
+      "test": "vmguest::bug_pbt_g9::g63_prop_bind_sources_are_shared_or_refused",
+      "edits": [
+        {
+          "file": "src/vmguest.rs",
+          "old": "if shared.iter().any(|s| path.starts_with(s)) ||",
+          "new": "if shared.iter().any(|s| path.to_string_lossy().starts_with(&*s.to_string_lossy())) ||"
+        }
+      ]
+    }
+  ]
+}

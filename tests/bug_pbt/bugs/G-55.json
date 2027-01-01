@@ -1,0 +1,39 @@
+{
+  "id": "G-55",
+  "commits": [
+    "078ea09"
+  ],
+  "source": "git show 078ea09; moby pkg/archive TarResourceRebase",
+  "title": "archives of /dir/. and of / were rooted at the name of the directory",
+  "contract": "A copied path is rooted at its last component, at ./ for a path ending in /. and at / for the root",
+  "status": "pbt",
+  "tests": [
+    "transfer::bug_pbt_g9::g55_prop_copy_archive_is_rooted_as_docker_names_it"
+  ],
+  "mutants": [
+    {
+      "name": "g55_directory_name",
+      "kind": "revert",
+      "test": "transfer::bug_pbt_g9::g55_prop_copy_archive_is_rooted_as_docker_names_it",
+      "edits": [
+        {
+          "file": "src/transfer.rs",
+          "old": "    if names_root(p) {\n        \"/\".into()\n    } else if names_contents(p) {",
+          "new": "    if names_root(p) && p.is_empty() {\n        \"/\".into()\n    } else if names_contents(p) && p.is_empty() {"
+        }
+      ]
+    },
+    {
+      "name": "g55_root_named_as_contents",
+      "kind": "analog",
+      "test": "transfer::bug_pbt_g9::g55_prop_copy_archive_is_rooted_as_docker_names_it",
+      "edits": [
+        {
+          "file": "src/transfer.rs",
+          "old": "    if names_root(p) {\n        \"/\".into()",
+          "new": "    if names_root(p) {\n        \".\".into()"
+        }
+      ]
+    }
+  ]
+}

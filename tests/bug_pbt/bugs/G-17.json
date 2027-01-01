@@ -1,0 +1,28 @@
+{
+  "id": "G-17",
+  "commits": [
+    "6bcc655"
+  ],
+  "source": "git show 6bcc655",
+  "title": "an attached run --rm that failed to start left its container behind",
+  "contract": "After run --rm, attached or not, no container remains whatever the start did",
+  "status": "pbt",
+  "tests": [
+    "lifecycle::b23_prop_attached_rm_container_never_left_behind"
+  ],
+  "mutants": [
+    {
+      "name": "g17_no_cleanup",
+      "kind": "revert",
+      "system": true,
+      "test": "lifecycle::b23_prop_attached_rm_container_never_left_behind",
+      "edits": [
+        {
+          "file": "src/cli.rs",
+          "old": "            if c.spec.auto_remove {\n                let _ = ops::remove(c, true, true);\n            }\n            return Err(runtime::start_error(code, &msg));",
+          "new": "            return Err(runtime::start_error(code, &msg));"
+        }
+      ]
+    }
+  ]
+}

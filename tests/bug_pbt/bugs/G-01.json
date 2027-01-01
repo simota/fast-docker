@@ -1,0 +1,43 @@
+{
+  "id": "G-01",
+  "commits": [
+    "1c6dd42"
+  ],
+  "source": "git show 1c6dd42; found by the property recorded as failing in D-35",
+  "title": "a follower skipped records written to a file before it was rotated away",
+  "contract": "A follower emits every record written after it started that a log file still holds when it notices a rotation",
+  "status": "pbt",
+  "tests": [
+    "logs::bug_pbt_g8::d35_prop_follower_reads_every_record_still_on_disk"
+  ],
+  "examples": [
+    "logs::bug_pbt_g8::d35_example_record_that_rotates_the_file_is_emitted"
+  ],
+  "note": "Records in files that rotation deletes between two polls are lost: d35_prop_follower_outputs_exactly_the_records_written_after_start stays ignored for that reason.",
+  "mutants": [
+    {
+      "name": "g01_old_file_not_drained",
+      "kind": "revert",
+      "test": "logs::bug_pbt_g8::d35_prop_follower_reads_every_record_still_on_disk",
+      "edits": [
+        {
+          "file": "src/logs.rs",
+          "old": "if had_log { rotated_between(path, from, ino) } else { Vec::new() };\n            if !emit_lines(&mut reader, &mut partial, &mut emit)? {\n                return Ok(());\n            }",
+          "new": "Vec::<fs::File>::new();\n            let _ = (had_log, from, rotated_between);"
+        }
+      ]
+    },
+    {
+      "name": "g01_intermediate_files_skipped",
+      "kind": "analog",
+      "test": "logs::bug_pbt_g8::d35_prop_follower_reads_every_record_still_on_disk",
+      "edits": [
+        {
+          "file": "src/logs.rs",
+          "old": "if had_log { rotated_between(path, from, ino) } else { Vec::new() };",
+          "new": "if had_log && ino == 0 { rotated_between(path, from, ino) } else { Vec::new() };"
+        }
+      ]
+    }
+  ]
+}

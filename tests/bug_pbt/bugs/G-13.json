@@ -1,0 +1,28 @@
+{
+  "id": "G-13",
+  "commits": [
+    "6bcc655"
+  ],
+  "source": "git show 6bcc655",
+  "title": "volume prune removed earlier volumes before failing on a later one",
+  "contract": "A volume prune that fails its in-use checks removes nothing",
+  "status": "pbt",
+  "tests": [
+    "ops::bug_pbt_g8::f25_prop_volume_prune_is_all_or_nothing",
+    "ops::bug_pbt_g8::g13_prop_damaged_bucket_of_one_candidate_keeps_the_others"
+  ],
+  "mutants": [
+    {
+      "name": "g13_remove_while_checking",
+      "kind": "revert",
+      "test": "ops::bug_pbt_g8::g13_prop_damaged_bucket_of_one_candidate_keeps_the_others",
+      "edits": [
+        {
+          "file": "src/ops.rs",
+          "old": "if !used.contains(&v.name) && volume_in_use(&v.name)?.is_none() {",
+          "new": "if !used.contains(&v.name) {"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "id": "G-02",
+  "commits": [
+    "1c6dd42"
+  ],
+  "source": "git show 1c6dd42; moby daemon/logger attrsByteSlice",
+  "title": "logs --details printed attribute keys and values unescaped",
+  "contract": "Each attribute is printed as key=value with both sides escaped as Go url.QueryEscape does",
+  "status": "pbt",
+  "tests": [
+    "logs::bug_pbt_g8::c21_prop_details_escape_attrs_like_docker"
+  ],
+  "mutants": [
+    {
+      "name": "g02_raw_attrs",
+      "kind": "revert",
+      "test": "logs::bug_pbt_g8::c21_prop_details_escape_attrs_like_docker",
+      "edits": [
+        {
+          "file": "src/logs.rs",
+          "old": "crate::engine::enc(s).replace(\"%20\", \"+\")",
+          "new": "s.to_string()"
+        }
+      ]
+    }
+  ]
+}

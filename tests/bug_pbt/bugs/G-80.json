@@ -1,0 +1,27 @@
+{
+  "id": "G-80",
+  "commits": [
+    "feb387a"
+  ],
+  "source": "found by this property at 8b6fa9f; docker/cli compose loader expandUser",
+  "title": "a stack bind source of ~ or ~name was taken as a path next to the stack file",
+  "contract": "A leading ~ of a bind source is the home directory of the client",
+  "status": "pbt",
+  "tests": [
+    "stack::bug_pbt_g9::g80_prop_bind_sources_resolve_like_docker_stack"
+  ],
+  "mutants": [
+    {
+      "name": "g80_only_tilde_slash",
+      "kind": "revert",
+      "test": "stack::bug_pbt_g9::g80_prop_bind_sources_resolve_like_docker_stack",
+      "edits": [
+        {
+          "file": "src/stack.rs",
+          "old": "source.strip_prefix('~').and_then(",
+          "new": "source.strip_prefix('~').filter(|rest| rest.starts_with('/')).and_then("
+        }
+      ]
+    }
+  ]
+}

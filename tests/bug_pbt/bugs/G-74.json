@@ -1,0 +1,27 @@
+{
+  "id": "G-74",
+  "commits": [
+    "74b73b6"
+  ],
+  "source": "git show 74b73b6",
+  "title": "the VM never returned memory to the Mac",
+  "contract": "The VM may restart by itself only while no container runs and none would be started by the boot",
+  "status": "pbt",
+  "tests": [
+    "ops::bug_pbt_g9::g74_prop_the_machine_restarts_only_when_no_container_notices"
+  ],
+  "mutants": [
+    {
+      "name": "g74_restart_policy_ignored",
+      "kind": "analog",
+      "test": "ops::bug_pbt_g9::g74_prop_the_machine_restarts_only_when_no_container_notices",
+      "edits": [
+        {
+          "file": "src/ops.rs",
+          "old": "\"created\" | \"exited\" | \"dead\") && !starts_after_boot(c)",
+          "new": "\"created\" | \"exited\" | \"dead\")"
+        }
+      ]
+    }
+  ]
+}

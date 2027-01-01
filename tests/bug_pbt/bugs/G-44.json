@@ -1,0 +1,27 @@
+{
+  "id": "G-44",
+  "commits": [
+    "b7eee41"
+  ],
+  "source": "git show b7eee41; yaml.v3 resolvableTag",
+  "title": "a number or boolean under an application tag such as !override lost its string type",
+  "contract": "A plain scalar under a tag yaml.v3 does not know stays the written string",
+  "status": "pbt",
+  "tests": [
+    "compose_yaml::bug_pbt_g9::g44_prop_scalars_under_application_tags_stay_strings"
+  ],
+  "mutants": [
+    {
+      "name": "g44_tag_ignored",
+      "kind": "revert",
+      "test": "compose_yaml::bug_pbt_g9::g44_prop_scalars_under_application_tags_stay_strings",
+      "edits": [
+        {
+          "file": "src/compose_yaml.rs",
+          "old": "Ok(if *plain && resolvable(tag.as_deref()) {",
+          "new": "Ok(if *plain && (resolvable(tag.as_deref()) || tag.as_deref().is_some_and(|t| t.starts_with('!'))) {"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "id": "G-10",
+  "commits": [
+    "6bcc655"
+  ],
+  "source": "git show 6bcc655; moby api/types/time GetTimestamp",
+  "title": "until=inf, NaN and 1e3 were accepted as times",
+  "contract": "until is a duration, an RFC3339 time or <int>[.<frac>] seconds; any other float spelling is rejected",
+  "status": "pbt",
+  "tests": [
+    "filters::bug_pbt::d08_prop_until_rejects_float_only_spellings"
+  ],
+  "mutants": [
+    {
+      "name": "g10_f64_parsing",
+      "kind": "revert",
+      "test": "filters::bug_pbt::d08_prop_until_rejects_float_only_spellings",
+      "edits": [
+        {
+          "file": "src/events.rs",
+          "old": "if let Some(t) = parse_unix(s) {",
+          "new": "if let Some(t) = parse_unix(s).or_else(|| s.parse::<f64>().ok().map(|v| (v * 1e9) as i128)) {"
+        }
+      ]
+    }
+  ]
+}

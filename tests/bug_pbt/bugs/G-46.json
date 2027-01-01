@@ -1,0 +1,39 @@
+{
+  "id": "G-46",
+  "commits": [
+    "dd9526b"
+  ],
+  "source": "git show dd9526b",
+  "title": "compose --dry-run changed resources and down --rmi accepted any value",
+  "contract": "--dry-run stops every command; down --rmi takes only all and local",
+  "status": "pbt",
+  "tests": [
+    "compose::bug_pbt_g9::g46_prop_flags_that_cannot_be_honoured_stop_the_command"
+  ],
+  "mutants": [
+    {
+      "name": "g46_dry_run_ignored",
+      "kind": "revert",
+      "test": "compose::bug_pbt_g9::g46_prop_flags_that_cannot_be_honoured_stop_the_command",
+      "edits": [
+        {
+          "file": "src/compose.rs",
+          "old": "        if self.dry_run {\n",
+          "new": "        if self.dry_run && self.file.len() > 99 {\n"
+        }
+      ]
+    },
+    {
+      "name": "g46_any_rmi",
+      "kind": "revert",
+      "test": "compose::bug_pbt_g9::g46_prop_flags_that_cannot_be_honoured_stop_the_command",
+      "edits": [
+        {
+          "file": "src/compose.rs",
+          "old": "if mode != \"all\" && mode != \"local\" {",
+          "new": "if mode.is_empty() {"
+        }
+      ]
+    }
+  ]
+}

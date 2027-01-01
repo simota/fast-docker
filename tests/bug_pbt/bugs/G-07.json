@@ -1,0 +1,32 @@
+{
+  "id": "G-07",
+  "commits": [
+    "bbf7f50"
+  ],
+  "source": "git show bbf7f50; the shim reported the start before emitting its event",
+  "title": "the restart event could precede the start event of the same restart",
+  "contract": "Every restart event follows the start event of that restart",
+  "status": "pbt",
+  "tests": [
+    "lifecycle::b11_prop_restart_reported_after_start"
+  ],
+  "examples": [
+    "lifecycle::b11_example_restart_emits_restart"
+  ],
+  "note": "The pre-fix order is a race; the mutant restores it and widens its window by 50 ms so the kill does not depend on scheduling.",
+  "mutants": [
+    {
+      "name": "g07_report_before_event",
+      "kind": "analog",
+      "system": true,
+      "test": "lifecycle::b11_prop_restart_reported_after_start",
+      "edits": [
+        {
+          "file": "src/shim.rs",
+          "old": "        crate::events::container(\"start\", &cur, &[]);\n        report(result_fd, &format!(\"ok {}\", l.pid));\n",
+          "new": "        report(result_fd, &format!(\"ok {}\", l.pid));\n        std::thread::sleep(std::time::Duration::from_millis(50));\n        crate::events::container(\"start\", &cur, &[]);\n"
+        }
+      ]
+    }
+  ]
+}

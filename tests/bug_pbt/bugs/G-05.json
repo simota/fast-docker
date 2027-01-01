@@ -1,0 +1,27 @@
+{
+  "id": "G-05",
+  "commits": [
+    "bbf7f50"
+  ],
+  "source": "git show bbf7f50; moby libnetwork resolvconf",
+  "title": "--dns-search without --dns put search before the nameservers taken from the host",
+  "contract": "resolv.conf lists nameservers, then one search line, then one options line, whether nameservers come from --dns or the host",
+  "status": "pbt",
+  "tests": [
+    "network::bug_pbt::a60_prop_host_derived_resolv_keeps_the_same_layout"
+  ],
+  "mutants": [
+    {
+      "name": "g05_search_first",
+      "kind": "revert",
+      "test": "network::bug_pbt::a60_prop_host_derived_resolv_keeps_the_same_layout",
+      "edits": [
+        {
+          "file": "src/network.rs",
+          "old": "    let mut out = nameservers;\n    if !search.is_empty() {\n        out.push_str(&format!(\"search {}\\n\", search.join(\" \")));\n    } else",
+          "new": "    let mut out = nameservers;\n    if !search.is_empty() {\n        out.insert_str(0, &format!(\"search {}\\n\", search.join(\" \")));\n    } else"
+        }
+      ]
+    }
+  ]
+}

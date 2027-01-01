@@ -1,0 +1,45 @@
+{
+  "id": "G-03",
+  "commits": [
+    "6a0626f"
+  ],
+  "source": "git show 6a0626f; found by the property recorded as failing in F-65",
+  "title": "files deleted with a directory re-created in the same batch stayed in the container",
+  "contract": "After any batch of host changes the container tree equals the host tree selected by the rule",
+  "status": "pbt",
+  "tests": [
+    "watch::bug_pbt_g8::f65_prop_watch_handles_removal_and_recreation_in_one_batch",
+    "watch::bug_pbt_g8::g03_prop_directory_replaced_in_one_batch_leaves_no_stale_files"
+  ],
+  "mutants": [
+    {
+      "name": "g03_deleted_files_covered_by_directory",
+      "kind": "revert",
+      "test": "watch::bug_pbt_g8::f65_prop_watch_handles_removal_and_recreation_in_one_batch",
+      "edits": [
+        {
+          "file": "src/watch.rs",
+          "old": "fs::symlink_metadata(p).is_err() || !dirs",
+          "new": "!dirs"
+        }
+      ]
+    },
+    {
+      "name": "g03_forgotten_files_not_reported",
+      "kind": "revert",
+      "test": "watch::bug_pbt_g8::g03_prop_directory_replaced_in_one_batch_leaves_no_stale_files",
+      "edits": [
+        {
+          "file": "src/watch.rs",
+          "old": "                    changed.extend(self.forget(&p));\n",
+          "new": "                    self.forget(&p);\n"
+        },
+        {
+          "file": "src/watch.rs",
+          "old": "                    changed.extend(self.forget(&dir));\n",
+          "new": "                    self.forget(&dir);\n"
+        }
+      ]
+    }
+  ]
+}

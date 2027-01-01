@@ -1,0 +1,27 @@
+{
+  "id": "G-50",
+  "commits": [
+    "4ea35e6"
+  ],
+  "source": "git show 4ea35e6; docker/cli resolveContextName",
+  "title": "DOCKER_HOST, DOCKER_CONTEXT and the current context were ignored",
+  "contract": "The engine is the first set of --host, --context, DOCKER_HOST, DOCKER_CONTEXT, the configured context and the local one",
+  "status": "pbt",
+  "tests": [
+    "context::bug_pbt_g9::g50_prop_the_engine_comes_from_the_first_source_set"
+  ],
+  "mutants": [
+    {
+      "name": "g50_environment_ignored",
+      "kind": "revert",
+      "test": "context::bug_pbt_g9::g50_prop_the_engine_comes_from_the_first_source_set",
+      "edits": [
+        {
+          "file": "src/context.rs",
+          "old": "        let context = self.current(selection)?;\n        let (host, tls)",
+          "new": "        let context = if selection.context.is_some() { self.current(selection)? } else { DEFAULT.to_string() };\n        let (host, tls)"
+        }
+      ]
+    }
+  ]
+}

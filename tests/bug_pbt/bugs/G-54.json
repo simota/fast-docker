@@ -1,0 +1,56 @@
+{
+  "id": "G-54",
+  "commits": [
+    "7bebd91"
+  ],
+  "source": "git show 7bebd91; docker Engine API, Authentication",
+  "title": "push and pull over the API ignored X-Registry-Auth",
+  "contract": "The credentials of a request are used for the registry of its image only, for that request only; a refusal is reported as unauthorized",
+  "status": "pbt",
+  "tests": [
+    "api::bug_pbt_g9::g54_prop_request_credentials_reach_exactly_the_registry_of_the_image",
+    "api::bug_pbt_g9::g54_prop_unusable_header_carries_no_credentials",
+    "registry::bug_pbt_g9::g54_prop_refused_credentials_are_reported_as_unauthorized"
+  ],
+  "examples": [
+    "api::registry_auth_tests::credentials_reach_only_the_registry_of_the_image"
+  ],
+  "mutants": [
+    {
+      "name": "g54_header_ignored",
+      "kind": "revert",
+      "test": "api::bug_pbt_g9::g54_prop_request_credentials_reach_exactly_the_registry_of_the_image",
+      "edits": [
+        {
+          "file": "src/api.rs",
+          "old": "    let (Some(auth), Ok(target)) = (registry_auth(req), Reference::parse(image)) else",
+          "new": "    let (Some(auth), Ok(target)) = (registry_auth(req).filter(|a| a.is_empty()), Reference::parse(image)) else"
+        }
+      ]
+    },
+    {
+      "name": "g54_sent_to_every_registry",
+      "kind": "analog",
+      "test": "api::bug_pbt_g9::g54_prop_request_credentials_reach_exactly_the_registry_of_the_image",
+      "edits": [
+        {
+          "file": "src/api.rs",
+          "old": "(registry == target.registry).then(|| auth.clone())",
+          "new": "(registry == target.registry || !registry.is_empty()).then(|| auth.clone())"
+        }
+      ]
+    },
+    {
+      "name": "g54_bare_status",
+      "kind": "revert",
+      "test": "registry::bug_pbt_g9::g54_prop_refused_credentials_are_reported_as_unauthorized",
+      "edits": [
+        {
+          "file": "src/registry.rs",
+          "old": "            Err(e) if e.to_string().starts_with(\"401\") => bail!(\"unauthorized: authentication required\"),\n",
+          "new": ""
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "id": "G-45",
+  "commits": [
+    "045405e"
+  ],
+  "source": "git show 045405e; docker compose up PreRunE",
+  "title": "a flag conflict of up --watch was hidden by an error in the project",
+  "contract": "up --watch with a conflicting flag fails for the conflict, whatever the state of the project",
+  "status": "pbt",
+  "tests": [
+    "compose::bug_pbt_g9::g45_prop_watch_conflicts_are_reported_before_the_project"
+  ],
+  "mutants": [
+    {
+      "name": "g45_project_first",
+      "kind": "revert",
+      "test": "compose::bug_pbt_g9::g45_prop_watch_conflicts_are_reported_before_the_project",
+      "edits": [
+        {
+          "file": "src/compose.rs",
+          "old": "    if let ComposeCmd::Up { watch: true, detach, wait, no_start, .. } = &a.cmd {\n",
+          "new": "    if let ComposeCmd::Up { watch: true, detach, wait, no_start, .. } = &a.cmd {\n        Project::load(&a)?;\n"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "id": "G-58",
+  "commits": [
+    "aa65582"
+  ],
+  "source": "git show aa65582",
+  "title": "a finished command sometimes did not return on macOS",
+  "contract": "A reader wakes up when its peer closes the sending side",
+  "status": "not-pbt",
+  "reason": "The lost wake-up is a macOS kernel race (once in tens of thousands of half-closes of a bare socket pair). It does not occur on Linux, where reading without poll passes the same test, so no property run here can show detection power.",
+  "tests": [],
+  "examples": [
+    "polled::tests::a_half_close_always_wakes_a_waiting_reader"
+  ],
+  "mutants": []
+}

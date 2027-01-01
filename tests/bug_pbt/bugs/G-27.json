@@ -1,0 +1,27 @@
+{
+  "id": "G-27",
+  "commits": [
+    "0776675"
+  ],
+  "source": "found by this property at 8b6fa9f; moby v28.5.2 daemon api postCommit",
+  "title": "POST /commit?pause= with an empty or padded value paused the container",
+  "contract": "pause is on when absent and otherwise read by moby's httputils.BoolValue",
+  "status": "pbt",
+  "tests": [
+    "api::bug_pbt_g9::g27_prop_commit_pauses_unless_told_otherwise"
+  ],
+  "mutants": [
+    {
+      "name": "g27_untrimmed_words",
+      "kind": "revert",
+      "test": "api::bug_pbt_g9::g27_prop_commit_pauses_unless_told_otherwise",
+      "edits": [
+        {
+          "file": "src/api.rs",
+          "old": "    v.is_none() || go_bool(v)",
+          "new": "    !v.is_some_and(|v| [\"0\", \"no\", \"false\", \"none\"].contains(&v.to_ascii_lowercase().as_str()))"
+        }
+      ]
+    }
+  ]
+}

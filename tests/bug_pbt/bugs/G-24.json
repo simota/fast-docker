@@ -1,0 +1,27 @@
+{
+  "id": "G-24",
+  "commits": [
+    "88f7f97"
+  ],
+  "source": "git show 88f7f97",
+  "title": "load recorded the descriptor of a flat manifest without storing its blob",
+  "contract": "Every descriptor an image records after load names a blob in the store",
+  "status": "pbt",
+  "tests": [
+    "transfer::bug_pbt_g6b::c02_prop_loaded_descriptors_point_at_present_blobs_incl_flat_manifests"
+  ],
+  "mutants": [
+    {
+      "name": "g24_flat_manifest_not_stored",
+      "kind": "revert",
+      "test": "transfer::bug_pbt_g6b::c02_prop_loaded_descriptors_point_at_present_blobs_incl_flat_manifests",
+      "edits": [
+        {
+          "file": "src/transfer.rs",
+          "old": "            image::store_blob(&fs::read(blob(e[\"digest\"].as_str().unwrap_or_default()))?)?;\n",
+          "new": ""
+        }
+      ]
+    }
+  ]
+}

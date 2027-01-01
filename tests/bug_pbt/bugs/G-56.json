@@ -1,0 +1,40 @@
+{
+  "id": "G-56",
+  "commits": [
+    "078ea09"
+  ],
+  "source": "git show 078ea09; unix(7) sun_path",
+  "title": "containers in a store with a long path could not be attached to, and the failure was not reported",
+  "contract": "Clients reach the attach socket of a directory of any length; a failure to create it is an error",
+  "status": "pbt",
+  "tests": [
+    "shim::bug_pbt_g9::g56_prop_attach_socket_works_at_any_path_length",
+    "shim::bug_pbt_g9::g56_prop_failing_to_listen_is_an_error"
+  ],
+  "mutants": [
+    {
+      "name": "g56_long_path_bound",
+      "kind": "revert",
+      "test": "shim::bug_pbt_g9::g56_prop_attach_socket_works_at_any_path_length",
+      "edits": [
+        {
+          "file": "src/shim.rs",
+          "old": "at_attach_socket(dir, |path| UnixListener::bind(path))",
+          "new": "at_attach_socket(dir, |_| UnixListener::bind(dir.join(ATTACH_SOCKET)))"
+        }
+      ]
+    },
+    {
+      "name": "g56_stale_socket_kept",
+      "kind": "analog",
+      "test": "shim::bug_pbt_g9::g56_prop_attach_socket_works_at_any_path_length",
+      "edits": [
+        {
+          "file": "src/shim.rs",
+          "old": "match std::fs::remove_file(dir.join(ATTACH_SOCKET)) {",
+          "new": "match std::fs::metadata(dir.join(ATTACH_SOCKET)) {"
+        }
+      ]
+    }
+  ]
+}

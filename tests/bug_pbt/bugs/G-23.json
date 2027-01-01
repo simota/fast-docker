@@ -1,0 +1,27 @@
+{
+  "id": "G-23",
+  "commits": [
+    "88f7f97"
+  ],
+  "source": "git show 88f7f97",
+  "title": "platforms of a loaded Docker manifest list were not registered",
+  "contract": "load registers every present platform of an index or a Docker manifest list",
+  "status": "pbt",
+  "tests": [
+    "transfer::bug_pbt_g6b::b34_prop_load_registers_present_platforms_of_docker_lists"
+  ],
+  "mutants": [
+    {
+      "name": "g23_oci_index_only",
+      "kind": "revert",
+      "test": "transfer::bug_pbt_g6b::b34_prop_load_registers_present_platforms_of_docker_lists",
+      "edits": [
+        {
+          "file": "src/transfer.rs",
+          "old": "if e[\"mediaType\"] != registry::MT_OCI_INDEX && e[\"mediaType\"] != registry::MT_DOCKER_LIST {",
+          "new": "if e[\"mediaType\"] != registry::MT_OCI_INDEX {"
+        }
+      ]
+    }
+  ]
+}
