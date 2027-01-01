@@ -289,7 +289,7 @@ pub(crate) fn resolve_command(image_ep: Option<&Vec<String>>, image_cmd: Option<
         _ => image_cmd.cloned().unwrap_or_default(),
     };
     if entrypoint.is_empty() && cmd.is_empty() {
-        bail!("no command specified");
+        return Err(crate::errdefs::invalid_parameter("no command specified"));
     }
     Ok((entrypoint, cmd))
 }
