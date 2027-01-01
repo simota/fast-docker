@@ -35,6 +35,7 @@ pub(crate) fn isolated(test: &str, body: impl FnOnce()) {
         .args(["--exact", test, "--nocapture", "--test-threads=1", "--include-ignored"])
         .env("FAST_DOCKER_G8_STORE_TEST", test)
         .env("FAST_DOCKER_ROOT", &base)
+        .env("DOCKER_CONFIG", &base)
         .output()
         .unwrap();
     let _ = fs::remove_dir_all(&base);

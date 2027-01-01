@@ -44,32 +44,41 @@ proptest! {
         prop_assert!(!commit_pause(Some(&off)), "{:?}", off);
         prop_assert!(commit_pause(Some(&on)), "{:?}", on);
     }
+}
 
-    /// G-54: `X-Registry-Auth` credentials are used for the registry of the image
-    /// of that request, for no other registry, and not after the request.
-    #[test]
-    fn g54_prop_request_credentials_reach_exactly_the_registry_of_the_image(
-        user in "[a-zA-Z0-9_.-]{1,12}",
-        password in "[ -~]{0,40}|[a-z\u{e9}\u{3042}]{1,8}",
-        host in prop_oneof![Just(None), "[a-z]{2,6}\\.invalid(:[1-9][0-9]{3})?".prop_map(Some)],
-        other in "[a-z]{2,6}\\.example",
-        padded in any::<bool>(),
-        stated in any::<bool>(),
-    ) {
-        let image = format!("{}team/app:1", host.as_ref().map(|h| format!("{h}/")).unwrap_or_default());
-        let mut body = json!({"username": user, "password": password});
-        if stated {
-            body["serveraddress"] = json!(other);
-        }
-        let header = base64::engine::general_purpose::URL_SAFE.encode(body.to_string());
-        let req = with_header(if padded { &header } else { header.trim_end_matches('=') });
-        let target = Reference::parse(&image).unwrap().registry;
-        let used = |r: &str| crate::registry::docker_config_auth(r);
-        let (during, elsewhere) = with_registry_auth(&req, &image, || (used(&target), used(&other)));
-        prop_assert_eq!(during, Some(basic(&user, &password)));
-        prop_assert_eq!(elsewhere, None);
-        prop_assert_eq!(used(&target), None);
-    }
+/// G-54: `X-Registry-Auth` credentials are used for the registry of the image of
+/// that request, for no other registry, and not after the request. Runs without the
+/// docker configuration of the machine, and never prints what it looked up.
+#[test]
+fn g54_prop_request_credentials_reach_exactly_the_registry_of_the_image() {
+    crate::ops::bug_pbt_g8::isolated("api::bug_pbt_g9::g54_prop_request_credentials_reach_exactly_the_registry_of_the_image", || {
+        proptest!(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() }, |(
+            user in "[a-zA-Z0-9_.-]{1,12}",
+            password in "[ -~]{0,40}|[a-z\u{e9}\u{3042}]{1,8}",
+            host in prop_oneof![Just(None), "[a-z]{2,6}\\.invalid(:[1-9][0-9]{3})?".prop_map(Some)],
+            other in "[a-z]{2,6}\\.example",
+            padded in any::<bool>(),
+            stated in any::<bool>(),
+        )| {
+            let image = format!("{}team/app:1", host.as_ref().map(|h| format!("{h}/")).unwrap_or_default());
+            let mut body = json!({"username": user, "password": password});
+            if stated {
+                body["serveraddress"] = json!(other);
+            }
+            let header = base64::engine::general_purpose::URL_SAFE.encode(body.to_string());
+            let req = with_header(if padded { &header } else { header.trim_end_matches('=') });
+            let target = Reference::parse(&image).unwrap().registry;
+            let used = |r: &str| crate::registry::docker_config_auth(r);
+            let (during, elsewhere) = with_registry_auth(&req, &image, || (used(&target), used(&other)));
+            prop_assert!(during == Some(basic(&user, &password)), "the request did not use its credentials");
+            prop_assert!(elsewhere.is_none(), "another registry got credentials");
+            prop_assert!(used(&target).is_none(), "credentials outlived the request");
+        });
+    });
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
 
     /// G-54: a header that names no user, or cannot be read, carries no credentials.
     #[test]
