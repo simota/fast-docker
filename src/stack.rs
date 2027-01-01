@@ -262,7 +262,8 @@ fn mount_spec(stack: &str, v: &Value, volumes: &Value, dir: &Path) -> Result<Val
     if !source.is_empty() {
         let src = match kind.as_str() {
             "bind" => {
-                let p = if let Some(rest) = source.strip_prefix("~/") { PathBuf::from(client_var("HOME").unwrap_or_default()).join(rest) } else { dir.join(&source) };
+                let home = source.strip_prefix('~').and_then(|rest| Some(client_var("HOME")? + rest));
+                let p = dir.join(home.as_deref().unwrap_or(&source));
                 std::path::absolute(&p)?.to_string_lossy().to_string()
             }
             "volume" => {
