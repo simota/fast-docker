@@ -255,6 +255,7 @@ pub fn create(name: &str, opts: CreateNet) -> Result<Network> {
             return Ok(serde_json::from_value(v)?);
         }
         let n = create_local(name, opts)?;
+        crate::swarm::networks_changed()?;
         crate::swarm::commit()?;
         return Ok(n);
     }
@@ -443,6 +444,7 @@ pub fn remove(name: &str) -> Result<()> {
             return Ok(());
         }
         remove_network(n)?;
+        crate::swarm::networks_changed()?;
         return crate::swarm::commit();
     }
     remove_network(n)
