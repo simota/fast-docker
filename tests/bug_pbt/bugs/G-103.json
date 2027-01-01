@@ -1,0 +1,27 @@
+{
+  "id": "G-103",
+  "commits": [
+    "8d9667e"
+  ],
+  "source": "invariant review of the peer boundaries, tests/formal/README.md; tests/formal/tla/Swarm.tla StaleReplica",
+  "title": "an answer of the leader of an older term made it the leader of the current one",
+  "contract": "The leader of an older term is not followed",
+  "status": "pbt",
+  "tests": [
+    "swarm::bug_pbt::g103_prop_the_leader_of_an_older_term_is_not_followed"
+  ],
+  "mutants": [
+    {
+      "name": "g103_any_term",
+      "kind": "revert",
+      "test": "swarm::bug_pbt::g103_prop_the_leader_of_an_older_term_is_not_followed",
+      "edits": [
+        {
+          "file": "src/swarm.rs",
+          "old": "        if led < term_of(r) {\n            return false;\n        }\n",
+          "new": ""
+        }
+      ]
+    }
+  ]
+}

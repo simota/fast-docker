@@ -1,0 +1,27 @@
+{
+  "id": "G-96",
+  "commits": [
+    "f625bc5"
+  ],
+  "source": "invariant review of the peer boundaries, tests/formal/README.md",
+  "title": "a container could request the address of a live swarm task",
+  "contract": "The address of a task passes only to the container of that task",
+  "status": "pbt",
+  "tests": [
+    "network::bug_pbt_ipam::g96_prop_a_task_address_passes_only_to_its_container"
+  ],
+  "mutants": [
+    {
+      "name": "g96_any_container_takes_it",
+      "kind": "revert",
+      "test": "network::bug_pbt_ipam::g96_prop_a_task_address_passes_only_to_its_container",
+      "edits": [
+        {
+          "file": "src/network.rs",
+          "old": "!passes_to(owner, cid)",
+          "new": "!owner.starts_with(\"task-\")"
+        }
+      ]
+    }
+  ]
+}

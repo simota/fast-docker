@@ -1,0 +1,54 @@
+{
+  "id": "G-99",
+  "commits": [
+    "8d9667e"
+  ],
+  "source": "invariant review of the peer boundaries, tests/formal/README.md; tests/formal/tla/Swarm.tla WriteInNewTerm and LeadWithoutTermCheck",
+  "title": "a write after a step-down took the term of the next leader, and a candidate could lead a term it had lost",
+  "contract": "Every revision has a term its node was elected in, and only a leader starts a write",
+  "status": "pbt",
+  "tests": [
+    "swarm::bug_pbt::g99_prop_revisions_carry_a_term_this_node_led"
+  ],
+  "examples": [
+    "swarm::bug_pbt::g99_example_write_after_a_newer_term"
+  ],
+  "mutants": [
+    {
+      "name": "g99_term_of_the_moment",
+      "kind": "revert",
+      "test": "swarm::bug_pbt::g99_prop_revisions_carry_a_term_this_node_led",
+      "edits": [
+        {
+          "file": "src/swarm.rs",
+          "old": "format!(\"{}:{}\", led, seq + 1)",
+          "new": "format!(\"{}:{}\", term(), seq + 1)"
+        }
+      ]
+    },
+    {
+      "name": "g99_leads_without_its_term",
+      "kind": "revert",
+      "test": "swarm::bug_pbt::g99_prop_revisions_carry_a_term_this_node_led",
+      "edits": [
+        {
+          "file": "src/swarm.rs",
+          "old": "if term_of(r) != new_term || r[\"VotedFor\"] != me.as_str() {",
+          "new": "if false {"
+        }
+      ]
+    },
+    {
+      "name": "g99_writer_not_checked",
+      "kind": "revert",
+      "test": "swarm::bug_pbt::g99_prop_revisions_carry_a_term_this_node_led",
+      "edits": [
+        {
+          "file": "src/swarm.rs",
+          "old": "    if !is_leader() {\n        return Err(err(503, NO_LEADER));\n    }\n    Ok((l, s))",
+          "new": "    Ok((l, s))"
+        }
+      ]
+    }
+  ]
+}

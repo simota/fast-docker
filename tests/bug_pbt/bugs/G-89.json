@@ -1,0 +1,42 @@
+{
+  "id": "G-89",
+  "commits": [
+    "a20d488"
+  ],
+  "source": "invariant review of the peer boundaries, tests/formal/README.md; RFC 1035 section 4.1",
+  "title": "a question cut before its class ended the DNS process of the container",
+  "contract": "Only a question with its whole name, type and class is answered",
+  "status": "pbt",
+  "tests": [
+    "dns_wire::bug_pbt::g89_prop_only_whole_questions_are_answered"
+  ],
+  "examples": [
+    "dns_wire::bug_pbt::g89_example_question_without_its_class"
+  ],
+  "mutants": [
+    {
+      "name": "g89_class_not_required",
+      "kind": "revert",
+      "test": "dns_wire::bug_pbt::g89_prop_only_whole_questions_are_answered",
+      "edits": [
+        {
+          "file": "src/dns_wire.rs",
+          "old": "(i + 4 <= msg.len())",
+          "new": "(i + 2 <= msg.len())"
+        }
+      ]
+    },
+    {
+      "name": "g89_label_limit",
+      "kind": "analog",
+      "test": "dns_wire::bug_pbt::g89_prop_only_whole_questions_are_answered",
+      "edits": [
+        {
+          "file": "src/dns_wire.rs",
+          "old": "if len > MAX_LABEL || i - HEADER",
+          "new": "if len > MAX_LABEL + 1 || i - HEADER"
+        }
+      ]
+    }
+  ]
+}

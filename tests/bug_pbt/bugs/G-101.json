@@ -1,0 +1,27 @@
+{
+  "id": "G-101",
+  "commits": [
+    "8d9667e"
+  ],
+  "source": "invariant review of the peer boundaries, tests/formal/README.md",
+  "title": "stepping down wrote back a state read before another writer changed it",
+  "contract": "A step-down keeps every other change of the state",
+  "status": "pbt",
+  "tests": [
+    "swarm::bug_pbt::g101_prop_stepping_down_keeps_a_concurrent_change"
+  ],
+  "mutants": [
+    {
+      "name": "g101_state_read_before_the_lock",
+      "kind": "revert",
+      "test": "swarm::bug_pbt::g101_prop_stepping_down_keeps_a_concurrent_change",
+      "edits": [
+        {
+          "file": "src/swarm.rs",
+          "old": "    if let (Ok(_l), Ok(mut s)) = (lock(), require()) {\n        let _ = fs::create_dir_all(kind_dir(\"local\"));",
+          "new": "    if let (Ok(_l), mut s) = (lock(), s) {\n        let _ = fs::create_dir_all(kind_dir(\"local\"));"
+        }
+      ]
+    }
+  ]
+}

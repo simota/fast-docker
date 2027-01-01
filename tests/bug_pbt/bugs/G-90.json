@@ -1,0 +1,43 @@
+{
+  "id": "G-90",
+  "commits": [
+    "a20d488"
+  ],
+  "source": "invariant review of the peer boundaries, tests/formal/README.md; RFC 1035 sections 3.1 and 3.5",
+  "title": "a long label was written with a wrong length and a reverse name with an extra label matched",
+  "contract": "A name is encoded within 63 and 255 bytes or not at all; a reverse name has four octets",
+  "status": "pbt",
+  "tests": [
+    "dns_wire::bug_pbt::g90_prop_names_encode_within_the_limits_or_not_at_all",
+    "dns_wire::bug_pbt::g90_prop_a_reverse_name_has_four_octets"
+  ],
+  "examples": [
+    "dns_wire::bug_pbt::g90_example_long_container_name_and_extra_reverse_label"
+  ],
+  "mutants": [
+    {
+      "name": "g90_length_cut_to_a_byte",
+      "kind": "revert",
+      "test": "dns_wire::bug_pbt::g90_prop_names_encode_within_the_limits_or_not_at_all",
+      "edits": [
+        {
+          "file": "src/dns_wire.rs",
+          "old": "v.push(u8::try_from(l.len()).ok().filter(|n| *n as usize <= MAX_LABEL)?);",
+          "new": "v.push(l.len() as u8);"
+        }
+      ]
+    },
+    {
+      "name": "g90_skips_what_is_no_octet",
+      "kind": "revert",
+      "test": "dns_wire::bug_pbt::g90_prop_a_reverse_name_has_four_octets",
+      "edits": [
+        {
+          "file": "src/dns_wire.rs",
+          "old": ".split('.').map(octet).collect::<Option<_>>()?;",
+          "new": ".split('.').filter_map(octet).collect();"
+        }
+      ]
+    }
+  ]
+}

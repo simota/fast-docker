@@ -1,0 +1,30 @@
+{
+  "id": "G-87",
+  "commits": [
+    "02ecac0"
+  ],
+  "source": "invariant review of the peer boundaries, tests/formal/README.md; gRPC over HTTP/2",
+  "title": "a '%' before a multi-byte character in a gRPC status message ended the engine",
+  "contract": "Every status message decodes without a panic; only '%' and two hexadecimal digits are one byte",
+  "status": "pbt",
+  "tests": [
+    "h2::bug_pbt_wire::g87_prop_any_status_message_decodes_as_the_model"
+  ],
+  "examples": [
+    "h2::bug_pbt_wire::g87_example_percent_before_a_two_byte_character"
+  ],
+  "mutants": [
+    {
+      "name": "g87_slice_of_the_text",
+      "kind": "revert",
+      "test": "h2::bug_pbt_wire::g87_prop_any_status_message_decodes_as_the_model",
+      "edits": [
+        {
+          "file": "src/h2.rs",
+          "old": "            let digit = |c: u8| (c as char).to_digit(16);\n            if let (Some(high), Some(low)) = (digit(b[i + 1]), digit(b[i + 2])) {\n                out.push((high << 4 | low) as u8);\n",
+          "new": "            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {\n                out.push(v);\n"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+{
+  "id": "G-92",
+  "commits": [
+    "f625bc5"
+  ],
+  "source": "invariant review of the peer boundaries, tests/formal/README.md; docker/go-connections nat.ParsePortSpec",
+  "title": "reversed, unequal and overflowing port ranges were accepted",
+  "contract": "A published range goes up, has a container port and is as long as the other range",
+  "status": "pbt",
+  "tests": [
+    "network::bug_pbt_ipam::g92_prop_published_ranges_are_whole"
+  ],
+  "examples": [
+    "network::bug_pbt_ipam::g92_example_ranges"
+  ],
+  "mutants": [
+    {
+      "name": "g92_reversed_range",
+      "kind": "revert",
+      "test": "network::bug_pbt_ipam::g92_prop_published_ranges_are_whole",
+      "edits": [
+        {
+          "file": "src/network.rs",
+          "old": "        if b < a {\n",
+          "new": "        if false {\n"
+        }
+      ]
+    },
+    {
+      "name": "g92_unequal_ranges",
+      "kind": "revert",
+      "test": "network::bug_pbt_ipam::g92_prop_published_ranges_are_whole",
+      "edits": [
+        {
+          "file": "src/network.rs",
+          "old": "if !host.is_empty() && c0 != c1 && h1 - h0 != c1 - c0 {",
+          "new": "if h1 < h0 {"
+        }
+      ]
+    }
+  ]
+}
