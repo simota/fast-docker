@@ -1,0 +1,39 @@
+{
+  "id": "G-104",
+  "commits": [
+    "8d9667e"
+  ],
+  "source": "invariant review of the peer boundaries, tests/formal/README.md",
+  "title": "an overlay network was reported as made or removed before any other manager had the change",
+  "contract": "Every overlay network change is a new revision, which the commit waits for",
+  "status": "pbt",
+  "tests": [
+    "swarm::bug_pbt::g104_prop_a_network_change_is_a_new_revision"
+  ],
+  "mutants": [
+    {
+      "name": "g104_create_without_a_revision",
+      "kind": "revert",
+      "test": "swarm::bug_pbt::g104_prop_a_network_change_is_a_new_revision",
+      "edits": [
+        {
+          "file": "src/network.rs",
+          "old": "        let n = create_local(name, opts)?;\n        crate::swarm::networks_changed()?;\n",
+          "new": "        let n = create_local(name, opts)?;\n"
+        }
+      ]
+    },
+    {
+      "name": "g104_remove_without_a_revision",
+      "kind": "revert",
+      "test": "swarm::bug_pbt::g104_prop_a_network_change_is_a_new_revision",
+      "edits": [
+        {
+          "file": "src/network.rs",
+          "old": "        remove_network(n)?;\n        crate::swarm::networks_changed()?;\n",
+          "new": "        remove_network(n)?;\n"
+        }
+      ]
+    }
+  ]
+}

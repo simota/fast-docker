@@ -1,0 +1,59 @@
+{
+  "id": "G-94",
+  "commits": [
+    "f625bc5"
+  ],
+  "source": "invariant review of the peer boundaries, tests/formal/README.md; moby v28.5.2 libnetwork/ipams/defaultipam newPoolData",
+  "title": "addresses outside the subnet, reserved ones and the gateway were given to containers",
+  "contract": "Every address given out is a usable address of the subnet, is not the gateway and has one owner",
+  "status": "pbt",
+  "tests": [
+    "network::bug_pbt_ipam::g94_prop_addresses_are_inside_free_and_not_the_gateway"
+  ],
+  "examples": [
+    "network::bug_pbt_ipam::g94_example_requested_addresses"
+  ],
+  "mutants": [
+    {
+      "name": "g94_request_outside",
+      "kind": "revert",
+      "test": "network::bug_pbt_ipam::g94_prop_addresses_are_inside_free_and_not_the_gateway",
+      "edits": [
+        {
+          "file": "src/network.rs",
+          "old": "    if !block.contains(ip) {\n        return Err(crate::errdefs::invalid_parameter(format!(\"no configured",
+          "new": "    if false {\n        return Err(crate::errdefs::invalid_parameter(format!(\"no configured"
+        },
+        {
+          "file": "src/network.rs",
+          "old": "    if !block.is_host(ip) || ip == gateway || ",
+          "new": "    if "
+        }
+      ]
+    },
+    {
+      "name": "g94_request_of_the_gateway",
+      "kind": "revert",
+      "test": "network::bug_pbt_ipam::g94_prop_addresses_are_inside_free_and_not_the_gateway",
+      "edits": [
+        {
+          "file": "src/network.rs",
+          "old": "    if !block.is_host(ip) || ip == gateway || ",
+          "new": "    if !block.is_host(ip) || "
+        }
+      ]
+    },
+    {
+      "name": "g94_ipv6_block_size_ignored",
+      "kind": "revert",
+      "test": "network::bug_pbt_ipam::g94_prop_addresses_are_inside_free_and_not_the_gateway",
+      "edits": [
+        {
+          "file": "src/ipam.rs",
+          "old": "high.min(AUTO_ADDRESSES)",
+          "new": "AUTO_ADDRESSES"
+        }
+      ]
+    }
+  ]
+}

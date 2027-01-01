@@ -1,0 +1,27 @@
+{
+  "id": "G-95",
+  "commits": [
+    "f625bc5"
+  ],
+  "source": "invariant review of the peer boundaries, tests/formal/README.md",
+  "title": "leases that could not be read counted as no leases, so an address got a second owner",
+  "contract": "Unreadable leases give out no address and stay as they are",
+  "status": "pbt",
+  "tests": [
+    "network::bug_pbt_ipam::g95_prop_unreadable_leases_give_out_no_address"
+  ],
+  "mutants": [
+    {
+      "name": "g95_unreadable_is_empty",
+      "kind": "revert",
+      "test": "network::bug_pbt_ipam::g95_prop_unreadable_leases_give_out_no_address",
+      "edits": [
+        {
+          "file": "src/network.rs",
+          "old": "Ok(util::read_json_optional(&leases_path(n))?.unwrap_or_default())",
+          "new": "Ok(util::read_json(&leases_path(n)).unwrap_or_default())"
+        }
+      ]
+    }
+  ]
+}

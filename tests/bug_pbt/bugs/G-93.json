@@ -1,0 +1,30 @@
+{
+  "id": "G-93",
+  "commits": [
+    "f625bc5"
+  ],
+  "source": "invariant review of the peer boundaries, tests/formal/README.md; moby v28.5.2 api/types/network ValidateIPAM",
+  "title": "a subnet with host bits and a gateway of another subnet were accepted",
+  "contract": "A network has a whole block, and its gateway is a usable address of it",
+  "status": "pbt",
+  "tests": [
+    "network::bug_pbt_ipam::g93_prop_a_network_has_a_whole_block_and_its_gateway_inside"
+  ],
+  "examples": [
+    "network::bug_pbt_ipam::g93_example_host_bits_and_foreign_gateway"
+  ],
+  "mutants": [
+    {
+      "name": "g93_subnet_not_checked",
+      "kind": "revert",
+      "test": "network::bug_pbt_ipam::g93_prop_a_network_has_a_whole_block_and_its_gateway_inside",
+      "edits": [
+        {
+          "file": "src/network.rs",
+          "old": "                validate_subnet(&x.0, x.1.as_deref())?;\n",
+          "new": ""
+        }
+      ]
+    }
+  ]
+}

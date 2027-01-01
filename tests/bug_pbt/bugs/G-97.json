@@ -1,0 +1,47 @@
+{
+  "id": "G-97",
+  "commits": [
+    "8d9667e"
+  ],
+  "source": "invariant review of the peer boundaries, tests/formal/README.md; tests/formal/tla/Swarm.tla VoteStaleRev; Raft section 5.4.1",
+  "title": "a manager that led voted with the revision it had as a follower, and a committed write was lost",
+  "contract": "A vote goes once a term, to a store at least as new as the voter's own",
+  "status": "pbt",
+  "tests": [
+    "swarm::bug_pbt::g97_prop_votes_go_once_a_term_to_a_store_as_new"
+  ],
+  "examples": [
+    "swarm::bug_pbt::g97_example_leader_keeps_its_vote_from_a_lagging_candidate"
+  ],
+  "mutants": [
+    {
+      "name": "g97_revision_as_follower",
+      "kind": "revert",
+      "test": "swarm::bug_pbt::g97_prop_votes_go_once_a_term_to_a_store_as_new",
+      "edits": [
+        {
+          "file": "src/swarm.rs",
+          "old": "fn handle_vote(body: &Value) -> Result<Value> {\n",
+          "new": "fn handle_vote(body: &Value) -> Result<Value> {\n    let before = parse_rev(require()?[\"_rev\"].as_str().unwrap_or_default());\n"
+        },
+        {
+          "file": "src/swarm.rs",
+          "old": "    let applied = applied_rev()?;\n    let cand_rev",
+          "new": "    let applied = before;\n    let cand_rev"
+        }
+      ]
+    },
+    {
+      "name": "g97_term_not_checked_again",
+      "kind": "analog",
+      "test": "swarm::bug_pbt::g97_prop_votes_go_once_a_term_to_a_store_as_new",
+      "edits": [
+        {
+          "file": "src/swarm.rs",
+          "old": "(voted.is_empty() || voted == cand) && cand_rev >= applied",
+          "new": "cand_rev >= applied"
+        }
+      ]
+    }
+  ]
+}

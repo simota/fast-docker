@@ -202,6 +202,18 @@ fn lock() -> Result<util::FileLock> {
     util::lock_file(&dir().join("lock"))
 }
 
+fn lock_as_leader() -> Result<(util::FileLock, Value)> {
+    let l = lock()?;
+    let s = require()?;
+    if worker_state(&s) {
+        return Err(err(503, WORKER_ERR));
+    }
+    if !is_leader() {
+        return Err(err(503, NO_LEADER));
+    }
+    Ok((l, s))
+}
+
 fn now() -> String {
     util::rfc3339(util::now_nanos())
 }
@@ -246,10 +258,18 @@ fn rev_path() -> PathBuf {
     dir().join("rev")
 }
 
-fn bump_rev() {
-    let Ok(_l) = util::lock_file(&dir().join("rev.lock")) else { return };
-    let (_, seq) = parse_rev(&current_rev());
-    let _ = util::write_atomic(&rev_path(), format!("{}:{}", term(), seq + 1).as_bytes());
+fn bump_rev() -> Result<()> {
+    let _l = util::lock_file(&dir().join("rev.lock"))?;
+    let (led, seq) = own_rev()?;
+    util::write_atomic(&rev_path(), format!("{}:{}", led, seq + 1).as_bytes())
+}
+
+fn own_rev() -> Result<(u64, u64)> {
+    match fs::read_to_string(rev_path()) {
+        Ok(rev) => Ok(parse_rev(&rev)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((0, 0)),
+        Err(e) => Err(anyhow!("read {}: {}", rev_path().display(), e)),
+    }
 }
 
 fn current_rev() -> String {
@@ -263,13 +283,12 @@ fn write_obj_quiet(kind: &str, v: &Value) -> Result<()> {
 
 fn write_obj(kind: &str, v: &Value) -> Result<()> {
     write_obj_quiet(kind, v)?;
-    bump_rev();
-    Ok(())
+    bump_rev()
 }
 
-fn delete_obj(kind: &str, id: &str) {
+fn delete_obj(kind: &str, id: &str) -> Result<()> {
     let _ = fs::remove_file(kind_dir(kind).join(format!("{}.json", id)));
-    bump_rev();
+    bump_rev()
 }
 
 fn public(v: &Value) -> Value {
@@ -554,14 +573,9 @@ pub fn init(req: &Value) -> Result<String> {
                 write_obj("nodes", &n)?;
             }
         }
-        update_raft(|r| {
-            r["Term"] = json!(r["Term"].as_u64().unwrap_or(0) + 1);
-            r["VotedFor"] = json!(me);
-            r["Leader"] = json!(me);
-            r["LeaderSeen"] = json!(now());
-        });
+        let new_term = candidacy(&me)?;
         drop(_l);
-        become_leader();
+        become_leader(new_term)?;
         ensure_daemon()?;
         kick();
         return Ok(me);
@@ -633,7 +647,9 @@ pub fn init(req: &Value) -> Result<String> {
     }
     save_state(&state)?;
     util::write_json(&raft_path(), &json!({"Term": 1, "VotedFor": node_id, "Leader": node_id, "LeaderSeen": t}))?;
+    util::write_atomic(&rev_path(), b"1:0")?;
     write_obj("nodes", &node)?;
+    drop(_l);
     if network::find("ingress").is_err() {
         network::create("ingress", network::CreateNet { driver: "overlay".into(), subnets: vec!["10.0.0.0/24".into()], ingress: true, ..Default::default() })?;
     }
@@ -641,7 +657,6 @@ pub fn init(req: &Value) -> Result<String> {
         let options = [(network::BRIDGE_NAME_OPTION, "docker_gwbridge"), (network::ICC_OPTION, "false"), (network::MASQUERADE_OPTION, "true")].into_iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
         network::create("docker_gwbridge", network::CreateNet { subnets: vec!["172.18.0.0/16".into()], options, ..Default::default() })?;
     }
-    drop(_l);
     ensure_daemon()?;
     Ok(node_id)
 }
@@ -795,8 +810,7 @@ pub fn update(version: Option<u64>, spec: &Value, rotate_worker: bool, rotate_ma
 }
 
 fn update_local(version: Option<u64>, spec: &Value, rotate_worker: bool, rotate_manager: bool, rotate_unlock: bool) -> Result<()> {
-    let _l = lock()?;
-    let mut s = require_manager()?;
+    let (_l, mut s) = lock_as_leader()?;
     check_version(&s, version)?;
     if spec.is_object() {
         s["Spec"] = spec.clone();
@@ -852,7 +866,7 @@ fn update_local(version: Option<u64>, spec: &Value, rotate_worker: bool, rotate_
     let i = next_index(&mut s);
     touch(&mut s, i);
     save_state(&s)?;
-    bump_rev();
+    bump_rev()?;
     Ok(())
 }
 
@@ -959,8 +973,7 @@ pub fn node_update(id: &str, version: Option<u64>, spec: &Value) -> Result<()> {
 }
 
 fn node_update_local(id: &str, version: Option<u64>, spec: &Value) -> Result<()> {
-    let _l = lock()?;
-    let mut s = require_manager()?;
+    let (_l, mut s) = lock_as_leader()?;
     let mut n = find_node(id, &s)?;
     check_version(&n, version)?;
     let nodes = read_all("nodes");
@@ -994,8 +1007,7 @@ pub fn node_remove(id: &str, force: bool) -> Result<()> {
 }
 
 fn node_remove_local(id: &str, force: bool) -> Result<()> {
-    let _l = lock()?;
-    let mut s = require_manager()?;
+    let (_l, mut s) = lock_as_leader()?;
     let n = find_node(id, &s)?;
     let nid = n["ID"].as_str().unwrap_or_default().to_string();
     if n["Spec"]["Role"] == "manager" {
@@ -1006,11 +1018,11 @@ fn node_remove_local(id: &str, force: bool) -> Result<()> {
     }
     for t in read_all("tasks") {
         if t["NodeID"] == nid.as_str() {
-            delete_task(&t);
+            delete_task(&t)?;
         }
     }
     release_node_ips(&n);
-    delete_obj("nodes", &nid);
+    delete_obj("nodes", &nid)?;
     next_index(&mut s);
     save_state(&s)?;
     drop(_l);
@@ -1163,8 +1175,7 @@ pub fn service_create(spec: &Value) -> Result<Value> {
 fn service_create_local(spec: &Value) -> Result<Value> {
     let mut spec = spec.clone();
     normalize_spec(&mut spec)?;
-    let _l = lock()?;
-    let mut state = require_manager()?;
+    let (_l, mut state) = lock_as_leader()?;
     let name = match spec["Name"].as_str().filter(|s| !s.is_empty()) {
         Some(n) => n.to_string(),
         None => container::generate_name(),
@@ -1202,8 +1213,7 @@ pub fn service_update(key: &str, version: Option<u64>, spec: &Value, rollback: b
 }
 
 fn service_update_local(key: &str, version: Option<u64>, spec: &Value, rollback: bool) -> Result<Value> {
-    let _l = lock()?;
-    let mut state = require_manager()?;
+    let (_l, mut state) = lock_as_leader()?;
     let mut svc = find_obj("services", key, "service")?;
     check_version(&svc, version)?;
     let old = svc["Spec"].clone();
@@ -1265,12 +1275,11 @@ pub fn service_remove(key: &str) -> Result<()> {
 
 fn service_remove_local(key: &str) -> Result<()> {
     let tasks = {
-        let _l = lock()?;
-        require_manager()?;
+        let _l = lock_as_leader()?;
         let svc = find_obj("services", key, "service")?;
         let sid = svc["ID"].as_str().unwrap_or_default().to_string();
         release_vips(&sid, &svc["Endpoint"], &[]);
-        delete_obj("services", &sid);
+        delete_obj("services", &sid)?;
         read_all("tasks").into_iter().filter(|t| t["ServiceID"] == sid.as_str()).collect::<Vec<_>>()
     };
     std::thread::scope(|scope| {
@@ -1287,8 +1296,11 @@ fn service_remove_local(key: &str) -> Result<()> {
             });
         }
     });
-    for t in &tasks {
-        delete_task(t);
+    {
+        let _l = lock_as_leader()?;
+        for t in &tasks {
+            delete_task(t)?;
+        }
     }
     kick();
     Ok(())
@@ -1324,11 +1336,12 @@ fn release_task_ips(t: &Value) {
     }
 }
 
-fn delete_task(t: &Value) {
+fn delete_task(t: &Value) -> Result<()> {
     let id = t["ID"].as_str().unwrap_or_default();
     release_task_ips(t);
-    delete_obj("tasks", id);
+    delete_obj("tasks", id)?;
     let _ = image::remove_tree(&kind_dir("run").join(id));
+    Ok(())
 }
 
 fn release_node_ips(n: &Value) {
@@ -1525,8 +1538,7 @@ pub fn secret_create(kind: &str, spec: &Value) -> Result<Value> {
 
 fn secret_create_local(kind: &str, spec: &Value) -> Result<Value> {
     use base64::Engine;
-    let _l = lock()?;
-    let mut state = require_manager()?;
+    let (_l, mut state) = lock_as_leader()?;
     let label = &kind[..kind.len() - 1];
     let name = spec["Name"].as_str().unwrap_or_default().to_string();
     if !valid_name(&name) {
@@ -1569,8 +1581,7 @@ pub fn secret_update(kind: &str, key: &str, version: Option<u64>, spec: &Value) 
 }
 
 fn secret_update_local(kind: &str, key: &str, version: Option<u64>, spec: &Value) -> Result<()> {
-    let _l = lock()?;
-    let mut state = require_manager()?;
+    let (_l, mut state) = lock_as_leader()?;
     let mut obj = find_obj(kind, key, &kind[..kind.len() - 1])?;
     check_version(&obj, version)?;
     if spec["Name"] != obj["Spec"]["Name"] {
@@ -1592,8 +1603,7 @@ pub fn secret_remove(kind: &str, key: &str) -> Result<()> {
 }
 
 fn secret_remove_local(kind: &str, key: &str) -> Result<()> {
-    let _l = lock()?;
-    require_manager()?;
+    let _l = lock_as_leader()?;
     let obj = find_obj(kind, key, &kind[..kind.len() - 1])?;
     let id = obj["ID"].as_str().unwrap_or_default();
     let (field, idkey) = if kind == "secrets" { ("Secrets", "SecretID") } else { ("Configs", "ConfigID") };
@@ -1605,7 +1615,7 @@ fn secret_remove_local(kind: &str, key: &str) -> Result<()> {
     if !users.is_empty() {
         return Err(err(400, format!("rpc error: code = InvalidArgument desc = {} '{}' is in use by the following service: {}", &kind[..kind.len() - 1], obj["Spec"]["Name"].as_str().unwrap_or_default(), users.join(", "))));
     }
-    delete_obj(kind, id);
+    delete_obj(kind, id)?;
     let _ = fs::remove_file(kind_dir(kind).join(format!("{}.data", id)));
     Ok(())
 }
@@ -1988,7 +1998,7 @@ fn age_nanos(ts: &Value) -> i64 {
 }
 
 fn refresh_nodes(state: &mut Value) -> Result<Vec<Value>> {
-    rotate_datapath_keys(state);
+    rotate_datapath_keys(state)?;
     let me = state["NodeID"].as_str().unwrap_or_default().to_string();
     let overlays: Vec<network::Network> = network::list()?.into_iter().filter(|n| n.driver == "overlay").collect();
     let mut nodes = read_all("nodes");
@@ -2029,7 +2039,7 @@ fn refresh_nodes(state: &mut Value) -> Result<Vec<Value>> {
                 let cert = issue_cert(state, &spki, &local_csr(), &me, "manager")?;
                 write_certs(root.as_str().unwrap_or_default(), &cert, None)?;
             }
-            bump_rev();
+            bump_rev()?;
         }
     }
     Ok(nodes)
@@ -2304,8 +2314,7 @@ pub fn reconcile() -> Result<()> {
     }
     let mut actions = Vec::new();
     {
-        let _l = lock()?;
-        let mut state = require()?;
+        let (_l, mut state) = lock_as_leader()?;
         plan(&mut state, &mut actions)?;
         save_state(&state)?;
     }
@@ -2330,15 +2339,15 @@ pub fn reconcile() -> Result<()> {
                     if let Some(c) = task_container(&t) {
                         let _ = ops::remove(&c, true, false);
                     }
-                    delete_task(&t);
+                    let _l = lock_as_leader()?;
+                    delete_task(&t)?;
                 }
             }
             Action::Start(id) => {
                 let (svc, task, state) = {
-                    let _l = lock()?;
+                    let (_l, mut state) = lock_as_leader()?;
                     let Ok(mut t) = util::read_json::<Value>(&kind_dir("tasks").join(format!("{}.json", id))) else { continue };
                     let Ok(svc) = util::read_json::<Value>(&kind_dir("services").join(format!("{}.json", t["ServiceID"].as_str().unwrap_or_default()))) else { continue };
-                    let mut state = require()?;
                     set_status(&mut t, "preparing", "preparing", "");
                     let i = next_index(&mut state);
                     touch(&mut t, i);
@@ -2347,8 +2356,7 @@ pub fn reconcile() -> Result<()> {
                     (svc, t, state)
                 };
                 let res = start_task(&svc, &task, &state);
-                let _l = lock()?;
-                let mut state = require()?;
+                let (_l, mut state) = lock_as_leader()?;
                 let Ok(mut t) = util::read_json::<Value>(&kind_dir("tasks").join(format!("{}.json", id))) else { continue };
                 match res {
                     Ok(c) => {
@@ -3091,8 +3099,7 @@ fn join_node(body: &Value, peer: Option<String>, role: &str) -> Result<Value> {
     if !is_leader() {
         return Ok(redirect());
     }
-    let _l = lock()?;
-    let mut s = require_manager()?;
+    let (_l, mut s) = lock_as_leader()?;
     let nid = new_id();
     let t = now();
     let i = next_index(&mut s);
@@ -3167,8 +3174,7 @@ fn sync_node(body: &Value) -> Result<Value> {
     if !is_leader() {
         return Ok(redirect());
     }
-    let _l = lock()?;
-    let mut s = require_manager()?;
+    let (_l, mut s) = lock_as_leader()?;
     let nid = body["NodeID"].as_str().unwrap_or_default();
     let mut n: Value = util::read_json(&kind_dir("nodes").join(format!("{}.json", nid))).map_err(|_| err(404, format!("node {} not found", nid)))?;
     let mut changed = false;
@@ -3234,8 +3240,7 @@ fn node_left(body: &Value) -> Result<Value> {
     if !is_leader() {
         return Ok(redirect());
     }
-    let _l = lock()?;
-    let mut s = require_manager()?;
+    let (_l, mut s) = lock_as_leader()?;
     let nid = body["NodeID"].as_str().unwrap_or_default();
     let mut n: Value = util::read_json(&kind_dir("nodes").join(format!("{}.json", nid))).map_err(|_| err(404, format!("node {} not found", nid)))?;
     n["Status"]["State"] = json!("down");
@@ -3414,14 +3419,9 @@ fn agent_sync() -> Result<bool> {
             }
         })?;
         if role == "manager" {
-            update_raft(|r| {
-                if rterm > r["Term"].as_u64().unwrap_or(0) {
-                    r["Term"] = json!(rterm);
-                    r["VotedFor"] = json!("");
-                }
-                r["Leader"] = json!(leader);
-                r["LeaderSeen"] = json!(now());
-            });
+            if !heard_from(&leader, rterm)? {
+                return Ok(false);
+            }
         } else if manager {
             let _ = fs::remove_file(raft_path());
         }
@@ -3455,7 +3455,7 @@ fn agent_loop() {
                 false
             }
         };
-        if manager && !is_leader() && age_nanos(&raft()["LeaderSeen"]) > deadline {
+        if manager && !is_leader() && raft().is_ok_and(|r| age_nanos(&r["LeaderSeen"]) > deadline) {
             campaign();
             deadline = election_timeout();
         }
@@ -3675,24 +3675,24 @@ fn raft_path() -> PathBuf {
     dir().join("raft.json")
 }
 
-fn raft() -> Value {
-    util::read_json(&raft_path()).unwrap_or(json!({}))
+fn raft() -> Result<Value> {
+    Ok(util::read_json_optional(&raft_path())?.unwrap_or_else(|| json!({})))
 }
 
-fn raft_mutex() -> &'static Mutex<()> {
-    static M: OnceLock<Mutex<()>> = OnceLock::new();
-    M.get_or_init(|| Mutex::new(()))
+fn update_raft<T>(f: impl FnOnce(&mut Value) -> T) -> Result<T> {
+    let _l = util::lock_file(&dir().join("raft.lock"))?;
+    let mut r = raft()?;
+    let out = f(&mut r);
+    util::write_json(&raft_path(), &r)?;
+    Ok(out)
 }
 
-fn update_raft(f: impl FnOnce(&mut Value)) {
-    let _g = raft_mutex().lock().unwrap();
-    let mut r = raft();
-    f(&mut r);
-    let _ = util::write_json(&raft_path(), &r);
+fn term_of(r: &Value) -> u64 {
+    r["Term"].as_u64().unwrap_or(0)
 }
 
 fn term() -> u64 {
-    raft()["Term"].as_u64().unwrap_or(0)
+    raft().map(|r| term_of(&r)).unwrap_or(0)
 }
 
 fn parse_rev(r: &str) -> (u64, u64) {
@@ -3700,24 +3700,24 @@ fn parse_rev(r: &str) -> (u64, u64) {
     (t.parse().unwrap_or(0), s.parse().unwrap_or(0))
 }
 
-fn applied_rev(s: &Value) -> String {
-    if is_leader() {
-        current_rev()
-    } else {
-        s["_rev"].as_str().unwrap_or_default().to_string()
-    }
+fn applied_rev() -> Result<(u64, u64)> {
+    Ok(own_rev()?.max(parse_rev(require()?["_rev"].as_str().unwrap_or_default())))
 }
 
 fn is_leader() -> bool {
-    match require() {
-        Ok(s) if !worker_state(&s) => raft()["Leader"] == s["NodeID"],
+    match (require(), raft()) {
+        (Ok(s), Ok(r)) if !worker_state(&s) => r["Leader"] == s["NodeID"],
         _ => false,
     }
 }
 
+fn leads(led: u64) -> bool {
+    is_leader() && term() == led
+}
+
 fn leader_id() -> Option<String> {
     let s = require().ok()?;
-    let r = raft();
+    let r = raft().ok()?;
     let l = r["Leader"].as_str().filter(|l| !l.is_empty())?.to_string();
     (l == s["NodeID"].as_str().unwrap_or_default() || age_nanos(&r["LeaderSeen"]) < LEADER_LEASE).then_some(l)
 }
@@ -3767,25 +3767,28 @@ pub fn forward(method: &str, args: Value) -> Result<Option<Value>> {
     Ok(Some(r["Result"].clone()))
 }
 
+pub fn networks_changed() -> Result<()> {
+    let _l = lock_as_leader()?;
+    bump_rev()
+}
+
+fn replicated(mgrs: &[&Value], me: &str, rev: (u64, u64), patient: bool) -> bool {
+    let acked = mgrs.iter().filter(|n| n["ID"] == me || parse_rev(n["_rev"].as_str().unwrap_or_default()) >= rev).count();
+    let ready = mgrs.iter().filter(|n| n["ID"] == me || age_nanos(&n["_lastSeen"]) < QUORUM_LEASE).count();
+    acked > mgrs.len() / 2 && (acked >= ready || !patient)
+}
+
 pub fn commit() -> Result<()> {
-    let s = require()?;
-    let me = s["NodeID"].as_str().unwrap_or_default().to_string();
-    let (term_now, seq) = parse_rev(&current_rev());
+    let me = require()?["NodeID"].as_str().unwrap_or_default().to_string();
+    let rev = own_rev()?;
     let start = std::time::Instant::now();
     loop {
         let nodes = read_all("nodes");
-        let mgrs = manager_nodes(&nodes);
-        if mgrs.len() <= 1 {
-            return Ok(());
+        let done = replicated(&manager_nodes(&nodes), &me, rev, start.elapsed() < Duration::from_secs(1));
+        if !leads(rev.0) {
+            return Err(err(503, NO_LEADER));
         }
-        let quorum = mgrs.len() / 2 + 1;
-        let acked = |n: &&Value| {
-            let (t, q) = parse_rev(n["_rev"].as_str().unwrap_or_default());
-            n["ID"] == me.as_str() || t > term_now || (t == term_now && q >= seq)
-        };
-        let ready: Vec<&&Value> = mgrs.iter().filter(|n| n["ID"] == me.as_str() || age_nanos(&n["_lastSeen"]) < QUORUM_LEASE).collect();
-        let n_acked = mgrs.iter().filter(|n| acked(n)).count();
-        if n_acked >= ready.len() || (n_acked >= quorum && start.elapsed() > Duration::from_secs(1)) {
+        if done {
             return Ok(());
         }
         if start.elapsed() > Duration::from_secs(5) {
@@ -3828,7 +3831,7 @@ fn shared_state(s: &Value) -> Value {
 fn replica(s: &Value) -> Result<Value> {
     use base64::Engine;
     let nets: Vec<network::Network> = network::list()?.into_iter().filter(|n| n.driver == "overlay").collect();
-    let leases: serde_json::Map<String, Value> = nets.iter().map(|n| (n.name.clone(), serde_json::to_value(network::leases_of(n)).unwrap_or_default())).collect();
+    let leases: serde_json::Map<String, Value> = nets.iter().map(|n| Ok((n.name.clone(), serde_json::to_value(network::leases_of(n)?)?))).collect::<Result<_>>()?;
     let mut out = json!({
         "State": shared_state(s),
         "Services": read_all("services"),
@@ -3849,42 +3852,68 @@ fn replica(s: &Value) -> Result<Value> {
     Ok(out)
 }
 
-fn become_leader() {
-    let Ok(s) = require() else { return };
-    let me = s["NodeID"].as_str().unwrap_or_default().to_string();
-    if let Some(r) = s["_rev"].as_str() {
-        let _ = util::write_atomic(&rev_path(), r.as_bytes());
-    }
+fn heard_from(leader: &str, led: u64) -> Result<bool> {
     update_raft(|r| {
+        if led < term_of(r) {
+            return false;
+        }
+        if led > term_of(r) {
+            r["Term"] = json!(led);
+            r["VotedFor"] = json!("");
+        }
+        r["Leader"] = json!(leader);
+        r["LeaderSeen"] = json!(now());
+        true
+    })
+}
+
+fn candidacy(me: &str) -> Result<u64> {
+    update_raft(|r| {
+        let new_term = term_of(r) + 1;
+        *r = json!({"Term": new_term, "VotedFor": me, "Leader": "", "LeaderSeen": now()});
+        new_term
+    })
+}
+
+fn become_leader(new_term: u64) -> Result<()> {
+    let l = lock()?;
+    let me = require()?["NodeID"].as_str().unwrap_or_default().to_string();
+    let (_, seq) = applied_rev()?;
+    update_raft(|r| {
+        if term_of(r) != new_term || r["VotedFor"] != me.as_str() {
+            return Err(err(503, NO_LEADER));
+        }
+        util::write_atomic(&rev_path(), format!("{}:{}", new_term, seq).as_bytes())?;
         r["Leader"] = json!(me);
         r["LeaderSeen"] = json!(now());
-    });
-    if let Ok(_l) = lock() {
-        for t in read_all("tasks") {
-            if t["NodeID"] == me.as_str() {
-                let _ = write_obj_quiet("tasks", &with_local_status(&t));
-            }
+        Ok(())
+    })??;
+    for t in read_all("tasks") {
+        if t["NodeID"] == me.as_str() {
+            let _ = write_obj_quiet("tasks", &with_local_status(&t));
         }
-        let _ = image::remove_tree(&kind_dir("local"));
-        let t = now();
-        for mut n in read_all("nodes") {
-            n["_lastSeen"] = json!(t);
-            if n["ID"] == me.as_str() {
-                n["Status"]["State"] = json!("ready");
-            }
-            let _ = write_obj_quiet("nodes", &n);
-        }
-        bump_rev();
     }
+    let _ = image::remove_tree(&kind_dir("local"));
+    let t = now();
+    for mut n in read_all("nodes") {
+        n["_lastSeen"] = json!(t);
+        if n["ID"] == me.as_str() {
+            n["Status"]["State"] = json!("ready");
+        }
+        let _ = write_obj_quiet("nodes", &n);
+    }
+    bump_rev()?;
+    drop(l);
     kick();
+    Ok(())
 }
 
 fn step_down(new_term: Option<u64>) {
-    let Ok(mut s) = require() else { return };
+    let Ok(s) = require() else { return };
     let me = s["NodeID"].as_str().unwrap_or_default().to_string();
-    let was_leader = raft()["Leader"] == me.as_str();
-    update_raft(|r| {
-        if let Some(t) = new_term.filter(|t| *t > r["Term"].as_u64().unwrap_or(0)) {
+    let was_leader = update_raft(|r| {
+        let was_leader = r["Leader"] == me.as_str();
+        if let Some(t) = new_term.filter(|t| *t > term_of(r)) {
             r["Term"] = json!(t);
             r["VotedFor"] = json!("");
             r["Leader"] = json!("");
@@ -3892,11 +3921,12 @@ fn step_down(new_term: Option<u64>) {
         if was_leader {
             r["Leader"] = json!("");
         }
+        was_leader
     });
-    if !was_leader {
+    if !matches!(was_leader, Ok(true)) {
         return;
     }
-    if let Ok(_l) = lock() {
+    if let (Ok(_l), Ok(mut s)) = (lock(), require()) {
         let _ = fs::create_dir_all(kind_dir("local"));
         for t in read_all("tasks") {
             let lp = kind_dir("local").join(format!("{}.json", t["ID"].as_str().unwrap_or_default()));
@@ -3904,7 +3934,9 @@ fn step_down(new_term: Option<u64>) {
                 let _ = util::write_json(&lp, &json!({"Status": t["Status"]}));
             }
         }
-        s["_rev"] = json!(current_rev());
+        if let Ok((t, seq)) = applied_rev() {
+            s["_rev"] = json!(format!("{}:{}", t, seq));
+        }
         let _ = save_state(&s);
     }
 }
@@ -3937,15 +3969,8 @@ fn campaign() {
     if !mgrs.iter().any(|n| n["ID"] == me.as_str()) {
         return;
     }
-    let mut new_term = 0;
-    update_raft(|r| {
-        new_term = r["Term"].as_u64().unwrap_or(0) + 1;
-        r["Term"] = json!(new_term);
-        r["VotedFor"] = json!(me);
-        r["Leader"] = json!("");
-        r["LeaderSeen"] = json!(now());
-    });
-    let (rt, rs) = parse_rev(s["_rev"].as_str().unwrap_or_default());
+    let Ok(new_term) = candidacy(&me) else { return };
+    let Ok((rt, rs)) = applied_rev() else { return };
     let Ok(tls) = local_tls("swarm-manager") else { return };
     let quorum = mgrs.len() / 2 + 1;
     let peers: Vec<String> = mgrs.iter().filter(|n| n["ID"] != me.as_str()).map(|n| manager_addr(n)).collect();
@@ -3959,13 +3984,14 @@ fn campaign() {
         return;
     }
     let votes = 1 + replies.iter().filter(|r| r["Granted"].as_bool().unwrap_or(false)).count();
-    if votes >= quorum && term() == new_term {
-        become_leader();
+    if votes >= quorum {
+        if let Err(e) = become_leader(new_term) {
+            eprintln!("swarm election in term {}: {:#}", new_term, e);
+        }
     }
 }
 
 fn handle_vote(body: &Value) -> Result<Value> {
-    let s = require()?;
     let cand = body["CandidateID"].as_str().unwrap_or_default().to_string();
     let t = body["Term"].as_u64().unwrap_or(0);
     let cur = term();
@@ -3976,17 +4002,17 @@ fn handle_vote(body: &Value) -> Result<Value> {
     if t > cur {
         step_down(Some(t));
     }
-    let (mt, ms) = parse_rev(&applied_rev(&s));
+    let applied = applied_rev()?;
     let cand_rev = (body["RevTerm"].as_u64().unwrap_or(0), body["RevSeq"].as_u64().unwrap_or(0));
-    let mut granted = false;
-    update_raft(|r| {
+    let granted = update_raft(|r| {
         let voted = r["VotedFor"].as_str().unwrap_or_default();
-        if (voted.is_empty() || voted == cand) && cand_rev >= (mt, ms) {
+        let granted = term_of(r) == t && (voted.is_empty() || voted == cand) && cand_rev >= applied;
+        if granted {
             r["VotedFor"] = json!(cand);
             r["LeaderSeen"] = json!(now());
-            granted = true;
         }
-    });
+        granted
+    })?;
     Ok(json!({"Term": term(), "Granted": granted}))
 }
 
@@ -4098,7 +4124,7 @@ fn datapath_key_interval() -> i64 {
     std::env::var("FAST_DOCKER_DATAPATH_KEY_INTERVAL").ok().and_then(|v| v.parse::<i64>().ok()).filter(|v| *v > 0).map(|v| v * NS).unwrap_or(12 * 3600 * NS)
 }
 
-fn rotate_datapath_keys(state: &mut Value) {
+fn rotate_datapath_keys(state: &mut Value) -> Result<()> {
     let interval = datapath_key_interval();
     let phase = KEY_PHASE_MAX.min(interval / 2);
     let present = |s: &Value, k: &str| s[k].as_str().map(|v| !v.is_empty()).unwrap_or(false);
@@ -4124,6 +4150,11 @@ fn rotate_datapath_keys(state: &mut Value) {
         state["_dpNextAt"] = json!(now());
     }
     if *state != before {
-        bump_rev();
+        bump_rev()?;
     }
+    Ok(())
 }
+
+#[cfg(test)]
+#[path = "bug_pbt/swarm_consensus.rs"]
+mod bug_pbt;

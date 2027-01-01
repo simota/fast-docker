@@ -1,0 +1,27 @@
+{
+  "id": "G-100",
+  "commits": [
+    "8d9667e"
+  ],
+  "source": "invariant review of the peer boundaries, tests/formal/README.md",
+  "title": "two processes of a node changed raft.json at once and one change, such as a vote, was lost",
+  "contract": "Every change of the vote record is kept",
+  "status": "pbt",
+  "tests": [
+    "swarm::bug_pbt::g100_prop_every_process_keeps_the_votes_of_the_others"
+  ],
+  "mutants": [
+    {
+      "name": "g100_lock_of_one_process",
+      "kind": "revert",
+      "test": "swarm::bug_pbt::g100_prop_every_process_keeps_the_votes_of_the_others",
+      "edits": [
+        {
+          "file": "src/swarm.rs",
+          "old": "    let _l = util::lock_file(&dir().join(\"raft.lock\"))?;\n",
+          "new": "    static M: Mutex<()> = Mutex::new(());\n    let _l = M.lock().unwrap();\n"
+        }
+      ]
+    }
+  ]
+}

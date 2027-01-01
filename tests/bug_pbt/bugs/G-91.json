@@ -1,0 +1,30 @@
+{
+  "id": "G-91",
+  "commits": [
+    "f625bc5"
+  ],
+  "source": "invariant review of the peer boundaries, tests/formal/README.md; Go net.ParseMAC",
+  "title": "a MAC address with a group that is no octet was accepted without it",
+  "contract": "A MAC address is six octets of two hexadecimal digits and nothing else",
+  "status": "pbt",
+  "tests": [
+    "network::bug_pbt_ipam::g91_prop_a_mac_address_is_six_octets"
+  ],
+  "examples": [
+    "network::bug_pbt_ipam::g91_example_junk_octet"
+  ],
+  "mutants": [
+    {
+      "name": "g91_skips_bad_groups",
+      "kind": "revert",
+      "test": "network::bug_pbt_ipam::g91_prop_a_mac_address_is_six_octets",
+      "edits": [
+        {
+          "file": "src/network.rs",
+          "old": "s.split(separator).map(group).collect::<Option<String>>()?;",
+          "new": "s.split(separator).filter_map(group).collect::<String>();"
+        }
+      ]
+    }
+  ]
+}

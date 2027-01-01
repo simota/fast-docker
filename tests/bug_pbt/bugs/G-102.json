@@ -1,0 +1,27 @@
+{
+  "id": "G-102",
+  "commits": [
+    "8d9667e"
+  ],
+  "source": "invariant review of the peer boundaries, tests/formal/README.md",
+  "title": "a vote record that could not be read counted as an empty one, which allows a second vote in a term",
+  "contract": "An unreadable vote record is an error and stays as it is",
+  "status": "pbt",
+  "tests": [
+    "swarm::bug_pbt::g102_prop_an_unreadable_vote_record_is_not_an_empty_one"
+  ],
+  "mutants": [
+    {
+      "name": "g102_unreadable_is_empty",
+      "kind": "revert",
+      "test": "swarm::bug_pbt::g102_prop_an_unreadable_vote_record_is_not_an_empty_one",
+      "edits": [
+        {
+          "file": "src/swarm.rs",
+          "old": "Ok(util::read_json_optional(&raft_path())?.unwrap_or_else(|| json!({})))",
+          "new": "Ok(util::read_json(&raft_path()).unwrap_or(json!({})))"
+        }
+      ]
+    }
+  ]
+}

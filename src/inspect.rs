@@ -493,7 +493,7 @@ pub fn network(n: &Network) -> anyhow::Result<Value> {
     });
     if api_at_least(52) && !n.subnet.is_empty() {
         let (_, len) = n.prefix();
-        let in_use = 3 + network::leases_of(n).len() as u64;
+        let in_use = 3 + network::leases_of(n)?.len() as u64;
         let total = 1u64 << (32 - u32::from(len.min(32)));
         v["Status"] = json!({"IPAM": {"Subnets": {n.subnet.clone(): {"IPsInUse": in_use, "DynamicIPsAvailable": total.saturating_sub(in_use)}}}});
     }

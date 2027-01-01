@@ -1,4 +1,5 @@
 use crate::container::{self, Container, EndpointState, NetAttach, PortBinding};
+use crate::ipam::Block;
 use crate::netlink::{if_index, Netlink};
 use crate::util;
 use anyhow::{anyhow, bail, Context, Result};
@@ -7,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{Read, Write};
-use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, TcpListener, TcpStream, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, TcpListener, TcpStream, UdpSocket};
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -255,6 +256,7 @@ pub fn create(name: &str, opts: CreateNet) -> Result<Network> {
             return Ok(serde_json::from_value(v)?);
         }
         let n = create_local(name, opts)?;
+        crate::swarm::networks_changed()?;
         crate::swarm::commit()?;
         return Ok(n);
     }
@@ -268,32 +270,31 @@ pub fn create(name: &str, opts: CreateNet) -> Result<Network> {
     Ok(n)
 }
 
-fn ipv4_range(cidr: &str) -> Option<(u32, u32)> {
-    let (ip, len) = cidr.split_once('/')?;
-    let ip: Ipv4Addr = ip.parse().ok()?;
-    let len: u32 = len.parse().ok().filter(|l| *l <= 32)?;
-    let mask = if len == 0 { 0 } else { u32::MAX << (32 - len) };
-    let start = u32::from(ip) & mask;
-    Some((start, start | !mask))
-}
-
-fn ipv6_range(cidr: &str) -> Option<(u128, u128)> {
-    let (ip, len) = cidr.split_once('/')?;
-    let ip: Ipv6Addr = ip.parse().ok()?;
-    let len: u32 = len.parse().ok().filter(|l| *l <= 128)?;
-    let mask = if len == 0 { 0 } else { u128::MAX << (128 - len) };
-    let start = u128::from(ip) & mask;
-    Some((start, start | !mask))
-}
-
 fn subnets_overlap(a: &str, b: &str) -> bool {
-    if let (Some((a0, a1)), Some((b0, b1))) = (ipv6_range(a), ipv6_range(b)) {
-        return a0 <= b1 && b0 <= a1;
+    matches!((Block::parse(a), Block::parse(b)), (Some(a), Some(b)) if a.overlaps(&b))
+}
+
+fn validate_subnet(subnet: &str, gateway: Option<&str>) -> Result<()> {
+    let invalid = |what: String| crate::errdefs::invalid_parameter(format!("invalid network config:\n{}", what));
+    let block = Block::parse(subnet).ok_or_else(|| invalid(format!("invalid subnet {}: invalid CIDR block notation", subnet)))?;
+    let (ip, len) = subnet.split_once('/').unwrap_or_default();
+    if ip.parse() != Ok(block.address(0)) {
+        return Err(invalid(format!("invalid subnet {}: it should be {}/{}", subnet, block.address(0), len)));
     }
-    match (ipv4_range(a), ipv4_range(b)) {
-        (Some((a0, a1)), Some((b0, b1))) => a0 <= b1 && b0 <= a1,
-        _ => false,
+    let Some(gateway) = gateway.filter(|g| !g.is_empty()) else { return Ok(()) };
+    let ip: IpAddr = gateway.parse().map_err(|_| invalid(format!("invalid gateway {}: invalid address", gateway)))?;
+    if !block.contains(ip) {
+        return Err(invalid(format!("invalid gateway {}: parent subnet {} doesn't contain this address", gateway, subnet)));
     }
+    if !block.is_host(ip) {
+        bail!("failed to allocate gateway ({}): Address already in use", gateway);
+    }
+    Ok(())
+}
+
+fn default_gateway(subnet: &str) -> Result<String> {
+    let block = Block::parse(subnet).ok_or_else(|| anyhow!("invalid subnet {}", subnet))?;
+    Ok(block.lowest_host().ok_or_else(|| anyhow!("no available addresses in {}", subnet))?.to_string())
 }
 
 fn create_local(name: &str, opts: CreateNet) -> Result<Network> {
@@ -337,9 +338,13 @@ fn create_local(name: &str, opts: CreateNet) -> Result<Network> {
     };
     let used: Vec<String> = all.iter().filter(|n| !n.subnet.is_empty()).map(|n| n.subnet.clone()).collect();
     let routes = host_route_subnets(DEFAULT_BRIDGE);
-    let subnet_auto = ipam_pick.is_none() && pick(false).is_none();
+    let uses_plugin = ipam_pick.is_some();
+    let subnet_auto = !uses_plugin && pick(false).is_none();
     let (subnet, gw4) = match ipam_pick.or_else(|| pick(false)) {
         Some(x) => {
+            if !uses_plugin {
+                validate_subnet(&x.0, x.1.as_deref())?;
+            }
             if driver == "bridge" && used.iter().any(|u| subnets_overlap(u, &x.0)) {
                 bail!("invalid pool request: Pool overlaps with other one on this address space");
             }
@@ -350,9 +355,7 @@ fn create_local(name: &str, opts: CreateNet) -> Result<Network> {
             (s, None)
         }
     };
-    let (base, _) = subnet.split_once('/').ok_or_else(|| anyhow!("invalid subnet {}", subnet))?;
-    let base: Ipv4Addr = base.parse().with_context(|| format!("invalid subnet {}", subnet))?;
-    let gateway = gw4.unwrap_or_else(|| Ipv4Addr::from(u32::from(base) + 1).to_string());
+    let gateway = gw4.map_or_else(|| default_gateway(&subnet), Ok)?;
     let id = if driver == "overlay" { crate::swarm::new_id() } else { util::random_id() };
     let mut options = opts.options.clone();
     if driver == "overlay" && !options.contains_key(VXLAN_OPTION) {
@@ -361,6 +364,9 @@ fn create_local(name: &str, opts: CreateNet) -> Result<Network> {
         options.insert(VXLAN_OPTION.into(), vni.to_string());
     }
     let explicit6 = pick(true);
+    if let Some((s6, g6)) = &explicit6 {
+        validate_subnet(s6, g6.as_deref())?;
+    }
     if let Some((s6, _)) = explicit6.as_ref().filter(|_| driver == "bridge") {
         if all.iter().any(|n| subnets_overlap(&n.subnet6, s6)) {
             bail!("invalid pool request: Pool overlaps with other one on this address space");
@@ -373,9 +379,8 @@ fn create_local(name: &str, opts: CreateNet) -> Result<Network> {
             let b = hex::decode(&util::random_id_stable(&id, "ipv6")[..10]).unwrap_or_default();
             (format!("fd{:02x}:{:02x}{:02x}:{:02x}{:02x}::/64", b[0], b[1], b[2], b[3], b[4]), None)
         });
-        let (b6, _) = s6.split_once('/').ok_or_else(|| anyhow!("invalid subnet {}", s6))?;
-        let b6: Ipv6Addr = b6.parse().with_context(|| format!("invalid subnet {}", s6))?;
-        (s6, g6.unwrap_or_else(|| Ipv6Addr::from(u128::from(b6) + 1).to_string()))
+        let g6 = g6.map_or_else(|| default_gateway(&s6), Ok)?;
+        (s6, g6)
     } else {
         (String::new(), String::new())
     };
@@ -443,6 +448,7 @@ pub fn remove(name: &str) -> Result<()> {
             return Ok(());
         }
         remove_network(n)?;
+        crate::swarm::networks_changed()?;
         return crate::swarm::commit();
     }
     remove_network(n)
@@ -555,8 +561,8 @@ fn iptables_nat(n: &Network, add: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn leases_of(n: &Network) -> BTreeMap<String, String> {
-    util::read_json(&leases_path(n)).unwrap_or_default()
+pub fn leases_of(n: &Network) -> Result<BTreeMap<String, String>> {
+    Ok(util::read_json_optional(&leases_path(n))?.unwrap_or_default())
 }
 
 pub fn set_leases(n: &Network, leases: &BTreeMap<String, String>) -> Result<()> {
@@ -620,6 +626,25 @@ fn leases_path(n: &Network) -> PathBuf {
     net_root().join(format!("{}.leases.json", n.name))
 }
 
+fn passes_to(owner: &str, cid: &str) -> bool {
+    owner.strip_prefix("task-").is_some_and(|task| Container::load(cid).is_ok_and(|c| c.spec.labels.get("com.docker.swarm.task.id").is_some_and(|id| id == task)))
+}
+
+fn pick_address(n: &Network, leases: &BTreeMap<String, String>, cid: &str, block: Option<Block>, gateway: IpAddr, requested: Option<IpAddr>) -> Result<IpAddr> {
+    let block = block.ok_or_else(|| anyhow!("network {} has an invalid subnet", n.name))?;
+    let Some(ip) = requested else {
+        let family = if gateway.is_ipv4() { "IPv4" } else { "IPv6" };
+        return block.free_host(|ip| ip == gateway || leases.contains_key(&ip.to_string())).ok_or_else(|| anyhow!("no available {} addresses on this network's address pools", family));
+    };
+    if !block.contains(ip) {
+        return Err(crate::errdefs::invalid_parameter(format!("no configured subnet or ip-range contain the IP address {}", ip)));
+    }
+    if !block.is_host(ip) || ip == gateway || leases.get(&ip.to_string()).is_some_and(|owner| !passes_to(owner, cid)) {
+        bail!("Address already in use");
+    }
+    Ok(ip)
+}
+
 pub fn allocate(n: &Network, cid: &str, req4: Option<Ipv4Addr>, req6: Option<Ipv6Addr>) -> Result<(Ipv4Addr, Option<Ipv6Addr>)> {
     if n.uses_ipam_plugin() {
         let ipam = crate::plugins::get(&n.ipam_driver, "IpamDriver")?;
@@ -627,14 +652,14 @@ pub fn allocate(n: &Network, cid: &str, req4: Option<Ipv4Addr>, req6: Option<Ipv
         let addr = r["Address"].as_str().unwrap_or_default().split('/').next().unwrap_or_default().to_string();
         let ip: Ipv4Addr = addr.parse().with_context(|| format!("{}: invalid address {}", n.ipam_driver, addr))?;
         let _l = net_lock()?;
-        let mut leases: BTreeMap<String, String> = util::read_json(&leases_path(n)).unwrap_or_default();
+        let mut leases = leases_of(n)?;
         leases.insert(ip.to_string(), cid.to_string());
         fs::create_dir_all(net_root())?;
         util::write_json(&leases_path(n), &leases)?;
         return Ok((ip, None));
     }
     let _l = net_lock()?;
-    let mut leases: BTreeMap<String, String> = util::read_json(&leases_path(n)).unwrap_or_default();
+    let mut leases = leases_of(n)?;
     // Drop leases whose owner is gone. Only the owners are loaded (O(leases),
     // not O(stored containers)); an owner with several leases is checked once.
     let mut live: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
@@ -645,41 +670,20 @@ pub fn allocate(n: &Network, cid: &str, req4: Option<Ipv4Addr>, req6: Option<Ipv
     }
     leases.retain(|_, owner| owner != cid && live[owner]);
     let (base, len) = n.prefix();
-    let base = u32::from(base);
-    let size = 1u32 << (32 - len as u32);
-    let gw = u32::from(n.gateway_ip());
-    let ip = match req4 {
-        Some(ip) => {
-            if leases.get(&ip.to_string()).map(|o| !o.starts_with("task-")).unwrap_or(false) {
-                bail!("Address already in use");
-            }
-            ip
-        }
-        None => (2..size - 1)
-            .map(|i| base + i)
-            .filter(|ip| *ip != gw)
-            .map(Ipv4Addr::from)
-            .find(|ip| !leases.contains_key(&ip.to_string()))
-            .ok_or_else(|| anyhow!("no available IPv4 addresses on this network's address pools"))?,
+    let ip = match pick_address(n, &leases, cid, Block::new(base.into(), len.into()), n.gateway_ip().into(), req4.map(IpAddr::V4))? {
+        IpAddr::V4(ip) => ip,
+        IpAddr::V6(ip) => bail!("{} is not an IPv4 address", ip),
     };
     leases.insert(ip.to_string(), cid.to_string());
     let ip6 = match n.prefix6() {
-        Some((b6, _)) => {
-            let gw6 = n.gateway6_ip();
-            let v = match req6 {
-                Some(v) => {
-                    if leases.contains_key(&v.to_string()) {
-                        bail!("Address already in use");
-                    }
-                    v
-                }
-                None => (2u128..1 << 20)
-                    .map(|i| Ipv6Addr::from(u128::from(b6) + i))
-                    .find(|v| Some(*v) != gw6 && !leases.contains_key(&v.to_string()))
-                    .ok_or_else(|| anyhow!("no available IPv6 addresses"))?,
+        Some((base, len)) => {
+            let gateway = n.gateway6_ip().unwrap_or(base);
+            let ip = match pick_address(n, &leases, cid, Block::new(base.into(), len.into()), gateway.into(), req6.map(IpAddr::V6))? {
+                IpAddr::V6(ip) => ip,
+                IpAddr::V4(ip) => bail!("{} is not an IPv6 address", ip),
             };
-            leases.insert(v.to_string(), cid.to_string());
-            Some(v)
+            leases.insert(ip.to_string(), cid.to_string());
+            Some(ip)
         }
         None => None,
     };
@@ -691,8 +695,7 @@ pub fn allocate(n: &Network, cid: &str, req4: Option<Ipv4Addr>, req6: Option<Ipv
 pub fn release_ip(net_name: &str, cid: &str) {
     if let Ok(n) = find(net_name) {
         if let Ok(_l) = net_lock() {
-            let mut leases: BTreeMap<String, String> =
-                util::read_json(&leases_path(&n)).unwrap_or_default();
+            let Ok(mut leases) = leases_of(&n) else { return };
             if n.uses_ipam_plugin() {
                 if let Ok(ipam) = crate::plugins::get(&n.ipam_driver, "IpamDriver") {
                     for (ip, owner) in &leases {
@@ -727,8 +730,13 @@ pub fn mac_string(m: [u8; 6]) -> String {
 }
 
 pub fn parse_mac(s: &str) -> Option<[u8; 6]> {
-    let v: Vec<u8> = s.split(':').filter_map(|x| u8::from_str_radix(x, 16).ok()).collect();
-    v.try_into().ok()
+    let (separator, width) = match *s.as_bytes().get(2)? {
+        b @ (b':' | b'-') => (b as char, 2),
+        _ => ('.', 4),
+    };
+    let group = |x: &str| (x.len() == width && x.bytes().all(|b| b.is_ascii_hexdigit())).then(|| x.to_string());
+    let digits = s.split(separator).map(group).collect::<Option<String>>()?;
+    hex::decode(digits).ok()?.try_into().ok()
 }
 
 #[derive(Clone)]
@@ -996,19 +1004,21 @@ pub fn parse_publish(spec: &str) -> Result<Vec<PortBinding>> {
         _ => bail!("invalid publish spec {}", spec),
     };
     let range = |s: &str| -> Result<(u16, u16)> {
-        if s.is_empty() {
-            return Ok((0, 0));
+        let (a, b) = s.split_once('-').unwrap_or((s, s));
+        let (a, b) = (a.parse()?, b.parse()?);
+        if b < a {
+            bail!("invalid range specified for port: {}", s);
         }
-        match s.split_once('-') {
-            Some((a, b)) => Ok((a.parse()?, b.parse()?)),
-            None => {
-                let v = s.parse()?;
-                Ok((v, v))
-            }
-        }
+        Ok((a, b))
     };
+    if ctr.is_empty() {
+        bail!("no port specified: {}<empty>", spec);
+    }
     let (c0, c1) = range(ctr).with_context(|| format!("invalid containerPort: {}", ctr))?;
-    let (h0, _h1) = range(host).with_context(|| format!("invalid hostPort: {}", host))?;
+    let (h0, h1) = if host.is_empty() { (0, 0) } else { range(host).with_context(|| format!("invalid hostPort: {}", host))? };
+    if !host.is_empty() && c0 != c1 && h1 - h0 != c1 - c0 {
+        bail!("invalid ranges specified for container and host Ports: {} and {}", ctr, host);
+    }
     let mut out = Vec::new();
     for (i, cp) in (c0..=c1).enumerate() {
         out.push(PortBinding {
@@ -1367,3 +1377,7 @@ mod bug_pbt_g4b;
 #[cfg(test)]
 #[path = "bug_pbt/network_g9.rs"]
 mod bug_pbt_g9;
+
+#[cfg(test)]
+#[path = "bug_pbt/network_ipam.rs"]
+mod bug_pbt_ipam;

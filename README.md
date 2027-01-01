@@ -83,6 +83,7 @@ fast-docker run --rm alpine echo hello
 - CLI/API parity (inside `scripts/dev.sh bash`, or any root shell with cgroup v2 and a docker CLI): `FAST_DOCKER=target/release/fast-docker DOCKER=docker-cli tests/compat/cli_api_parity.sh` runs the same commands through `fast-docker` and through the docker CLI against fast-docker's Engine API and fails on any difference
 - Compose differential check against docker compose on the same engine (inside `scripts/dev.sh bash`, with `fast-docker system service --socket /var/run/docker.sock` running): `tests/compat/compose_diff.py [CASE...]`
 - Past-bug property tests: `cargo test bug_pbt`; records, mutants and system tests in [tests/bug_pbt/README.md](tests/bug_pbt/README.md)
+- Proofs and model checks (Kani, TLA+, z3) with the list of invariants they cover: [tests/formal/README.md](tests/formal/README.md)
 - Container store (contract S1-S5 and index invariants in `src/container.rs`): `cargo test container::`
   - Mutation checks: `tests/mutants_lookup.sh`, `tests/mutants_live.sh`
   - As root against a real binary: `tests/compat/lookup_stress.py`, `tests/compat/live_stress.py`, `tests/compat/dns_freshness.sh`, `python3 tests/compat/store_consistency.py --binary target/release/fast-docker --output store-consistency.json`
@@ -138,7 +139,7 @@ Containers
 Networking
 
 - `src/dns_forward.rs` — DNS forwarding over UDP and TCP and the Mac's nameservers, shared by the embedded DNS and the macOS VM host
-- `src/network.rs`, `src/netlink.rs`, `src/dns.rs` — bridge networks (IPv4/IPv6, multi-network, connect/disconnect), IPAM, port publishing, embedded DNS at 127.0.0.11
+- `src/network.rs`, `src/ipam.rs`, `src/netlink.rs`, `src/dns.rs`, `src/dns_wire.rs` — bridge networks (IPv4/IPv6, multi-network, connect/disconnect), IPAM, port publishing, embedded DNS at 127.0.0.11
 
 Images and builds
 

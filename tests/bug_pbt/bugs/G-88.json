@@ -1,0 +1,47 @@
+{
+  "id": "G-88",
+  "commits": [
+    "02ecac0"
+  ],
+  "source": "invariant review of the peer boundaries, tests/formal/README.md; tests/formal/tla/Flow.tla ResetWithoutWake; RFC 9113 section 5.4.2",
+  "title": "a sender waiting for credit slept on after the peer reset its stream",
+  "contract": "RST_STREAM ends a waiting send of that stream",
+  "status": "pbt",
+  "tests": [
+    "h2::bug_pbt_wire::g88_prop_a_reset_ends_a_waiting_send"
+  ],
+  "examples": [
+    "h2::bug_pbt_wire::g88_example_other_streams_go_on_after_a_reset"
+  ],
+  "mutants": [
+    {
+      "name": "g88_reset_keeps_the_window",
+      "kind": "revert",
+      "test": "h2::bug_pbt_wire::g88_prop_a_reset_ends_a_waiting_send",
+      "edits": [
+        {
+          "file": "src/h2.rs",
+          "old": "                    self.forget(id);\n                    self.cv.notify_all();",
+          "new": "                    self.streams.lock().unwrap().remove(&id);"
+        },
+        {
+          "file": "src/h2.rs",
+          "old": "                    let Some(&sw) = win.streams.get(&id) else {\n                        bail!(\"http2: stream {} is closed\", id);\n                    };",
+          "new": "                    let initial = win.initial;\n                    let sw = *win.streams.entry(id).or_insert(initial);"
+        }
+      ]
+    },
+    {
+      "name": "g88_reset_without_wake",
+      "kind": "analog",
+      "test": "h2::bug_pbt_wire::g88_prop_a_reset_ends_a_waiting_send",
+      "edits": [
+        {
+          "file": "src/h2.rs",
+          "old": "                    self.forget(id);\n                    self.cv.notify_all();",
+          "new": "                    self.forget(id);"
+        }
+      ]
+    }
+  ]
+}

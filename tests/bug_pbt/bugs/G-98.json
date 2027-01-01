@@ -1,0 +1,42 @@
+{
+  "id": "G-98",
+  "commits": [
+    "8d9667e"
+  ],
+  "source": "invariant review of the peer boundaries, tests/formal/README.md; tests/formal/tla/Swarm.tla CommitWithoutQuorum and CommitAfterLoss",
+  "title": "a write was reported as committed without a majority, or after another leader had replaced it",
+  "contract": "A commit has a majority of the managers and a leader that still leads the term of the write",
+  "status": "pbt",
+  "tests": [
+    "swarm::bug_pbt::g98_prop_a_commit_has_a_majority_and_its_leader"
+  ],
+  "examples": [
+    "swarm::bug_pbt::g98_example_no_other_manager_has_the_write"
+  ],
+  "mutants": [
+    {
+      "name": "g98_ready_managers_are_enough",
+      "kind": "revert",
+      "test": "swarm::bug_pbt::g98_prop_a_commit_has_a_majority_and_its_leader",
+      "edits": [
+        {
+          "file": "src/swarm.rs",
+          "old": "acked > mgrs.len() / 2 && (acked >= ready || !patient)",
+          "new": "acked >= ready || (acked > mgrs.len() / 2 && !patient)"
+        }
+      ]
+    },
+    {
+      "name": "g98_leader_not_checked",
+      "kind": "revert",
+      "test": "swarm::bug_pbt::g98_prop_a_commit_has_a_majority_and_its_leader",
+      "edits": [
+        {
+          "file": "src/swarm.rs",
+          "old": "        if !leads(rev.0) {\n            return Err(err(503, NO_LEADER));\n        }\n",
+          "new": ""
+        }
+      ]
+    }
+  ]
+}

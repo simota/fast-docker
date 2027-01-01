@@ -10,7 +10,7 @@ Unit tests run as root on Linux, inside `scripts/dev.sh bash` elsewhere. End-to-
 | Container store and lifecycle | `src/ops.rs` | `src/container.rs`, `src/shim.rs`, `src/runtime.rs`, `src/cgroup.rs` | `tests/e2e.sh`, `tests/compat/store_consistency.py` | `cargo test -- container:: ops:: shim:: runtime:: cgroup::` |
 | Filters and prune | `src/filters.rs` | `src/ops.rs` | `tests/e2e.sh` | `cargo test -- filters::` |
 | Logs and log drivers | `src/logs.rs` | `src/logdrivers.rs`, `src/logdrivers/cloud.rs` | `tests/e2e.sh` | `cargo test -- logs:: logdrivers::` |
-| Networks and DNS | `src/network.rs` | `src/netlink.rs`, `src/dns.rs` | `tests/e2e_net.sh`, `tests/compat/dns_freshness.sh` | `cargo test -- network:: dns::` |
+| Networks and DNS | `src/network.rs` | `src/ipam.rs`, `src/netlink.rs`, `src/dns.rs`, `src/dns_wire.rs` | `tests/e2e_net.sh`, `tests/compat/dns_freshness.sh` | `cargo test -- network:: dns:: dns_wire::` |
 | Images, registry, copy and commit | `src/image.rs` | `src/layer.rs`, `src/registry.rs`, `src/reference.rs`, `src/transfer.rs` | `tests/e2e.sh` | `cargo test -- image:: layer:: registry:: reference:: transfer::` |
 | Dockerfile build | `src/build.rs` | `src/copyplan.rs`, `src/frontend.rs`, `src/sbom.rs` | `tests/e2e_build.sh` | `cargo test -- build:: frontend::` |
 | BuildKit (`docker buildx`) | `src/buildkit.rs` | `src/h2.rs`, `src/hpack.rs`, `src/proto.rs` | `tests/e2e_buildkit.sh` | `cargo test -- buildkit:: h2:: hpack:: proto::` |

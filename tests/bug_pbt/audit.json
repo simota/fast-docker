@@ -33,5 +33,6 @@
   "883f024": "New feature: the macOS menu bar item.",
   "0bcb012": "Moves the template engine to its own module.",
   "26bb316": "Adds property tests; the machine command line and the nameserver parser move to modules that run on Linux.",
-  "287f03e": "New feature: the VM image is built from Alpine on first start."
+  "287f03e": "New feature: the VM image is built from Alpine on first start.",
+  "72d1135": "Removes comments; no code changes."
 }

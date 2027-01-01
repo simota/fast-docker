@@ -389,17 +389,17 @@ fn connect_to_host(conn: TcpStream) -> Result<()> {
 }
 
 fn resolve_on_host(query: &[u8], transport: u8) -> Option<Vec<u8>> {
-    let question = crate::dns::parse_question(query);
+    let question = crate::dns_wire::parse_question(query);
     if let Some(q) = question.as_ref().filter(|q| q.name == HOST_NAME) {
         let answers = if matches!(q.qtype, 1 | 255) { vec![(1, HOST_ADDRESS.octets().to_vec())] } else { vec![] };
-        return Some(crate::dns::reply(query, q, 0, &answers));
+        return Some(crate::dns_wire::reply(query, q, 0, &answers));
     }
     let relayed = vsock_connect_host(vmproto::HOST_DNS_PORT).and_then(|mut host| {
         host.write_all(&[transport])?;
         vmproto::write_message(&mut host, query)?;
         Ok(vmproto::read_message(&mut host)?)
     });
-    relayed.ok().or_else(|| question.map(|q| crate::dns::reply(query, &q, 2, &[])))
+    relayed.ok().or_else(|| question.map(|q| crate::dns_wire::reply(query, &q, 2, &[])))
 }
 
 fn serve_dns_datagrams() -> Result<()> {

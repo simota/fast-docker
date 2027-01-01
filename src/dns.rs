@@ -1,5 +1,6 @@
 use crate::container;
 use crate::dns_forward::{forward_tcp, forward_udp};
+use crate::dns_wire::{encode_name, parse_question, ptr_target, reply, Question};
 use crate::util::{self, cstr};
 use anyhow::Result;
 use std::io::{Read, Write};
@@ -8,67 +9,6 @@ use std::path::Path;
 use std::time::Duration;
 
 pub const RESOLVER: &str = "127.0.0.11";
-const TTL: u32 = 600;
-
-pub struct Question {
-    pub name: String,
-    pub qtype: u16,
-    end: usize,
-}
-
-pub fn parse_question(msg: &[u8]) -> Option<Question> {
-    if msg.len() < 12 || u16::from_be_bytes([msg[4], msg[5]]) != 1 {
-        return None;
-    }
-    let mut i = 12;
-    let mut labels = Vec::new();
-    loop {
-        let len = *msg.get(i)? as usize;
-        i += 1;
-        if len == 0 {
-            break;
-        }
-        if len & 0xc0 != 0 {
-            return None;
-        }
-        labels.push(String::from_utf8_lossy(msg.get(i..i + len)?).to_ascii_lowercase());
-        i += len;
-    }
-    let qtype = u16::from_be_bytes([*msg.get(i)?, *msg.get(i + 1)?]);
-    Some(Question { name: labels.join("."), qtype, end: i + 4 })
-}
-
-pub fn reply(query: &[u8], q: &Question, rcode: u8, answers: &[(u16, Vec<u8>)]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(q.end + answers.len() * 32);
-    out.extend_from_slice(&query[0..2]);
-    let rd = query[2] & 0x01;
-    out.push(0x80 | (query[2] & 0x78) | 0x04 | rd);
-    out.push(0x80 | rcode);
-    out.extend_from_slice(&1u16.to_be_bytes());
-    out.extend_from_slice(&(answers.len() as u16).to_be_bytes());
-    out.extend_from_slice(&0u16.to_be_bytes());
-    out.extend_from_slice(&0u16.to_be_bytes());
-    out.extend_from_slice(&query[12..q.end]);
-    for (ty, rdata) in answers {
-        out.extend_from_slice(&[0xc0, 0x0c]);
-        out.extend_from_slice(&ty.to_be_bytes());
-        out.extend_from_slice(&1u16.to_be_bytes());
-        out.extend_from_slice(&TTL.to_be_bytes());
-        out.extend_from_slice(&(rdata.len() as u16).to_be_bytes());
-        out.extend_from_slice(rdata);
-    }
-    out
-}
-
-fn encode_name(name: &str) -> Vec<u8> {
-    let mut v = Vec::new();
-    for l in name.split('.').filter(|l| !l.is_empty()) {
-        v.push(l.len() as u8);
-        v.extend_from_slice(l.as_bytes());
-    }
-    v.push(0);
-    v
-}
 
 struct Peer {
     names: Vec<String>,
@@ -136,17 +76,6 @@ fn peers_with_cache(root: &Path, networks: &[String], generation: String, cache:
     Ok(out)
 }
 
-fn ptr_target(name: &str) -> Option<IpAddr> {
-    if let Some(rest) = name.strip_suffix(".in-addr.arpa") {
-        let mut p: Vec<u8> = rest.split('.').filter_map(|x| x.parse().ok()).collect();
-        if p.len() == 4 {
-            p.reverse();
-            return Some(IpAddr::V4(Ipv4Addr::new(p[0], p[1], p[2], p[3])));
-        }
-    }
-    None
-}
-
 type Answers = Vec<(u16, Vec<u8>)>;
 
 fn local_answer(q: &Question, me: &Me, search: &[String]) -> Result<Option<Answers>> {
@@ -156,7 +85,7 @@ fn local_answer(q: &Question, me: &Me, search: &[String]) -> Result<Option<Answe
     if q.qtype == 12 {
         let Some(ip) = ptr_target(&q.name) else { return Ok(None) };
         let Some(p) = all.iter().find(|p| p.v4.map(IpAddr::V4) == Some(ip)) else { return Ok(None) };
-        return Ok(Some(vec![(12, encode_name(&p.primary))]));
+        return Ok(Some(encode_name(&p.primary).map(|name| (12, name)).into_iter().collect()));
     }
     let mut candidates = vec![q.name.clone()];
     for s in search {
@@ -346,7 +275,7 @@ mod tests {
 
     fn question(name: &str, qtype: u16) -> Vec<u8> {
         let mut query = vec![0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0];
-        query.extend_from_slice(&encode_name(name));
+        query.extend_from_slice(&encode_name(name).unwrap());
         query.extend_from_slice(&qtype.to_be_bytes());
         query.extend_from_slice(&1u16.to_be_bytes());
         query
@@ -452,7 +381,7 @@ mod tests {
     #[test]
     fn parse_and_reply() {
         let mut q = vec![0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0];
-        q.extend_from_slice(&encode_name("web.example"));
+        q.extend_from_slice(&encode_name("web.example").unwrap());
         q.extend_from_slice(&[0, 1, 0, 1]);
         let qq = parse_question(&q).unwrap();
         assert_eq!(qq.name, "web.example");
