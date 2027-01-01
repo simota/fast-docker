@@ -651,7 +651,8 @@ fn write_etc_files(c: &Container, own: &[crate::container::EndpointState]) -> Re
     let upstream = if c.spec.network == "host" && c.spec.dns.is_empty() {
         fs::read_to_string("/etc/resolv.conf").unwrap_or_default()
     } else {
-        network::host_resolv(&c.spec.dns, &c.spec.dns_search, &c.spec.dns_options)
+        let ipv6 = network::uses_embedded_dns(c) || own.iter().any(|e| !e.ipv6.is_empty());
+        network::host_resolv(&c.spec.dns, &c.spec.dns_search, &c.spec.dns_options, ipv6)
     };
     fs::write(c.dir().join("resolv.upstream"), &upstream)?;
     let resolv = if network::uses_embedded_dns(c) {

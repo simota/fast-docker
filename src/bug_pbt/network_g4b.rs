@@ -113,7 +113,7 @@ proptest! {
         prop_assert_eq!(got, want);
         // Explicit --dns servers (default bridge / none networks).
         if !dns.is_empty() {
-            let got = host_resolv(&dns, &search, &options);
+            let got = host_resolv(&dns, &search, &options, false);
             let mut want: String = dns.iter().map(|d| format!("nameserver {}\n", d)).collect();
             if !search.is_empty() {
                 want.push_str(&format!("search {}\n", search.join(" ")));
@@ -137,7 +137,7 @@ fn b05_example_link_before_own_line() {
 
 #[test]
 fn b06_example_ndots() {
-    assert_eq!(host_resolv(&["1.1.1.1".into()], &[], &["ndots:5".into()]), "nameserver 1.1.1.1\noptions ndots:5\n");
+    assert_eq!(host_resolv(&["1.1.1.1".into()], &[], &["ndots:5".into()], false), "nameserver 1.1.1.1\noptions ndots:5\n");
 }
 
 #[test]
