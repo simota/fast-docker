@@ -124,6 +124,8 @@ mod vmmemory;
 mod vmguest;
 mod context;
 mod dns_forward;
+#[cfg(target_os = "linux")]
+mod dns_wire;
 mod template;
 mod tty;
 mod polled;

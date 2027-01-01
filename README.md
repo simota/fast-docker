@@ -138,7 +138,7 @@ Containers
 Networking
 
 - `src/dns_forward.rs` — DNS forwarding over UDP and TCP and the Mac's nameservers, shared by the embedded DNS and the macOS VM host
-- `src/network.rs`, `src/netlink.rs`, `src/dns.rs` — bridge networks (IPv4/IPv6, multi-network, connect/disconnect), IPAM, port publishing, embedded DNS at 127.0.0.11
+- `src/network.rs`, `src/netlink.rs`, `src/dns.rs`, `src/dns_wire.rs` — bridge networks (IPv4/IPv6, multi-network, connect/disconnect), IPAM, port publishing, embedded DNS at 127.0.0.11
 
 Images and builds
 
