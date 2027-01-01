@@ -13,7 +13,6 @@ enum Entry {
     Whiteout(String, &'static str),
 }
 
-/// A directory below the layer, reached through plain names or links placed earlier.
 fn dir() -> impl Strategy<Value = String> {
     proptest::collection::vec(prop_oneof![Just("a"), Just("b"), Just("out"), Just("up")], 0..3).prop_map(|p| p.iter().map(|n| format!("{n}/")).collect())
 }
@@ -52,7 +51,6 @@ fn archive(entries: &[Entry], outside: &Path) -> Vec<u8> {
     b.into_inner().unwrap()
 }
 
-/// Every path below `dir` with its kind, content and attributes, except below `skip`.
 fn listing(dir: &Path, skip: &Path, out: &mut Vec<(PathBuf, u32, Vec<u8>, usize)>) {
     for e in fs::read_dir(dir).unwrap().flatten() {
         let (p, md) = (e.path(), e.metadata().unwrap());
@@ -68,8 +66,6 @@ fn listing(dir: &Path, skip: &Path, out: &mut Vec<(PathBuf, u32, Vec<u8>, usize)
     out.sort();
 }
 
-/// Unpacks `data` beside another layer and a directory of the host, as a pulled
-/// layer or as an archive copied into a container.
 fn unpacked(entries: &[Entry], pulled: bool, check: impl Fn(&Path, Result<()>) -> Result<(), TestCaseError>) -> Result<(), TestCaseError> {
     let base = std::env::temp_dir().join(format!("fast-docker-g9-layer-{}", util::random_id()));
     let new = base.join("store/layers/new");
@@ -129,7 +125,7 @@ proptest! {
     }
 }
 
-/// The entry with which a pulled image deleted every layer of the store.
+/// G-84: the entry with which a pulled image deleted every layer of the store.
 #[test]
 fn g84_example_a_whiteout_named_dot_dot_keeps_the_other_layers() {
     for pulled in [false, true] {

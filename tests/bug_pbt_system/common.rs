@@ -168,7 +168,6 @@ impl Sys {
         self.api_on_running(method, path, body.unwrap_or(""))
     }
 
-    /// [`Sys::api`] on a service the test started itself.
     pub fn api_on_running(&self, method: &str, path: &str, body: &str) -> (u16, String, String) {
         let mut s = UnixStream::connect(&self.sock).unwrap();
         s.set_read_timeout(Some(Duration::from_secs(120))).unwrap();

@@ -6,7 +6,6 @@ use super::*;
 use proptest::prelude::*;
 use std::time::{Duration, Instant};
 
-/// A client connection whose calls are answered by `handler`, one thread each.
 pub(crate) fn connected(handler: impl Fn(Stream) + Send + Sync + 'static) -> Arc<Conn> {
     let (server_end, client_end) = UnixStream::pair().unwrap();
     let mut r: Box<dyn Read + Send> = Box::new(server_end.try_clone().unwrap());

@@ -815,7 +815,7 @@ fn import_small_image() {
 
 /// An API create body with exactly one invalid setting: (which, free text).
 fn invalid_setting() -> impl Strategy<Value = (usize, String)> {
-    (0usize..6, "[a-z]{1,6}")
+    (0usize..6, "[a-z]{1,6}".prop_filter("a valid restart policy", |t| !["no", "always"].contains(&t.as_str())))
 }
 
 fn invalid_body(image: &str, (kind, text): &(usize, String)) -> Value {
@@ -845,6 +845,27 @@ fn d29_prop_invalid_settings_win_over_missing_image() {
             prop_assert_eq!(present.status, 400, "{}", String::from_utf8_lossy(&present.body));
             prop_assert_eq!(absent.status, 400, "{} {}", missing, String::from_utf8_lossy(&absent.body));
             prop_assert_eq!(present.json()["message"].clone(), absent.json()["message"].clone());
+            Ok(())
+        });
+    });
+}
+
+/// G-86: a create request without a command, of its own or of the image, is the
+/// client's error (moby wraps `mergeAndVerifyConfig` in `InvalidParameter`).
+#[test]
+fn g86_prop_a_create_without_a_command_is_a_client_error() {
+    isolated("api::bug_pbt::g86_prop_a_create_without_a_command_is_a_client_error", || {
+        import_small_image();
+        let argv = |word: &'static str| prop_oneof![Just(Value::Null), Just(json!([])), Just(json!([word])), Just(json!([word, "-x"]))];
+        check(32, (prop_oneof![argv("/ep"), Just(json!([""]))], argv("/cmd")), |(entrypoint, cmd)| {
+            let some = |v: &Value| v.as_array().is_some_and(|a| a.iter().any(|w| w != ""));
+            let r = Client::new(fresh_state()).call("POST", "/v1.47/containers/create", &json!({"Image": "pbt:latest", "Entrypoint": entrypoint, "Cmd": cmd, "HostConfig": {"NetworkMode": "none"}}).to_string());
+            if some(&entrypoint) || some(&cmd) {
+                prop_assert_eq!(r.status, 201, "{}", String::from_utf8_lossy(&r.body));
+            } else {
+                prop_assert_eq!(r.status, 400, "{}", String::from_utf8_lossy(&r.body));
+                prop_assert_eq!(r.json()["message"].clone(), "no command specified");
+            }
             Ok(())
         });
     });

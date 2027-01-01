@@ -4,7 +4,6 @@
 use super::*;
 use proptest::prelude::*;
 
-/// Returns what it holds in the generated pieces, then the end of the file.
 struct Pieces(std::collections::VecDeque<Vec<u8>>);
 
 impl Read for Pieces {

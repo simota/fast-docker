@@ -51,7 +51,7 @@ proptest! {
         prop_assert!(parse_machine(&args).is_err(), "{:?}", args);
     }
 
-    /// The last value of each start flag counts, in either spelling.
+    /// G-49: the last value of each start flag counts, in either spelling.
     #[test]
     fn g49_prop_start_uses_the_last_value_of_each_flag(flags in proptest::collection::vec(start_flag(), 1..5)) {
         let words: Vec<String> = flags.iter().flat_map(|f| f.0.clone()).collect();

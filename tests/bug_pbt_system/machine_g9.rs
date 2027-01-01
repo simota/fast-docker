@@ -20,8 +20,6 @@ fn sh(program: &str, args: &[&str]) {
 
 // ---------------------------------------------------------------- G-67, G-68
 
-/// An ext4 file system in a file, and its state as a crash leaves it: a copy of the
-/// block device without what the page cache still holds.
 struct Disk {
     dir: PathBuf,
     mounted: Vec<PathBuf>,
@@ -39,7 +37,6 @@ impl Disk {
         disk
     }
 
-    /// The commit interval keeps the kernel's own timer out of the experiment.
     fn mount(&mut self, name: &str) -> PathBuf {
         let (image, at) = (self.dir.join(format!("{name}.img")), self.dir.join(name));
         std::fs::create_dir_all(&at).unwrap();
@@ -52,7 +49,6 @@ impl Disk {
         self.dir.join("live")
     }
 
-    /// Commits the journal, as its five second timer does, and cuts the power.
     fn crash(&mut self) -> PathBuf {
         let mut f = std::fs::File::create(self.live().join("unrelated")).unwrap();
         f.write_all(b"x").unwrap();
@@ -370,7 +366,6 @@ proptest! {
     }
 }
 
-/// A service that ends with its test.
 struct Running(std::process::Child);
 
 impl Drop for Running {
@@ -380,7 +375,6 @@ impl Drop for Running {
     }
 }
 
-/// Runs the CLI on a new terminal of the given size; returns what it shows.
 fn on_terminal(s: &Sys, rows: u16, cols: u16, args: &[&str]) -> String {
     let (mut master, mut slave) = (0, 0);
     let size = libc::winsize { ws_row: rows, ws_col: cols, ws_xpixel: 0, ws_ypixel: 0 };

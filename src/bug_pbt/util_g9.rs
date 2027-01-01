@@ -16,7 +16,6 @@ pub(crate) fn digest(r: &mut impl Read) -> String {
     }
 }
 
-/// A file of `len` bytes, holes but for a marked tail; returns its digest.
 pub(crate) fn sparse_file(path: &Path, len: u64, seed: u8) -> String {
     let mut f = fs::File::create(path).unwrap();
     f.set_len(len).unwrap();

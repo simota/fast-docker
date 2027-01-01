@@ -4,8 +4,6 @@ use super::*;
 use proptest::prelude::*;
 use std::io::{BufRead, BufReader, Write};
 
-/// Accepts uploads, refusing the first `refusals` ones with a challenge; returns
-/// the digest of each body received.
 fn registry(refusals: usize) -> (String, std::thread::JoinHandle<Vec<String>>) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let host = listener.local_addr().unwrap().to_string();

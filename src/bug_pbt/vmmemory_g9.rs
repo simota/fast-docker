@@ -6,8 +6,6 @@ use proptest::prelude::*;
 
 const TOTAL: u64 = 8 << 10;
 
-/// A guest of `TOTAL` MiB: `used` cannot be reclaimed, the balloon holds what
-/// the host withholds as far as free memory allows.
 struct Simulated {
     used: u64,
     ballooned: u64,
