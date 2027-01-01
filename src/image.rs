@@ -733,6 +733,9 @@ pub fn unpack_whiteout(path: &Path, dest: &Path, ensure_inside: impl FnOnce(&Pat
         return Ok(true);
     }
     if let Some(name) = fname.strip_prefix(".wh.") {
+        if matches!(name, "" | "." | "..") {
+            bail!("invalid whiteout in layer: {}", path.display());
+        }
         let d = dest.join(&parent);
         ensure_inside(&d)?;
         let target = d.join(name);
